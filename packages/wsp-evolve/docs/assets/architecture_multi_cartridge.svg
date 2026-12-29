@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-label="wsp-evolve multi-cartridge architecture with shared vLLM base model and 4 deep-module seams.">
+  <defs>
+    <filter id="soft-shadow" x="-5%" y="-6%" width="110%" height="118%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#3A3324" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Outer editorial card -->
+  <rect x="8" y="8" width="944" height="424" rx="16" fill="#FAF7F0" stroke="#E5DEC9" stroke-width="1.5"/>
+
+  <!-- Header bar -->
+  <rect x="8" y="8" width="944" height="58" rx="16" fill="#FFFFFF"/>
+  <rect x="8" y="46" width="944" height="20" fill="#FFFFFF"/>
+  <line x1="8" y1="66" x2="952" y2="66" stroke="#EAE3D2" stroke-width="1.2"/>
+
+  <text x="34" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="19.5" font-weight="700" fill="#1F2421">Multi-Cartridge Architecture &amp; 4 Deep-Module Seams</text>
+
+  <!-- Top-right honest status pill (amber) -->
+  <rect x="650" y="22" width="278" height="30" rx="15" fill="#FDF5E2" stroke="#EAD093" stroke-width="1"/>
+  <circle cx="667" cy="37" r="4" fill="#D4961A"/>
+  <text x="679" y="41.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#8F6208">Multi-turn benchmark: In progress</text>
+
+  <!-- Left panel: Warm canvas echoing smol-swarm-figures hub -->
+  <rect x="9" y="67" width="424" height="364" fill="#F5F1E6"/>
+  <line x1="433" y1="67" x2="433" y2="431" stroke="#EAE3D2" stroke-width="1.2"/>
+
+  <!-- Connector lines from central #general hub -->
+  <line x1="221" y1="158" x2="221" y2="205" stroke="#B9B2A2" stroke-width="1.6"/>
+  <line x1="221" y1="245" x2="221" y2="291" stroke="#B9B2A2" stroke-width="1.6"/>
+  <line x1="126" y1="225" x2="174" y2="225" stroke="#B9B2A2" stroke-width="1.6"/>
+  <line x1="268" y1="225" x2="314" y2="225" stroke="#B9B2A2" stroke-width="1.6"/>
+  <!-- Delicate diamond dashed ring -->
+  <line x1="221" y1="156" x2="348" y2="200" stroke="#D7D0BF" stroke-width="1.1" stroke-dasharray="4 4"/>
+  <line x1="348" y1="250" x2="221" y2="292" stroke="#D7D0BF" stroke-width="1.1" stroke-dasharray="4 4"/>
+  <line x1="221" y1="292" x2="94" y2="250" stroke="#D7D0BF" stroke-width="1.1" stroke-dasharray="4 4"/>
+  <line x1="94" y1="200" x2="221" y2="156" stroke="#D7D0BF" stroke-width="1.1" stroke-dasharray="4 4"/>
+  <!-- Message dots on connectors -->
+  <circle cx="221" cy="182" r="3.5" fill="#2E7DB2"/>
+  <circle cx="290" cy="225" r="3.5" fill="#D96B27"/>
+  <circle cx="221" cy="268" r="3.5" fill="#2F9E5B"/>
+  <circle cx="150" cy="225" r="3.5" fill="#D4961A"/>
+
+  <!-- Central #general hub -->
+  <g filter="url(#soft-shadow)">
+    <rect x="172" y="204" width="98" height="42" rx="11" fill="#FFFFFF" stroke="#DCD5C4" stroke-width="1.4"/>
+  </g>
+  <text x="221" y="230" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#1F2421">#general</text>
+
+  <!-- Top node: Planner (Steel Blue) -->
+  <g filter="url(#soft-shadow)">
+    <rect x="161" y="102" width="120" height="36" rx="9" fill="#2E7DB2"/>
+  </g>
+  <text x="221" y="125" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">Planner (×1)</text>
+  <rect x="155" y="143" width="132" height="22" rx="11" fill="#E8F3FA" stroke="#BBD9EE" stroke-width="1"/>
+  <text x="221" y="158" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#1C5780">cartridge-planner</text>
+
+  <!-- Right node: Solvers (Terracotta) -->
+  <g filter="url(#soft-shadow)">
+    <rect x="303" y="198" width="112" height="36" rx="9" fill="#D96B27"/>
+  </g>
+  <text x="359" y="221" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">Solvers (×2)</text>
+  <rect x="297" y="239" width="124" height="22" rx="11" fill="#FBF0E6" stroke="#ECC7A8" stroke-width="1"/>
+  <text x="359" y="254" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#A64B14">cartridge-solver</text>
+
+  <!-- Bottom node: Verifier (Emerald) -->
+  <g filter="url(#soft-shadow)">
+    <rect x="161" y="286" width="120" height="36" rx="9" fill="#2F9E5B"/>
+  </g>
+  <text x="221" y="309" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">Verifier (×1)</text>
+  <rect x="152" y="327" width="138" height="22" rx="11" fill="#E6F6EC" stroke="#B7E1C6" stroke-width="1"/>
+  <text x="221" y="342" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#1D723E">cartridge-verifier</text>
+
+  <!-- Left node: Catalog (Amber) -->
+  <g filter="url(#soft-shadow)">
+    <rect x="27" y="198" width="112" height="36" rx="9" fill="#D4961A"/>
+  </g>
+  <text x="83" y="221" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF">Catalog</text>
+  <rect x="21" y="239" width="124" height="22" rx="11" fill="#FDF5E2" stroke="#EAD093" stroke-width="1"/>
+  <text x="83" y="254" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9.6" font-weight="600" fill="#8F6208">dir · github · https</text>
+
+  <!-- Bottom shared base model foundation inside left panel -->
+  <rect x="28" y="366" width="386" height="44" rx="10" fill="#1F2421"/>
+  <text x="221" y="385" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#FAF7F0">1 shared vLLM --enable-lora base model</text>
+  <text x="221" y="401" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="10.8" fill="#C9C3B6">9–35 MB per hot-swapped role cartridge · Legion spec.yaml scaffold</text>
+
+  <!-- Right panel: White editorial pane for 4 deep-module seams -->
+  <rect x="434" y="67" width="517" height="364" fill="#FFFFFF"/>
+
+  <!-- Section header box (echoes terracotta left-accent box in smol-swarm-figures) -->
+  <rect x="434" y="67" width="517" height="58" fill="#FBF7EE"/>
+  <rect x="434" y="67" width="4.5" height="58" fill="#D96B27"/>
+  <line x1="434" y1="125" x2="951" y2="125" stroke="#EAE3D2" stroke-width="1"/>
+  <text x="458" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#1F2421">4 Deep-Module Seams</text>
+  <text x="458" y="111" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" fill="#6E6A61">Minimal, swappable interfaces keeping the core engine small and testable.</text>
+
+  <!-- Row 1: S1 ArchSpec -->
+  <rect x="458" y="143" width="38" height="38" rx="9" fill="#2E7DB2"/>
+  <text x="477" y="167" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FFFFFF">S1</text>
+  <text x="512" y="159" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1F2421">ArchSpec</text>
+  <rect x="854" y="144" width="74" height="20" rx="10" fill="#E8F3FA"/>
+  <text x="891" y="158" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#1C5780">arch.py</text>
+  <text x="512" y="179" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.8" fill="#4E4A42">Auto-detects qwen2, llama, gemma2, phi3, or custom families.</text>
+  <line x1="458" y1="199" x2="928" y2="199" stroke="#EAE3D2" stroke-width="1"/>
+
+  <!-- Row 2: S2 CartridgeExporter -->
+  <rect x="458" y="216" width="38" height="38" rx="9" fill="#D96B27"/>
+  <text x="477" y="240" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FFFFFF">S2</text>
+  <text x="512" y="232" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1F2421">CartridgeExporter</text>
+  <rect x="822" y="217" width="106" height="20" rx="10" fill="#FBF0E6"/>
+  <text x="875" y="231" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#A64B14">exporters.py</text>
+  <text x="512" y="252" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.8" fill="#4E4A42">Writes PEFT LoRA, GGUF v3 (llama.cpp/Ollama), or safe merge.</text>
+  <line x1="458" y1="272" x2="928" y2="272" stroke="#EAE3D2" stroke-width="1"/>
+
+  <!-- Row 3: S3 CatalogSource & EvalBackend -->
+  <rect x="458" y="289" width="38" height="38" rx="9" fill="#2F9E5B"/>
+  <text x="477" y="313" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FFFFFF">S3</text>
+  <text x="512" y="305" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1F2421">Catalog &amp; EvalBackend</text>
+  <rect x="748" y="290" width="180" height="20" rx="10" fill="#E6F6EC"/>
+  <text x="838" y="304" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#1D723E">catalog.py · backends.py</text>
+  <text x="512" y="325" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.8" fill="#4E4A42">Pluggable --catalog sources plus vLLM hot-swap &amp; Colab PEFT.</text>
+  <line x1="458" y1="345" x2="928" y2="345" stroke="#EAE3D2" stroke-width="1"/>
+
+  <!-- Row 4: S4 EvoSwarm + Legion Bridge -->
+  <rect x="458" y="362" width="38" height="38" rx="9" fill="#D4961A"/>
+  <text x="477" y="386" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5" font-weight="700" fill="#FFFFFF">S4</text>
+  <text x="512" y="378" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#1F2421">EvoSwarm + Legion</text>
+  <rect x="780" y="363" width="148" height="20" rx="10" fill="#FDF5E2"/>
+  <text x="854" y="377" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.2" font-weight="600" fill="#8F6208">evoswarm_bridge.py</text>
+  <text x="512" y="398" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.8" fill="#4E4A42">Scaffolds 1:1 OpenEvolve search + multi-cartridge Legion spec.</text>
+</svg>

@@ -1,0 +1,43 @@
+{
+  "schema_version": "wsp-scorecard/v1",
+  "recipe_slug": "r1-distill-qwen-1.5b/oe-tapered-safe-r16",
+  "recipe_sha256": "49358e4dc99b537ee96eac9ddc7d4ca9efbeb7b415ad4c0735b0296316b6f59a",
+  "dataset_name": "private_holdout.jsonl",
+  "dataset_n": 179,
+  "dataset_md5": "47f29820e58ecdf9f3661272e7780e96",
+  "sampling": {
+    "temperature": 0.6,
+    "k": 4,
+    "max_tokens": 6144
+  },
+  "metrics": {
+    "macro_stem_acc": 0.4536,
+    "micro_stem_acc": 0.4055,
+    "macro_ood_acc": 0.65,
+    "humaneval_acc": 0.7875,
+    "ifeval_acc": 0.4125,
+    "json_tool_acc": 0.75,
+    "solved_stem_med_tokens": 2052.5,
+    "hit_max_tokens": 0.014,
+    "wall_seconds": 352.58
+  },
+  "n_errors": 0,
+  "vs_base": {
+    "delta": 0.1732,
+    "ci95": [
+      0.1161,
+      0.2323
+    ],
+    "perm_p": 5e-05
+  },
+  "vs_spectrum_matched_randctrl": {
+    "delta": 0.1837,
+    "ci95": [
+      0.1273,
+      0.2408
+    ],
+    "perm_p": 5e-05
+  },
+  "guardrails_passed": true,
+  "notes": "Passed all 6/6 guardrail checks (HumanEval, IFEval, JSON-ToolCall, macro-OOD, looping, truncation). Note: tied the compact 8.85 MB r=4 seed on micro-STEM (0.4055 vs 0.4075, p=1.0), while reducing solved-STEM median tokens -12.5% vs seed (-44.8% vs uniform Nemotron r=16) and preserving JSON-ToolCall (75.00% vs 56.25%). Donor HF repo ID typo fixed (nvidia/DLER-Qwen-1.5B -> nvidia/DLER-R1-1.5B-Research); underlying weights and holdout metrics unchanged."
+}

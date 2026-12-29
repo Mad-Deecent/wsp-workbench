@@ -1,0 +1,43 @@
+{
+  "schema_version": "wsp-scorecard/v1",
+  "recipe_slug": "r1-distill-qwen-1.5b/balanced-seed-r4",
+  "recipe_sha256": "5852ef46a55767f40e270f7db890bb669f407990b48655d7f6a9cb62bdcb1d3e",
+  "dataset_name": "private_holdout.jsonl",
+  "dataset_n": 179,
+  "dataset_md5": "47f29820e58ecdf9f3661272e7780e96",
+  "sampling": {
+    "temperature": 0.6,
+    "k": 4,
+    "max_tokens": 6144
+  },
+  "metrics": {
+    "macro_stem_acc": 0.4614,
+    "micro_stem_acc": 0.4075,
+    "macro_ood_acc": 0.5792,
+    "humaneval_acc": 0.7,
+    "ifeval_acc": 0.475,
+    "json_tool_acc": 0.5625,
+    "solved_stem_med_tokens": 2346.0,
+    "hit_max_tokens": 0.0293,
+    "wall_seconds": 407.77
+  },
+  "n_errors": 0,
+  "vs_base": {
+    "delta": 0.1713,
+    "ci95": [
+      0.1102,
+      0.2343
+    ],
+    "perm_p": 5e-05
+  },
+  "vs_spectrum_matched_randctrl": {
+    "delta": 0.1818,
+    "ci95": [
+      0.1227,
+      0.2415
+    ],
+    "perm_p": 5e-05
+  },
+  "guardrails_passed": false,
+  "notes": "Included as a compact 8.85 MB STEM-first preset (vs_base / vs_randctrl stats from its fresh holdout pass oe_pareto_concise=5339a48091cd). JSON-ToolCall dropped to 0.5625 (vs base 0.6667), so guardrails_passed=false; use oe-tapered-safe-r16 when structured tool-calling matters. Donor HF repo ID typo fixed (nvidia/DLER-Qwen-1.5B -> nvidia/DLER-R1-1.5B-Research); underlying weights and holdout metrics unchanged."
+}

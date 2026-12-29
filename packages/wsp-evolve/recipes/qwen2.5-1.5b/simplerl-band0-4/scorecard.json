@@ -1,0 +1,39 @@
+{
+  "schema_version": "wsp-scorecard/v1",
+  "recipe_slug": "qwen2.5-1.5b/simplerl-band0-4",
+  "recipe_sha256": "e0041f32ca8da4567c5d21015a464d39e35fc7ca1062e4b9d22017c72d22685f",
+  "dataset_name": "band_sweep_130.jsonl",
+  "dataset_n": 130,
+  "dataset_md5": "4668e1aae11408a49a228cb973b0ce27",
+  "sampling": {
+    "temperature": 0.6,
+    "k": 4,
+    "max_tokens": 4096
+  },
+  "metrics": {
+    "avg_at_4": 0.1692,
+    "pass_at_4": 0.4231,
+    "median_tokens": 1469.5,
+    "hit_max_tokens": 0.4692,
+    "hit_eos_rate": 0.5308
+  },
+  "n_errors": 0,
+  "vs_base": {
+    "delta": 0.1423,
+    "ci95": [
+      0.1058,
+      0.1788
+    ],
+    "perm_p": 5e-05
+  },
+  "vs_spectrum_matched_randctrl": {
+    "delta": 0.1365,
+    "ci95": [
+      0.0987,
+      0.1757
+    ],
+    "perm_p": 5e-05
+  },
+  "guardrails_passed": true,
+  "notes": "Caveat: base Qwen2.5-1.5B hit the 4096-token cap 74.04% of the time; band_0_4 lowered truncation to 46.92% (median 1469.5 tokens). Much of the lift is termination/looping relief."
+}

@@ -1,0 +1,332 @@
+{
+  "experiment": "arm_j_role_specialization",
+  "tasks_per_seed": 30,
+  "seeds": [
+    3407,
+    42
+  ],
+  "role_models": {
+    "homo": {
+      "agent-1": "cartridge-oe-r16",
+      "agent-2": "cartridge-oe-r16",
+      "agent-3": "cartridge-oe-r16"
+    },
+    "hetero": {
+      "agent-1": "cartridge-oe-r16",
+      "agent-2": "cartridge-nemotron-r16",
+      "agent-3": "cartridge-seed-r4"
+    }
+  },
+  "sampling": {
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "max_tokens": 2048
+  },
+  "summaries": {
+    "J0_homo_s3407": {
+      "n_episodes": 30,
+      "n_agents": 90,
+      "round1_acc": 0.2889,
+      "agent_acc": 0.4667,
+      "final_passed_agents": 42,
+      "pass_at_3": 0.6333,
+      "pass_at_3_count": 19,
+      "vote_at_3": 0.5,
+      "vote_at_3_count": 15,
+      "collective_rescue_count": 3,
+      "round1_zero_tasks": 14,
+      "collective_rescue_rate": 0.2143,
+      "llm_calls": 154,
+      "gpu_seconds": 2687.39,
+      "gpu_s_per_vote_solve": 179.16,
+      "cpu_verifier_seconds": 77.51,
+      "prompt_tokens": 43646,
+      "completion_tokens": 261294,
+      "total_tokens": 304940,
+      "board_messages": 90,
+      "per_role": {
+        "agent-1": {
+          "n": 30,
+          "r1_acc": 0.2667,
+          "final_acc": 0.4333
+        },
+        "agent-2": {
+          "n": 30,
+          "r1_acc": 0.2667,
+          "final_acc": 0.5
+        },
+        "agent-3": {
+          "n": 30,
+          "r1_acc": 0.3333,
+          "final_acc": 0.4667
+        }
+      }
+    },
+    "J1_hetero_s3407": {
+      "n_episodes": 30,
+      "n_agents": 90,
+      "round1_acc": 0.2333,
+      "agent_acc": 0.3444,
+      "final_passed_agents": 31,
+      "pass_at_3": 0.4667,
+      "pass_at_3_count": 14,
+      "vote_at_3": 0.3667,
+      "vote_at_3_count": 11,
+      "collective_rescue_count": 3,
+      "round1_zero_tasks": 19,
+      "collective_rescue_rate": 0.1579,
+      "llm_calls": 159,
+      "gpu_seconds": 3027.14,
+      "gpu_s_per_vote_solve": 275.19,
+      "cpu_verifier_seconds": 62.97,
+      "prompt_tokens": 41245,
+      "completion_tokens": 294827,
+      "total_tokens": 336072,
+      "board_messages": 90,
+      "per_role": {
+        "agent-1": {
+          "n": 30,
+          "r1_acc": 0.3667,
+          "final_acc": 0.4
+        },
+        "agent-2": {
+          "n": 30,
+          "r1_acc": 0.1,
+          "final_acc": 0.2667
+        },
+        "agent-3": {
+          "n": 30,
+          "r1_acc": 0.2333,
+          "final_acc": 0.3667
+        }
+      }
+    },
+    "J0_homo_s42": {
+      "n_episodes": 30,
+      "n_agents": 90,
+      "round1_acc": 0.3222,
+      "agent_acc": 0.4444,
+      "final_passed_agents": 40,
+      "pass_at_3": 0.6333,
+      "pass_at_3_count": 19,
+      "vote_at_3": 0.4,
+      "vote_at_3_count": 12,
+      "collective_rescue_count": 4,
+      "round1_zero_tasks": 15,
+      "collective_rescue_rate": 0.2667,
+      "llm_calls": 151,
+      "gpu_seconds": 2605.29,
+      "gpu_s_per_vote_solve": 217.11,
+      "cpu_verifier_seconds": 74.72,
+      "prompt_tokens": 42950,
+      "completion_tokens": 253660,
+      "total_tokens": 296610,
+      "board_messages": 90,
+      "per_role": {
+        "agent-1": {
+          "n": 30,
+          "r1_acc": 0.3,
+          "final_acc": 0.4667
+        },
+        "agent-2": {
+          "n": 30,
+          "r1_acc": 0.4,
+          "final_acc": 0.4333
+        },
+        "agent-3": {
+          "n": 30,
+          "r1_acc": 0.2667,
+          "final_acc": 0.4333
+        }
+      }
+    },
+    "J1_hetero_s42": {
+      "n_episodes": 30,
+      "n_agents": 90,
+      "round1_acc": 0.2556,
+      "agent_acc": 0.3889,
+      "final_passed_agents": 35,
+      "pass_at_3": 0.6333,
+      "pass_at_3_count": 19,
+      "vote_at_3": 0.3667,
+      "vote_at_3_count": 11,
+      "collective_rescue_count": 6,
+      "round1_zero_tasks": 17,
+      "collective_rescue_rate": 0.3529,
+      "llm_calls": 157,
+      "gpu_seconds": 2969.17,
+      "gpu_s_per_vote_solve": 269.92,
+      "cpu_verifier_seconds": 55.27,
+      "prompt_tokens": 38069,
+      "completion_tokens": 289278,
+      "total_tokens": 327347,
+      "board_messages": 90,
+      "per_role": {
+        "agent-1": {
+          "n": 30,
+          "r1_acc": 0.3333,
+          "final_acc": 0.4333
+        },
+        "agent-2": {
+          "n": 30,
+          "r1_acc": 0.1667,
+          "final_acc": 0.3
+        },
+        "agent-3": {
+          "n": 30,
+          "r1_acc": 0.2667,
+          "final_acc": 0.4333
+        }
+      }
+    },
+    "POOLED_J0_homo": {
+      "n_episodes": 60,
+      "n_agents": 180,
+      "round1_acc": 0.3056,
+      "agent_acc": 0.4556,
+      "final_passed_agents": 82,
+      "pass_at_3": 0.6333,
+      "pass_at_3_count": 38,
+      "vote_at_3": 0.45,
+      "vote_at_3_count": 27,
+      "collective_rescue_count": 7,
+      "round1_zero_tasks": 29,
+      "collective_rescue_rate": 0.2414,
+      "llm_calls": 305,
+      "gpu_seconds": 5292.68,
+      "gpu_s_per_vote_solve": 196.03,
+      "cpu_verifier_seconds": 152.23,
+      "prompt_tokens": 86596,
+      "completion_tokens": 514954,
+      "total_tokens": 601550,
+      "board_messages": 180,
+      "per_role": {
+        "agent-1": {
+          "n": 60,
+          "r1_acc": 0.2833,
+          "final_acc": 0.45
+        },
+        "agent-2": {
+          "n": 60,
+          "r1_acc": 0.3333,
+          "final_acc": 0.4667
+        },
+        "agent-3": {
+          "n": 60,
+          "r1_acc": 0.3,
+          "final_acc": 0.45
+        }
+      }
+    },
+    "POOLED_J1_hetero": {
+      "n_episodes": 60,
+      "n_agents": 180,
+      "round1_acc": 0.2444,
+      "agent_acc": 0.3667,
+      "final_passed_agents": 66,
+      "pass_at_3": 0.55,
+      "pass_at_3_count": 33,
+      "vote_at_3": 0.3667,
+      "vote_at_3_count": 22,
+      "collective_rescue_count": 9,
+      "round1_zero_tasks": 36,
+      "collective_rescue_rate": 0.25,
+      "llm_calls": 316,
+      "gpu_seconds": 5996.31,
+      "gpu_s_per_vote_solve": 272.56,
+      "cpu_verifier_seconds": 118.24,
+      "prompt_tokens": 79314,
+      "completion_tokens": 584105,
+      "total_tokens": 663419,
+      "board_messages": 180,
+      "per_role": {
+        "agent-1": {
+          "n": 60,
+          "r1_acc": 0.35,
+          "final_acc": 0.4167
+        },
+        "agent-2": {
+          "n": 60,
+          "r1_acc": 0.1333,
+          "final_acc": 0.2833
+        },
+        "agent-3": {
+          "n": 60,
+          "r1_acc": 0.25,
+          "final_acc": 0.4
+        }
+      }
+    }
+  },
+  "contrasts": {
+    "seed_3407": {
+      "n_pairs": 30,
+      "agent_acc": {
+        "delta_hetero_minus_homo": -0.1222,
+        "perm_p": 0.1487
+      },
+      "vote_at_3": {
+        "delta_hetero_minus_homo": -0.1333,
+        "perm_p": 0.3876
+      },
+      "pass_at_3": {
+        "delta_hetero_minus_homo": -0.1667,
+        "perm_p": 0.1775
+      },
+      "total_tokens": {
+        "delta_hetero_minus_homo": 1037.7333,
+        "perm_p": 0.0041
+      },
+      "gpu_seconds": {
+        "delta_hetero_minus_homo": 11.3251,
+        "perm_p": 0.0006
+      }
+    },
+    "seed_42": {
+      "n_pairs": 30,
+      "agent_acc": {
+        "delta_hetero_minus_homo": -0.0556,
+        "perm_p": 0.4541
+      },
+      "vote_at_3": {
+        "delta_hetero_minus_homo": -0.0333,
+        "perm_p": 1.0
+      },
+      "pass_at_3": {
+        "delta_hetero_minus_homo": 0.0,
+        "perm_p": 1.0
+      },
+      "total_tokens": {
+        "delta_hetero_minus_homo": 1024.5667,
+        "perm_p": 0.0067
+      },
+      "gpu_seconds": {
+        "delta_hetero_minus_homo": 12.1294,
+        "perm_p": 0.0001
+      }
+    },
+    "pooled_N60": {
+      "n_pairs": 60,
+      "agent_acc": {
+        "delta_hetero_minus_homo": -0.0889,
+        "perm_p": 0.0925
+      },
+      "vote_at_3": {
+        "delta_hetero_minus_homo": -0.0833,
+        "perm_p": 0.3619
+      },
+      "pass_at_3": {
+        "delta_hetero_minus_homo": -0.0833,
+        "perm_p": 0.3648
+      },
+      "total_tokens": {
+        "delta_hetero_minus_homo": 1031.15,
+        "perm_p": 0.0001
+      },
+      "gpu_seconds": {
+        "delta_hetero_minus_homo": 11.7273,
+        "perm_p": 0.0
+      }
+    }
+  }
+}

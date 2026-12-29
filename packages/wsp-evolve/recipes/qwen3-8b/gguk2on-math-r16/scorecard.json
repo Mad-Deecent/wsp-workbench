@@ -1,0 +1,56 @@
+{
+  "schema_version": "wsp-scorecard/v1",
+  "recipe_slug": "qwen3-8b/gguk2on-math-r16",
+  "recipe_sha256": "57d6b69a2bb9a9bf9397e5a74b6b88fdf34ac1f44985dc6ffabba3180c3f68dc",
+  "dataset_name": "python_coding_dev_plus_holdout_50_k4",
+  "dataset_n": 50,
+  "dataset_md5": "6c896e245e7e503cafb2c9e22bef225e",
+  "sampling": {
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "k": 4,
+    "seeds": [
+      3407,
+      42,
+      1337,
+      2026
+    ],
+    "max_tokens": 4096,
+    "primary_metric": "coding_pass_rate"
+  },
+  "metrics": {
+    "coding_pass_rate": 0.815,
+    "base_coding_pass_rate": 0.685,
+    "randctrl_coding_pass_rate": 0.66,
+    "holdout_30_coding_pass_rate": 0.825,
+    "dev_20_coding_pass_rate": 0.8,
+    "coding_truncation_rate": 0.005,
+    "base_coding_truncation_rate": 0.165,
+    "coding_median_tokens": 1036.5,
+    "coding_token_savings_vs_base": 0.4534,
+    "coding_median_wall_s": 23.21,
+    "toolcall_overall_acc": 0.6875,
+    "toolcall_real_call_acc": 1.0,
+    "toolcall_abstention_acc": 0.0625,
+    "toolcall_token_savings_vs_base": 0.3617
+  },
+  "n_errors": 0,
+  "vs_base": {
+    "delta": 0.13,
+    "ci95": [
+      0.05,
+      0.215
+    ],
+    "perm_p": 0.00295
+  },
+  "vs_spectrum_matched_randctrl": {
+    "delta": 0.155,
+    "ci95": [
+      0.065,
+      0.255
+    ],
+    "perm_p": 0.00365
+  },
+  "guardrails_passed": true,
+  "notes": "Pooled N=50 Python coding tasks x 4 seeds = 200 paired trials/model (30 locked holdout + 20 dev tasks, fresh isolated subprocess per candidate, task-clustered paired permutation p-values): 81.5% (163/200) vs 68.5% (137/200) base Qwen/Qwen3-8B (+13.0 pp, p=0.00295, 15W/4L) and 66.0% (132/200) spectrum-matched random control (+15.5 pp, p=0.00365, 14W/4L), with truncations 33->1 (-97%) and coding tokens -45.3% (p=5e-5). Holdout-only slice (30 tasks x 4 seeds = 120): 82.5% (99/120, 0 trunc) vs 70.8% base (p=0.038) and 70.0% random control (p=0.0622), tokens -48.7% (p=5e-5). Dev-only slice (20 tasks x 4 seeds = 80): 80.0% vs 65.0% base and 60.0% random control (p=0.05485). Checks run (not the 1.5B 6-check HumanEval/IFEval/OOD suite): coding pass rate PASS, coding truncation PASS (1/200 vs 33/200), coding token efficiency PASS (-45.3%), tool schema/disambig PASS (32/32), tool truncation PASS (0/48), tool abstention KNOWN REGRESSION (1/16 vs 8/16 base, p=0.0169). For orchestration/abstention roles, route to qwen3-8b/nemotron-orch-r16 instead."
+}

@@ -1,0 +1,235 @@
+"""EvoSwarm & Hugging Face Legion multi-cartridge project scaffolder (Seam 4)."""
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+
+import yaml
+
+from wsp_evolve.schema import RecipeSpec, save_recipe
+
+
+def scaffold_evoswarm_project(
+    out_dir: Path | str,
+    recipe: RecipeSpec,
+    donor_bases: Mapping[str, str] | None = None,
+    vllm_url: str = "http://localhost:8000/v1",
+) -> Path:
+    """Write a 1:1 EvoSwarm + OpenEvolve + Legion multi-cartridge starter workspace."""
+    root = Path(out_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    save_recipe(recipe, root / "base_recipe.yaml")
+
+    bases_map = dict(donor_bases) if donor_bases else {d.name: f"./work/bases/{d.name}_r64" for d in recipe.donors}
+    donors_py = json.dumps(
+        [
+            {
+                "name": d.name,
+                "model_id": d.model_id,
+                "weight": d.weight,
+                "band_weights": d.band_weights,
+                "layer_profile": d.layer_profile.model_dump(mode="json")
+                if hasattr(d.layer_profile, "model_dump")
+                else d.layer_profile,
+                "module_weights": d.module_weights,
+            }
+            for d in recipe.donors
+        ],
+        indent=2,
+    )
+
+    (root / "initial_program.py").write_text(
+        f'''"""Seed WSP cartridge recipe for EvoSwarm / OpenEvolve."""
+from __future__ import annotations
+
+import json
+
+BASE_MODEL_ID = {recipe.base_model.model_id!r}
+NUM_LAYERS = {recipe.base_model.num_layers}
+DONOR_BASES = {json.dumps(bases_map, indent=2)}
+
+
+# EVOLVE-BLOCK-START
+def build_recipe() -> dict:
+    return {{
+        "schema_version": "wsp-recipe/v1",
+        "slug": "{recipe.slug}-evolved",
+        "title": "Evolved WSP Cartridge",
+        "description": "Candidate mutated by EvoSwarm / OpenEvolve.",
+        "base_model": {{"model_id": BASE_MODEL_ID, "num_layers": NUM_LAYERS}},
+        "max_rank": {recipe.max_rank},
+        "global_alpha": {recipe.global_alpha},
+        "lora_dtype": "auto",
+        "donors": {donors_py},
+    }}
+# EVOLVE-BLOCK-END
+
+
+if __name__ == "__main__":
+    print(json.dumps(build_recipe(), indent=2))
+''',
+        encoding="utf-8",
+    )
+
+    (root / "evaluator.py").write_text(
+        f'''"""EvoSwarm / OpenEvolve evaluator template (solved-only token bonus + guardrail cliffs).
+
+Set DEV_SUITE_JSONL to your task JSONL. Never point this evaluator at your locked holdout!
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import statistics
+import tempfile
+from pathlib import Path
+
+from wsp_evolve import RecipeSpec, compile_delta, get_exporter
+from wsp_evolve.backends import VLLMHotSwapBackend
+from wsp_evolve.scoring import format_user_content, score_any_item
+
+VLLM_URL = os.environ.get("VLLM_BASE_URL", {vllm_url!r})
+BASE_MODEL = os.environ.get("VLLM_SERVED_MODEL", {recipe.base_model.model_id!r})
+DEV_SUITE = Path(os.environ.get("WSP_DEV_SUITE", "./dev_suite.jsonl"))
+
+
+def _load_candidate(program_path: str) -> tuple[RecipeSpec, dict[str, str]]:
+    spec = importlib.util.spec_from_file_location("candidate", program_path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    recipe = RecipeSpec.model_validate(mod.build_recipe())
+    return recipe, dict(mod.DONOR_BASES)
+
+
+def evaluate(program_path: str) -> dict:
+    recipe, donor_bases = _load_candidate(program_path)
+    if not DEV_SUITE.exists():
+        return {{"combined_score": 0.0, "error": f"Set WSP_DEV_SUITE (missing {{DEV_SUITE}})"}}
+
+    items = [json.loads(line) for line in DEV_SUITE.read_text(encoding="utf-8").splitlines() if line.strip()]
+    backend = VLLMHotSwapBackend(base_url=VLLM_URL, base_model=BASE_MODEL)
+    with tempfile.TemporaryDirectory() as tmp:
+        delta = compile_delta(recipe, donor_bases, device="auto")
+        lora_dir = get_exporter("peft").export(delta, Path(tmp) / recipe.slug)
+        backend.load_cartridge(recipe.slug, lora_dir)
+
+        stem_hits, ood_hits, solved_toks = [], [], []
+        for item in items:
+            out = backend.generate(format_user_content(item), cartridge=recipe.slug, temperature=0.0, max_tokens=4096)
+            sc = score_any_item(item, out["text"])
+            if item.get("source") in ("MATH-500", "UGPhysics-QM", "GPQA-Diamond"):
+                stem_hits.append(1.0 if sc["passed"] else 0.0)
+                if sc["passed"]:
+                    solved_toks.append(out["completion_tokens"])
+            else:
+                ood_hits.append(1.0 if sc["passed"] else 0.0)
+
+    stem_acc = sum(stem_hits) / max(len(stem_hits), 1)
+    ood_acc = sum(ood_hits) / max(len(ood_hits), 1)
+    med_tok = float(statistics.median(solved_toks)) if solved_toks else 4096.0
+    tok_bonus = max(0.0, (3000.0 - med_tok) / 3000.0)
+    combined = 0.70 * stem_acc + 0.22 * ood_acc + 0.08 * tok_bonus
+    return {{
+        "combined_score": round(combined, 6),
+        "stem_acc": round(stem_acc, 4),
+        "ood_acc": round(ood_acc, 4),
+        "solved_stem_med_tokens": med_tok,
+    }}
+''',
+        encoding="utf-8",
+    )
+
+    oe_cfg = {
+        "max_iterations": 20,
+        "checkpoint_interval": 5,
+        "llm": {
+            "api_base": vllm_url,
+            "api_key": "none",
+            "timeout": 240,
+            "models": [{"name": recipe.base_model.model_id, "weight": 1.0, "temperature": 0.7}],
+        },
+        "evaluator": {"timeout": 600, "parallel_evaluations": 1},
+        "diff_based_evolution": True,
+    }
+    (root / "config.yaml").write_text(yaml.safe_dump(oe_cfg, sort_keys=False), encoding="utf-8")
+
+    (root / "rerank_mirage_filter.py").write_text(
+        '''"""Stage-2 T=0.6 k=4 mirage filter: rerank top-3 greedy candidates before touching holdout."""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from wsp_evolve.scoring import paired_problem_permutation_test
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Compare greedy vs sampled T=0.6 k=4 JSONL candidate logs.")
+    ap.add_argument("--seed-jsonl", required=True)
+    ap.add_argument("--candidate-jsonl", required=True)
+    ap.add_argument("--n-perm", type=int, default=20000)
+    args = ap.parse_args()
+
+    s_rows = [json.loads(line) for line in Path(args.seed_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
+    c_rows = [json.loads(line) for line in Path(args.candidate_jsonl).read_text(encoding="utf-8").splitlines() if line.strip()]
+    res = paired_problem_permutation_test(s_rows, c_rows, n_perm=args.n_perm)
+    print(json.dumps(res, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+''',
+        encoding="utf-8",
+    )
+
+    legion_spec = {
+        "name": "wsp-multi-cartridge-swarm",
+        "compute": {"kind": "local"},
+        "harness": "pi",
+        "model": "cartridge-solver",
+        "naming": "consecutive-id",
+        "inference": {"urls": vllm_url, "reasoning_effort": "off"},
+        "task": {"repo": "HuggingFaceSwarms/smallmath", "selector": "example-task"},
+        "agents": {
+            "roles": {
+                "planner": {"count": 1, "model": "cartridge-planner"},
+                "solver": {"count": 2, "model": "cartridge-solver"},
+                "verifier": {"count": 1, "model": "cartridge-verifier"},
+            }
+        },
+        "resources": {
+            "message_board": {
+                "channels": ["general"],
+                "wake": ["mention", "thread", "channel"],
+                "rules": {"max_len": 4000, "min_post_gap": "5s", "max_posts": 40, "max_channels": 1},
+            }
+        },
+        "tools": ["message_board.post", "message_board.read", "message_board.wait"],
+        "environment": {"backend": "docker"},
+        "workers": {"agents_per_worker": 4, "turn_timeout": "10m"},
+        "loop": {
+            "prompt": (
+                "Collaborate on #general: planner breaks down the task, solvers run independent attempts, "
+                "and verifier checks every result with code/tests before stopping."
+            ),
+            "every": "24h",
+            "notices": True,
+            "on": ["message_board.channel", "message_board.mention", "message_board.thread"],
+            "while": {"until": "20m", "until_from": "first_turn", "quiet": "45s", "max_rounds": 50},
+        },
+        "limits": {"run_timeout_seconds": 1500, "agent_max_turns": 30},
+    }
+    (root / "legion_multi_cartridge.yaml").write_text(
+        "# 1:1 Hugging Face Legion spec.yaml mapping 3 roles to hot-swapped WSP LoRA cartridges\n"
+        "# on ONE shared vLLM --enable-lora base model.\n"
+        "# Validate: evoswarm swarm validate legion_multi_cartridge.yaml\n"
+        "# Run:      evoswarm swarm run legion_multi_cartridge.yaml\n"
+        + yaml.safe_dump(legion_spec, sort_keys=False),
+        encoding="utf-8",
+    )
+    return root

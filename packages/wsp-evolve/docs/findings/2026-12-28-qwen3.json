@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-28",
+  "title": "The math cartridge helped with Python but called tools too often",
+  "result": "On the coding tasks we held back, it passed 99 of 120 attempts. The original passed 85.",
+  "limit": "It correctly left tools alone just once in 16 cases. We tested each cartridge separately.",
+  "source": "recipes/qwen3-8b/gguk2on-math-r16/scorecard.json"
+}

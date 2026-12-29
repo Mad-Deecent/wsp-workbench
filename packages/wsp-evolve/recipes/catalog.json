@@ -1,0 +1,32 @@
+{
+  "schema_version": "wsp-catalog/v1",
+  "name": "wsp-evolve-default",
+  "description": "Default bundled catalog of declarative WSP recipes and verified scorecards.",
+  "recipes": [
+    {
+      "slug": "qwen2.5-1.5b/simplerl-band0-4",
+      "recipe": "qwen2.5-1.5b/simplerl-band0-4/recipe.yaml",
+      "scorecard": "qwen2.5-1.5b/simplerl-band0-4/scorecard.json"
+    },
+    {
+      "slug": "r1-distill-qwen-1.5b/balanced-seed-r4",
+      "recipe": "r1-distill-qwen-1.5b/balanced-seed-r4/recipe.yaml",
+      "scorecard": "r1-distill-qwen-1.5b/balanced-seed-r4/scorecard.json"
+    },
+    {
+      "slug": "r1-distill-qwen-1.5b/oe-tapered-safe-r16",
+      "recipe": "r1-distill-qwen-1.5b/oe-tapered-safe-r16/recipe.yaml",
+      "scorecard": "r1-distill-qwen-1.5b/oe-tapered-safe-r16/scorecard.json"
+    },
+    {
+      "slug": "qwen3-8b/gguk2on-math-r16",
+      "recipe": "qwen3-8b/gguk2on-math-r16/recipe.yaml",
+      "scorecard": "qwen3-8b/gguk2on-math-r16/scorecard.json"
+    },
+    {
+      "slug": "qwen3-8b/nemotron-orch-r16",
+      "recipe": "qwen3-8b/nemotron-orch-r16/recipe.yaml",
+      "scorecard": "qwen3-8b/nemotron-orch-r16/scorecard.json"
+    }
+  ]
+}

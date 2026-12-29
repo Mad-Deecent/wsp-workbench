@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="410" viewBox="0 0 960 410" role="img" aria-label="How wsp-evolve works: bring compatible checkpoints, compile a tiny recipe with streaming SVD, and snap behavioral cartridges onto one shared base model.">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#D96B27"/>
+    </marker>
+    <marker id="arrow-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#9A9385"/>
+    </marker>
+    <filter id="card-shadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#3A3324" flood-opacity="0.05"/>
+    </filter>
+  </defs>
+
+  <!-- Outer editorial card -->
+  <rect x="8" y="8" width="944" height="394" rx="16" fill="#FAF7F0" stroke="#E5DEC9" stroke-width="1.5"/>
+
+  <!-- Header bar -->
+  <rect x="8" y="8" width="944" height="58" rx="16" fill="#FFFFFF"/>
+  <rect x="8" y="46" width="944" height="20" fill="#FFFFFF"/>
+  <line x1="8" y1="66" x2="952" y2="66" stroke="#EAE3D2" stroke-width="1.2"/>
+
+  <text x="34" y="44" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#1F2421">How wsp-evolve Works</text>
+  <text x="316" y="43" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" fill="#6E6A61">Zero-training behavioral cartridges</text>
+
+  <!-- Top-right emerald status pill -->
+  <rect x="652" y="22" width="276" height="30" rx="15" fill="#E6F6EC" stroke="#B7E1C6" stroke-width="1"/>
+  <circle cx="669" cy="37" r="4" fill="#2F9E5B"/>
+  <text x="681" y="41.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1D723E">Zero training · &lt;1.5 GB RAM · ~60s</text>
+
+  <!-- Stage 1: Bring Checkpoints -->
+  <g filter="url(#card-shadow)">
+    <rect x="30" y="92" width="268" height="232" rx="14" fill="#FFFFFF" stroke="#E5DEC9" stroke-width="1.2"/>
+  </g>
+  <rect x="46" y="106" width="26" height="26" rx="7" fill="#2E7DB2"/>
+  <text x="59" y="124" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">1</text>
+  <text x="82" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1F2421">Bring Checkpoints</text>
+  <line x1="46" y1="142" x2="282" y2="142" stroke="#EAE3D2" stroke-width="1"/>
+
+  <!-- Base Model pill box -->
+  <rect x="48" y="156" width="232" height="44" rx="10" fill="#E8F3FA" stroke="#BBD9EE" stroke-width="1"/>
+  <text x="164" y="175" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#1C5780">Base Model (1.5B–7B)</text>
+  <text x="164" y="191" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#416E8E">shared tokenizer &amp; embeddings</text>
+
+  <!-- Donor pill box -->
+  <rect x="48" y="210" width="232" height="44" rx="10" fill="#FDF5E2" stroke="#EAD093" stroke-width="1"/>
+  <text x="164" y="229" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#8F6208">RL Donor Checkpoint(s)</text>
+  <text x="164" y="245" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#8F6D2A">1 or more compatible post-trains</text>
+
+  <!-- Delta formula + gate badge -->
+  <text x="164" y="274" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#6E6A61">ΔW = W_donor − W_base</text>
+  <rect x="74" y="285" width="180" height="26" rx="13" fill="#E6F6EC" stroke="#B7E1C6" stroke-width="1"/>
+  <text x="164" y="302" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#1D723E">wsp check → GREEN ✓</text>
+
+  <!-- Connector Arrow 1 -> 2 -->
+  <line x1="298" y1="208" x2="342" y2="208" stroke="#D96B27" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <circle cx="305" cy="208" r="3.5" fill="#D96B27"/>
+
+  <!-- Stage 2: Compile Recipe -->
+  <g filter="url(#card-shadow)">
+    <rect x="346" y="92" width="268" height="232" rx="14" fill="#FFFFFF" stroke="#E5DEC9" stroke-width="1.2"/>
+  </g>
+  <rect x="362" y="106" width="26" height="26" rx="7" fill="#D96B27"/>
+  <text x="375" y="124" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">2</text>
+  <text x="398" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1F2421">Compile Recipe</text>
+  <line x1="362" y1="142" x2="598" y2="142" stroke="#EAE3D2" stroke-width="1"/>
+
+  <!-- Recipe YAML box -->
+  <rect x="364" y="156" width="232" height="44" rx="10" fill="#FBF0E6" stroke="#ECC7A8" stroke-width="1"/>
+  <text x="480" y="175" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12.5" font-weight="700" fill="#A64B14">recipe.yaml (~2 KB)</text>
+  <text x="480" y="191" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#9E623A">rank bands · layer ramps · donors</text>
+
+  <!-- Mini arrow down -->
+  <line x1="480" y1="201" x2="480" y2="213" stroke="#9A9385" stroke-width="1.5" marker-end="url(#arrow-muted)"/>
+
+  <!-- Streaming SVD box -->
+  <rect x="364" y="216" width="232" height="36" rx="9" fill="#F5F1E6" stroke="#E5DEC9" stroke-width="1"/>
+  <text x="480" y="238" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1F2421">Streaming SVD  (safe_open)</text>
+
+  <!-- Output cartridge + formats -->
+  <text x="480" y="272" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#1F2421">9–35 MB Cartridge</text>
+  <rect x="364" y="283" width="60" height="26" rx="13" fill="#E8F3FA" stroke="#BBD9EE" stroke-width="1"/>
+  <text x="394" y="300" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#1C5780">PEFT</text>
+  <rect x="432" y="283" width="60" height="26" rx="13" fill="#FBF0E6" stroke="#ECC7A8" stroke-width="1"/>
+  <text x="462" y="300" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#A64B14">GGUF</text>
+  <rect x="500" y="283" width="96" height="26" rx="13" fill="#E6F6EC" stroke="#B7E1C6" stroke-width="1"/>
+  <text x="548" y="300" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5" font-weight="700" fill="#1D723E">scorecard ✓</text>
+
+  <!-- Connector Arrow 2 -> 3 -->
+  <line x1="614" y1="208" x2="658" y2="208" stroke="#D96B27" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <circle cx="621" cy="208" r="3.5" fill="#D96B27"/>
+
+  <!-- Stage 3: Snap Onto 1 Base -->
+  <g filter="url(#card-shadow)">
+    <rect x="662" y="92" width="268" height="232" rx="14" fill="#FFFFFF" stroke="#E5DEC9" stroke-width="1.2"/>
+  </g>
+  <rect x="678" y="106" width="26" height="26" rx="7" fill="#2F9E5B"/>
+  <text x="691" y="124" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">3</text>
+  <text x="714" y="124" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1F2421">Snap Onto 1 Base</text>
+  <line x1="678" y1="142" x2="914" y2="142" stroke="#EAE3D2" stroke-width="1"/>
+
+  <!-- Three runtime pills -->
+  <rect x="680" y="156" width="232" height="32" rx="9" fill="#E8F3FA" stroke="#BBD9EE" stroke-width="1"/>
+  <text x="796" y="176" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1C5780">vLLM  ·  GPU hot-swap</text>
+
+  <rect x="680" y="196" width="232" height="32" rx="9" fill="#FBF0E6" stroke="#ECC7A8" stroke-width="1"/>
+  <text x="796" y="216" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#A64B14">llama.cpp · Ollama · LM Studio</text>
+
+  <rect x="680" y="236" width="232" height="32" rx="9" fill="#E6F6EC" stroke="#B7E1C6" stroke-width="1"/>
+  <text x="796" y="256" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="12" font-weight="600" fill="#1D723E">PEFT  ·  Free Colab T4</text>
+
+  <!-- Shared base foundation bar -->
+  <rect x="680" y="279" width="232" height="32" rx="8" fill="#1F2421"/>
+  <text x="796" y="299" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#FAF7F0">1 base model in VRAM (~1–3 GB)</text>
+
+  <!-- Footer verified strip -->
+  <line x1="30" y1="344" x2="930" y2="344" stroke="#EAE3D2" stroke-width="1.2"/>
+  <rect x="30" y="356" width="128" height="28" rx="14" fill="#E6F6EC" stroke="#B7E1C6" stroke-width="1"/>
+  <text x="94" y="374" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700" fill="#1D723E">Verified (N=179)</text>
+
+  <text x="172" y="374" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11.8" fill="#1F2421">
+    <tspan font-weight="700">oe-tapered-safe-r16</tspan>
+    <tspan fill="#6E6A61"> (35 MB): STEM </tspan>
+    <tspan font-weight="700" fill="#1D723E">23.2% → 40.6% (+17.3 pp)</tspan>
+    <tspan fill="#6E6A61"> · GPU </tspan>
+    <tspan font-weight="700" fill="#1D723E">−49%</tspan>
+    <tspan fill="#6E6A61"> · 6/6 guardrails ✓</tspan>
+  </text>
+  <text x="930" y="374" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="11" fill="#8A8478">bf16 holdout</text>
+</svg>

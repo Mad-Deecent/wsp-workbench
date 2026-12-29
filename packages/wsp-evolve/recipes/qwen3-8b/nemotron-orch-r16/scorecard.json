@@ -1,0 +1,49 @@
+{
+  "schema_version": "wsp-scorecard/v1",
+  "recipe_slug": "qwen3-8b/nemotron-orch-r16",
+  "recipe_sha256": "80deb9f227cc3aafb15bf289c860aaee456f3a29e7913288f2c72ca76dc4e6a1",
+  "dataset_name": "toolcall_orchestration_abstention_48",
+  "dataset_n": 48,
+  "dataset_md5": "be356f3fe07b185e8036ed0381ce0559",
+  "sampling": {
+    "temperature": 0.0,
+    "k": 1,
+    "max_tokens": 2048,
+    "primary_metric": "tool_token_savings_frac"
+  },
+  "metrics": {
+    "toolcall_overall_acc": 0.8333,
+    "base_toolcall_overall_acc": 0.8333,
+    "randctrl_toolcall_overall_acc": 0.7917,
+    "toolcall_abstention_acc": 0.5,
+    "base_toolcall_abstention_acc": 0.5,
+    "toolcall_truncations": 0.0,
+    "base_toolcall_truncations": 3.0,
+    "toolcall_total_tokens": 14049.0,
+    "base_toolcall_total_tokens": 22007.0,
+    "tool_token_savings_vs_base": 0.3616,
+    "tool_token_savings_vs_randctrl": 0.2834,
+    "toolcall_median_wall_s": 5.81,
+    "coding_holdout_pass_rate": 0.6833,
+    "coding_holdout_token_savings_vs_base": 0.144
+  },
+  "n_errors": 0,
+  "vs_base": {
+    "delta": 0.3616,
+    "ci95": [
+      0.1792,
+      0.5024
+    ],
+    "perm_p": 0.00025
+  },
+  "vs_spectrum_matched_randctrl": {
+    "delta": 0.2834,
+    "ci95": [
+      0.1451,
+      0.4006
+    ],
+    "perm_p": 0.00085
+  },
+  "guardrails_passed": true,
+  "notes": "Primary contrast (vs_base / vs_spectrum_matched_randctrl) measures tool-calling token efficiency (fraction saved) at matched observed accuracy and safe abstention (N=48: 16 schema + 16 disambiguation + 16 abstention, T=0.0): -36.2% tokens vs base Qwen/Qwen3-8B (p=0.00025) and -28.3% vs spectrum-matched random control (p=0.00085), matching observed base accuracy (40/48, 83.3%) and safe abstention (8/16) with 0 truncations (vs 3) — equal point estimates do not establish statistical equivalence. On holdout Python coding (N=30 x 4 seeds, task-clustered), accuracy was 68.3% vs 70.8% base (p=0.69) with -14.4% fewer tokens (p=0.00035). Head-to-head vs qwen3-8b/gguk2on-math-r16: +43.8 pp safer tool abstention (7W/0L, p=0.0169). Checks run (not the 1.5B 6-check HumanEval/IFEval/OOD suite): tool token efficiency PASS (-36.2% vs base, -28.3% vs randctrl), tool schema/disambig PASS (32/32), tool abstention MATCHED (8/16 vs 8/16 base), tool truncation PASS (0/48 vs 3/48), coding holdout token efficiency PASS (-14.4%), coding holdout accuracy 68.3% vs 70.8% (p=0.69, equivalence not established)."
+}
