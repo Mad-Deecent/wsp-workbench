@@ -51,8 +51,10 @@ def test_derive_cartridge_identity_matches_resolver_and_steward(tmp_path: Path) 
     cart_dir = _write_cartridge(tmp_path / "cart", "alpha")
     ident = derive_cartridge_identity("role/coding", cart_dir)
     assert isinstance(ident, CartridgeIdentity)
+    # Pinned backward-compatibility fixture guarding hash ordering and framing.
+    assert ident.digest == "418c83dd18663695c6ceead17e64d6a8ecf60fc57ef5c240caf7f090a0b1de72"
+    assert ident.lora_name == "role-coding-418c83dd"
     assert ident.lora_name == format_lora_name("role/coding", ident.digest)
-    assert ident.lora_name == f"role-coding-{ident.digest[:8]}"
 
     resolver = CartridgeResolver(
         cache_dir=tmp_path / "cache",
