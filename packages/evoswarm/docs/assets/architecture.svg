@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="510" viewBox="0 0 960 510" role="img" aria-label="EvoSwarm architecture diagram">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; }
+      .panel { fill: #161b22; stroke: #30363d; stroke-width: 1.2; }
+      .card-blue { fill: #112236; stroke: #388bfd; stroke-width: 1.4; }
+      .card-cyan { fill: #0d242c; stroke: #39c5cf; stroke-width: 1.4; }
+      .card-purple { fill: #1e1633; stroke: #a371f7; stroke-width: 1.5; }
+      .card-green { fill: #0f2618; stroke: #3fb950; stroke-width: 1.5; }
+      .card-amber { fill: #2b200b; stroke: #d29922; stroke-width: 1.4; }
+      .title { font: 700 20px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .subtitle { font: 400 12.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .label { font: 600 12.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .label-sm { font: 600 11px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #e6edf3; }
+      .meta { font: 400 10.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .mono { font: 500 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #c9d1d9; }
+      .badge { font: 700 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.5px; fill: #58a6ff; }
+      .flow { fill: none; stroke-width: 2; stroke-dasharray: 6 5; stroke-linecap: round; animation: dash 2.2s linear infinite; }
+      .flow-rev { fill: none; stroke-width: 1.8; stroke-dasharray: 5 5; stroke-linecap: round; animation: dash 2.8s linear infinite; }
+      .pulse { animation: pulse 2.6s ease-in-out infinite; }
+      @keyframes dash {
+        from { stroke-dashoffset: 22; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes pulse {
+        0%, 100% { opacity: 0.85; }
+        50% { opacity: 1; stroke-width: 2.2; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .flow, .flow-rev, .pulse { animation: none; }
+      }
+    </style>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#39c5cf"/>
+    </marker>
+    <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#a371f7"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3fb950"/>
+    </marker>
+    <marker id="arr-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d29922"/>
+    </marker>
+  </defs>
+
+  <!-- Card frame -->
+  <rect class="bg" x="1" y="1" width="958" height="508" rx="16"/>
+
+  <!-- Header -->
+  <text class="title" x="32" y="40">EvoSwarm Architecture</text>
+  <text class="subtitle" x="32" y="61">1:1 Legion Swarms · Sandboxed Pi Agents · Competitive OpenEvolve Archive</text>
+  <rect x="822" y="24" width="106" height="24" rx="12" fill="#112236" stroke="#388bfd" stroke-width="1"/>
+  <text class="badge" x="875" y="40" text-anchor="middle">v0.3 · ALPHA</text>
+
+  <!-- Top Row: User -> CLI/MCP -> HostLLMProxy -->
+  <rect class="panel" x="32" y="84" width="210" height="60" rx="10"/>
+  <text class="label" x="137" y="109" text-anchor="middle">Human / Coordinator AI</text>
+  <text class="meta" x="137" y="128" text-anchor="middle">Task · Evaluator · Token Budget</text>
+
+  <rect class="card-blue" x="284" y="84" width="262" height="60" rx="10"/>
+  <text class="label" x="415" y="109" text-anchor="middle">evoswarm CLI &amp; Stdio MCP</text>
+  <text class="mono" x="415" y="128" text-anchor="middle">init · swarm · evolve · parity-check</text>
+
+  <rect class="card-amber" x="588" y="84" width="340" height="60" rx="10"/>
+  <text class="label" x="758" y="109" text-anchor="middle">HostLLMProxy (Zero-Secret Gate)</text>
+  <text class="meta" x="758" y="128" text-anchor="middle">Host Auth Injection · Atomic Budget · JSON &amp; SSE</text>
+
+  <path class="flow" stroke="#58a6ff" d="M 242 114 L 278 114" marker-end="url(#arr-blue)"/>
+  <path class="flow" stroke="#d29922" d="M 546 114 L 582 114" marker-end="url(#arr-amber)"/>
+
+  <!-- Middle Left: Swarm Panel -->
+  <rect class="panel" x="32" y="172" width="460" height="222" rx="12"/>
+  <text class="badge" x="48" y="194">1:1 LEGION SPEC.YAML · SANDBOXED PI AGENTS</text>
+
+  <!-- 3 Specialists -->
+  <rect class="card-cyan" x="48" y="210" width="170" height="48" rx="8"/>
+  <text class="label-sm" x="133" y="231" text-anchor="middle">Refiner (Pi)</text>
+  <text class="meta" x="133" y="247" text-anchor="middle">Iterative refinement</text>
+
+  <rect class="card-cyan" x="48" y="268" width="170" height="48" rx="8"/>
+  <text class="label-sm" x="133" y="289" text-anchor="middle">Explorer (Pi)</text>
+  <text class="meta" x="133" y="305" text-anchor="middle">Novel algorithms</text>
+
+  <rect class="card-cyan" x="48" y="326" width="170" height="48" rx="8"/>
+  <text class="label-sm" x="133" y="347" text-anchor="middle">Critic (Pi)</text>
+  <text class="meta" x="133" y="363" text-anchor="middle">Edge cases &amp; bottlenecks</text>
+
+  <!-- Msgboard -->
+  <rect class="card-blue pulse" x="288" y="246" width="186" height="92" rx="10"/>
+  <text class="label" x="381" y="275" text-anchor="middle">Msgboard</text>
+  <text class="mono" x="381" y="295" text-anchor="middle">post / read / wait</text>
+  <text class="meta" x="381" y="314" text-anchor="middle">LIFO notes · ≤ 1,200 chars</text>
+  <text class="meta" x="381" y="328" text-anchor="middle">Live on local &amp; docker</text>
+
+  <!-- Specialist <-> Msgboard connectors -->
+  <path class="flow" stroke="#39c5cf" d="M 218 234 L 284 274" marker-end="url(#arr-cyan)" marker-start="url(#arr-cyan)"/>
+  <path class="flow" stroke="#39c5cf" d="M 218 292 L 284 292" marker-end="url(#arr-cyan)" marker-start="url(#arr-cyan)"/>
+  <path class="flow" stroke="#39c5cf" d="M 218 350 L 284 310" marker-end="url(#arr-cyan)" marker-start="url(#arr-cyan)"/>
+
+  <!-- Middle Right: Synthesis & Competitive Verifier -->
+  <rect class="panel" x="524" y="172" width="404" height="222" rx="12"/>
+  <text class="badge" x="540" y="194" style="fill: #a371f7;">SYNTHESIS &amp; COMPETITIVE VERIFICATION</text>
+
+  <rect class="card-purple pulse" x="544" y="218" width="166" height="128" rx="10"/>
+  <text class="label" x="627" y="248" text-anchor="middle">Synthesizer</text>
+  <text class="meta" x="627" y="268" text-anchor="middle">Combines strongest</text>
+  <text class="meta" x="627" y="283" text-anchor="middle">specialist ideas</text>
+  <rect x="558" y="298" width="138" height="32" rx="6" fill="#0d1117" stroke="#6e40c9" stroke-width="1"/>
+  <text class="mono" x="627" y="318" text-anchor="middle">--synthesizer-model</text>
+
+  <rect class="card-green" x="742" y="218" width="168" height="128" rx="10"/>
+  <text class="label" x="826" y="248" text-anchor="middle">Verifier</text>
+  <text class="mono" x="826" y="266" text-anchor="middle" style="fill: #3fb950;">--select-best</text>
+  <text class="meta" x="826" y="288" text-anchor="middle">Ranks every specialist</text>
+  <text class="meta" x="826" y="303" text-anchor="middle">+ merged candidate</text>
+  <text class="meta" x="826" y="324" text-anchor="middle" style="fill: #7ee787;">--network none / gVisor</text>
+
+  <path class="flow" stroke="#a371f7" d="M 492 292 L 538 282" marker-end="url(#arr-purple)"/>
+  <path class="flow" stroke="#3fb950" d="M 710 282 L 736 282" marker-end="url(#arr-green)"/>
+  <text class="meta" x="726" y="372" text-anchor="middle">Sandboxes: local (trusted) · docker · gVisor</text>
+
+  <!-- Bottom Row: OpenEvolve Archive + Model Endpoints -->
+  <rect class="card-green" x="32" y="424" width="460" height="62" rx="10"/>
+  <text class="label" x="262" y="450" text-anchor="middle">1:1 OpenEvolve Archive (MAP-Elites)</text>
+  <text class="meta" x="262" y="469" text-anchor="middle">Keeps best verified programs · islands · failure sentinel (-1e9)</text>
+
+  <rect class="panel" x="524" y="424" width="404" height="62" rx="10"/>
+  <text class="label" x="726" y="450" text-anchor="middle">Any OpenAI-Compatible Endpoint</text>
+  <text class="meta" x="726" y="469" text-anchor="middle">llama.cpp (GGUF) · Ollama · vLLM · OpenRouter · OpenAI</text>
+
+  <!-- Verifier -> Archive (winner path) -->
+  <path class="flow" stroke="#3fb950" d="M 826 346 L 826 408 L 498 446" marker-end="url(#arr-green)"/>
+  <text class="mono" x="668" y="405" text-anchor="middle" style="fill: #7ee787;">best verified winner</text>
+
+  <!-- Archive -> Specialists (evolutionary feedback loop) -->
+  <path class="flow-rev" stroke="#58a6ff" d="M 120 424 L 120 398" marker-end="url(#arr-blue)"/>
+  <text class="mono" x="196" y="414" text-anchor="middle" style="fill: #79c0ff;">next parent</text>
+
+  <!-- Proxy -> Endpoints -->
+  <path class="flow-rev" stroke="#d29922" d="M 910 144 L 942 144 L 942 455 L 932 455" marker-end="url(#arr-amber)"/>
+</svg>

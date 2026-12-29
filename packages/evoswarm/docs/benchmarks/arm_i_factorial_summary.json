@@ -1,0 +1,164 @@
+{
+  "experiment": "arm_i_2x2_factorial",
+  "tasks": 30,
+  "agents_per_task": 3,
+  "seed": 3407,
+  "summaries": {
+    "A_base_indep": {
+      "n_tasks": 30,
+      "n_agents": 90,
+      "round1_acc": 0.2333,
+      "agent_acc": 0.3111,
+      "final_passed_agents": 28,
+      "pass_at_3": 0.5667,
+      "pass_at_3_count": 17,
+      "vote_at_3": 0.2667,
+      "vote_at_3_count": 8,
+      "collective_rescue_count": 4,
+      "round1_zero_tasks": 17,
+      "collective_rescue_rate": 0.2353,
+      "llm_calls": 159,
+      "gpu_seconds": 2289.3,
+      "gpu_s_per_vote_solve": 286.16,
+      "cpu_verifier_seconds": 65.46,
+      "prompt_tokens": 26260,
+      "completion_tokens": 255371,
+      "total_tokens": 281631,
+      "board_messages": 0
+    },
+    "B_wsp_indep": {
+      "n_tasks": 30,
+      "n_agents": 90,
+      "round1_acc": 0.3444,
+      "agent_acc": 0.4222,
+      "final_passed_agents": 38,
+      "pass_at_3": 0.6333,
+      "pass_at_3_count": 19,
+      "vote_at_3": 0.4333,
+      "vote_at_3_count": 13,
+      "collective_rescue_count": 2,
+      "round1_zero_tasks": 13,
+      "collective_rescue_rate": 0.1538,
+      "llm_calls": 149,
+      "gpu_seconds": 2638.69,
+      "gpu_s_per_vote_solve": 202.98,
+      "cpu_verifier_seconds": 63.42,
+      "prompt_tokens": 25653,
+      "completion_tokens": 256737,
+      "total_tokens": 282390,
+      "board_messages": 0
+    },
+    "C_base_collab": {
+      "n_tasks": 30,
+      "n_agents": 90,
+      "round1_acc": 0.1778,
+      "agent_acc": 0.2778,
+      "final_passed_agents": 25,
+      "pass_at_3": 0.4333,
+      "pass_at_3_count": 13,
+      "vote_at_3": 0.2667,
+      "vote_at_3_count": 8,
+      "collective_rescue_count": 3,
+      "round1_zero_tasks": 20,
+      "collective_rescue_rate": 0.15,
+      "llm_calls": 164,
+      "gpu_seconds": 2410.54,
+      "gpu_s_per_vote_solve": 301.32,
+      "cpu_verifier_seconds": 47.16,
+      "prompt_tokens": 39371,
+      "completion_tokens": 270397,
+      "total_tokens": 309768,
+      "board_messages": 90
+    },
+    "D_wsp_collab": {
+      "n_tasks": 30,
+      "n_agents": 90,
+      "round1_acc": 0.2889,
+      "agent_acc": 0.4667,
+      "final_passed_agents": 42,
+      "pass_at_3": 0.6333,
+      "pass_at_3_count": 19,
+      "vote_at_3": 0.5,
+      "vote_at_3_count": 15,
+      "collective_rescue_count": 3,
+      "round1_zero_tasks": 14,
+      "collective_rescue_rate": 0.2143,
+      "llm_calls": 154,
+      "gpu_seconds": 2687.39,
+      "gpu_s_per_vote_solve": 179.16,
+      "cpu_verifier_seconds": 77.51,
+      "prompt_tokens": 43646,
+      "completion_tokens": 261294,
+      "total_tokens": 304940,
+      "board_messages": 90
+    }
+  },
+  "contrasts": {
+    "agent_acc": {
+      "weight_indep_B_minus_A": {
+        "delta": 0.1111,
+        "perm_p": 0.17
+      },
+      "weight_collab_D_minus_C": {
+        "delta": 0.1889,
+        "perm_p": 0.0224
+      },
+      "collab_base_C_minus_A": {
+        "delta": -0.0333,
+        "perm_p": 0.6373
+      },
+      "collab_wsp_D_minus_B": {
+        "delta": 0.0444,
+        "perm_p": 0.4728
+      },
+      "interaction_DC_minus_BA": {
+        "delta": 0.0778,
+        "perm_p": 0.3505
+      }
+    },
+    "vote_at_3": {
+      "weight_indep_B_minus_A": {
+        "delta": 0.1667,
+        "perm_p": 0.2273
+      },
+      "weight_collab_D_minus_C": {
+        "delta": 0.2333,
+        "perm_p": 0.0666
+      },
+      "collab_base_C_minus_A": {
+        "delta": 0.0,
+        "perm_p": 1.0
+      },
+      "collab_wsp_D_minus_B": {
+        "delta": 0.0667,
+        "perm_p": 0.6784
+      },
+      "interaction_DC_minus_BA": {
+        "delta": 0.0667,
+        "perm_p": 0.7535
+      }
+    },
+    "pass_at_3": {
+      "weight_indep_B_minus_A": {
+        "delta": 0.0667,
+        "perm_p": 0.777
+      },
+      "weight_collab_D_minus_C": {
+        "delta": 0.2,
+        "perm_p": 0.1147
+      },
+      "collab_base_C_minus_A": {
+        "delta": -0.1333,
+        "perm_p": 0.2876
+      },
+      "collab_wsp_D_minus_B": {
+        "delta": 0.0,
+        "perm_p": 1.0
+      },
+      "interaction_DC_minus_BA": {
+        "delta": 0.1333,
+        "perm_p": 0.4326
+      }
+    }
+  }
+}

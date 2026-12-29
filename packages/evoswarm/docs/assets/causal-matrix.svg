@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-label="Causal isolation matrix on circle_packing">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; }
+      .panel { fill: #161b22; stroke: #30363d; stroke-width: 1.2; }
+      .card-g { fill: #0f2618; stroke: #3fb950; stroke-width: 1.2; }
+      .card-b { fill: #112236; stroke: #388bfd; stroke-width: 1.2; }
+      .card-a { fill: #2b200b; stroke: #d29922; stroke-width: 1.2; }
+      .title { font: 700 20px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .subtitle { font: 400 12.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .panel-title { font: 700 13.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .panel-sub { font: 400 11px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .arm { font: 600 11.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #e6edf3; }
+      .meta { font: 400 10.2px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .val { font: 700 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #f0f6fc; }
+      .ref { font: 600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #8b949e; }
+      .badge { font: 700 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 0.4px; }
+      .foot { font: 400 10.2px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .shimmer { animation: shimmer 3s ease-in-out infinite; }
+      @keyframes shimmer {
+        0%, 100% { opacity: 0.92; }
+        50% { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .shimmer { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="958" height="468" rx="16"/>
+
+  <!-- Header -->
+  <text class="title" x="32" y="40">Causal Isolation Matrix on circle_packing</text>
+  <text class="subtitle" x="32" y="61">Strict num_islands=1 · 150k target budget · Delta/100k improvement over baseline (0.3718)</text>
+
+  <!-- Left Panel: Bars (x=32..578) -->
+  <rect class="panel" x="32" y="84" width="546" height="334" rx="12"/>
+  <text class="panel-title" x="52" y="112">Best Score &amp; Delta / 100k Efficiency</text>
+  <text class="panel-sub" x="558" y="112" text-anchor="end">bar scale: 0.00 - 1.00</text>
+
+  <!-- Dashed baseline at 0.3718 (bar track x=52..492, width=440 -> 0.3718*440=163.6 -> x=216) -->
+  <line x1="216" y1="138" x2="216" y2="380" stroke="#6e7681" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.65"/>
+  <text class="ref" x="216" y="131" text-anchor="middle">baseline 0.3718</text>
+
+  <!-- Arm F -->
+  <text class="arm" x="52" y="150">F · Qwen4 single-shot</text>
+  <text class="val" x="558" y="150" text-anchor="end" fill="#7ee787">0.9271</text>
+  <rect x="52" y="158" width="440" height="18" rx="5" fill="#21262d"/>
+  <rect class="shimmer" x="52" y="158" width="408" height="18" rx="5" fill="#3fb950"/>
+  <text class="meta" x="52" y="191">+0.3705 Delta/100k · 149.9k tok · 485s</text>
+  <text class="badge" x="558" y="191" text-anchor="end" fill="#7ee787">WINNER</text>
+
+  <!-- Arm G -->
+  <text class="arm" x="52" y="218">G · Qwen4 Best-of-3</text>
+  <text class="val" x="558" y="218" text-anchor="end">0.8223</text>
+  <rect x="52" y="226" width="440" height="18" rx="5" fill="#21262d"/>
+  <rect class="shimmer" x="52" y="226" width="362" height="18" rx="5" fill="#388bfd"/>
+  <text class="meta" x="52" y="259">+0.3014 Delta/100k · 149.5k tok · 501s active</text>
+
+  <!-- Arm H1 -->
+  <text class="arm" x="52" y="286">H1 · Swarm (no board) + Qwen4</text>
+  <text class="val" x="558" y="286" text-anchor="end">0.5992</text>
+  <rect x="52" y="294" width="440" height="18" rx="5" fill="#21262d"/>
+  <rect class="shimmer" x="52" y="294" width="264" height="18" rx="5" fill="#d29922"/>
+  <text class="meta" x="52" y="327">+0.1277 Delta/100k · 178k tok · 261s · synth 2/2</text>
+
+  <!-- Arm H2 -->
+  <text class="arm" x="52" y="354">H2 · Swarm (live board) + Qwen4</text>
+  <text class="val" x="558" y="354" text-anchor="end" fill="#d2a8ff">0.9168</text>
+  <rect x="52" y="362" width="440" height="18" rx="5" fill="#21262d"/>
+  <rect class="shimmer" x="52" y="362" width="403" height="18" rx="5" fill="#a371f7"/>
+  <text class="meta" x="52" y="394" fill="#d2a8ff">+0.2633 Delta/100k · 207k tok · 321s · 0/6 posts</text>
+
+  <!-- Right Panel: 3 Honest Causal Takeaways (x=598..928) -->
+  <rect class="panel" x="598" y="84" width="330" height="334" rx="12"/>
+  <text class="panel-title" x="618" y="112">3 Honest Findings</text>
+
+  <rect class="card-g" x="616" y="130" width="294" height="82" rx="10"/>
+  <text class="badge" x="632" y="150" fill="#7ee787">1 · MODEL STRENGTH WON</text>
+  <text class="meta" x="632" y="170" fill="#e6edf3">Qwen4 single-shot beat every arm</text>
+  <text class="meta" x="632" y="186">on score (0.9271) and efficiency</text>
+  <text class="meta" x="632" y="202">(3.18x higher Delta/100k vs 9B).</text>
+
+  <rect class="card-b" x="616" y="226" width="294" height="82" rx="10"/>
+  <text class="badge" x="632" y="246" fill="#79c0ff">2 · BUDGET CLAMP VERIFIED</text>
+  <text class="meta" x="632" y="266" fill="#e6edf3">HostLLMProxy held strict limits:</text>
+  <text class="meta" x="632" y="282">Arm F: 149,871 / 150,000 tok</text>
+  <text class="meta" x="632" y="298">Arm G: 149,466 / 150,000 tok.</text>
+
+  <rect class="card-a" x="616" y="322" width="294" height="82" rx="10"/>
+  <text class="badge" x="632" y="342" fill="#e3b341">3 · BOARD AUDIT: 0/6 POSTED</text>
+  <text class="meta" x="632" y="362" fill="#e6edf3">6/6 joined msgboard, 0 posted.</text>
+  <text class="meta" x="632" y="378">H1/H2 spread is synthesis variance.</text>
+  <text class="meta" x="632" y="394">3-seed prompted A/B test next.</text>
+
+  <!-- Footer -->
+  <text class="foot" x="32" y="446">Single-seed causal check (0 fallbacks · 0 eval fails). Strong synthesis beat best 9B specialist 4/4 times in 1.5-1.9x less wall time.</text>
+</svg>

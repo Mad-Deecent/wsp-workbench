@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" role="img" aria-label="5-arm circle packing ablation results">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; stroke: #30363d; stroke-width: 1.5; }
+      .panel { fill: #161b22; stroke: #30363d; stroke-width: 1.2; }
+      .title { font: 700 20px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .subtitle { font: 400 12.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .panel-title { font: 700 13.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .panel-sub { font: 400 11px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .arm { font: 500 11.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #c9d1d9; }
+      .arm-hi { font: 700 11.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .val { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #c9d1d9; }
+      .val-hi { font: 700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #f0f6fc; }
+      .ref { font: 600 9.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #8b949e; }
+      .foot { font: 400 10.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .shimmer { animation: shimmer 3s ease-in-out infinite; }
+      @keyframes shimmer {
+        0%, 100% { opacity: 0.92; }
+        50% { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .shimmer { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="958" height="538" rx="16"/>
+
+  <!-- Header -->
+  <text class="title" x="32" y="40">5-Arm Ablation on Upstream circle_packing</text>
+  <text class="subtitle" x="32" y="61">SmolSwarm-9B (--no-thinking) · 150k target token budget · single-seed preliminary results</text>
+
+  <!-- Panel 1: Solution Quality (Top Left) -->
+  <rect class="panel" x="32" y="82" width="436" height="214" rx="12"/>
+  <text class="panel-title" x="50" y="108">Solution Quality</text>
+  <text class="panel-sub" x="450" y="108" text-anchor="end">higher is better</text>
+
+  <!-- Baseline dashed line (0.3718 / 0.80 * 200 = 93px -> x = 185 + 93 = 278) -->
+  <line x1="278" y1="126" x2="278" y2="272" stroke="#6e7681" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text class="ref" x="278" y="285" text-anchor="middle">baseline 0.3718</text>
+
+  <!-- Rows -->
+  <text class="arm" x="176" y="144" text-anchor="end">Single-shot (vllm)</text>
+  <rect x="185" y="132" width="200" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="185" y="132" width="139" height="16" rx="4" fill="#484f58"/>
+  <text class="val" x="394" y="144">0.5561</text>
+
+  <text class="arm-hi" x="176" y="173" text-anchor="end">Best-of-3 (control)</text>
+  <rect x="185" y="161" width="200" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="185" y="161" width="177" height="16" rx="4" fill="#3fb950"/>
+  <text class="val-hi" x="394" y="173" fill="#7ee787">0.7086</text>
+
+  <text class="arm" x="176" y="202" text-anchor="end">Multi-turn (pi)</text>
+  <rect x="185" y="190" width="200" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="185" y="190" width="175" height="16" rx="4" fill="#388bfd"/>
+  <text class="val" x="394" y="202">0.7008</text>
+
+  <text class="arm" x="176" y="231" text-anchor="end">3-agent swarm</text>
+  <rect x="185" y="219" width="200" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="185" y="219" width="143" height="16" rx="4" fill="#d29922"/>
+  <text class="val" x="394" y="231">0.5719</text>
+
+  <text class="arm-hi" x="176" y="260" text-anchor="end">Swarm + Qwen4 synth</text>
+  <rect x="185" y="248" width="200" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="185" y="248" width="176" height="16" rx="4" fill="#a371f7"/>
+  <text class="val-hi" x="394" y="260" fill="#d2a8ff">0.7042</text>
+
+  <!-- Panel 2: Elapsed Wall Time (Top Right) -->
+  <rect class="panel" x="492" y="82" width="436" height="214" rx="12"/>
+  <text class="panel-title" x="510" y="108">Elapsed Wall Time</text>
+  <text class="panel-sub" x="910" y="108" text-anchor="end">lower is better</text>
+
+  <text class="arm" x="636" y="144" text-anchor="end">Single-shot (vllm)</text>
+  <rect x="645" y="132" width="195" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="645" y="132" width="179" height="16" rx="4" fill="#484f58"/>
+  <text class="val" x="849" y="144">18.4 min</text>
+
+  <text class="arm" x="636" y="173" text-anchor="end">Best-of-3 (control)</text>
+  <rect x="645" y="161" width="195" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="645" y="161" width="132" height="16" rx="4" fill="#3fb950"/>
+  <text class="val" x="849" y="173">13.5 min</text>
+
+  <text class="arm" x="636" y="202" text-anchor="end">Multi-turn (pi)</text>
+  <rect x="645" y="190" width="195" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="645" y="190" width="110" height="16" rx="4" fill="#388bfd"/>
+  <text class="val" x="849" y="202">11.2 min</text>
+
+  <text class="arm" x="636" y="231" text-anchor="end">3-agent swarm</text>
+  <rect x="645" y="219" width="195" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="645" y="219" width="129" height="16" rx="4" fill="#d29922"/>
+  <text class="val" x="849" y="231">13.2 min</text>
+
+  <text class="arm-hi" x="636" y="260" text-anchor="end">Swarm + Qwen4 synth</text>
+  <rect x="645" y="248" width="195" height="16" rx="4" fill="#21262d"/>
+  <rect class="shimmer" x="645" y="248" width="53" height="16" rx="4" fill="#a371f7"/>
+  <text class="val-hi" x="849" y="260" fill="#d2a8ff">5.4 min</text>
+  <text class="ref" x="706" y="260" fill="#d2a8ff">2.5x faster</text>
+
+  <!-- Panel 3: Actual Token Spend vs 150k Target (Bottom) -->
+  <rect class="panel" x="32" y="314" width="896" height="184" rx="12"/>
+  <text class="panel-title" x="50" y="340">Actual Token Consumption vs. 150k Target Budget</text>
+  <text class="panel-sub" x="910" y="340" text-anchor="end">includes synthesis · honest overshoot view</text>
+
+  <!-- Dashed 150k budget line: 200 + (150/520)*640 = 384.6 -->
+  <line x1="385" y1="354" x2="385" y2="480" stroke="#f85149" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text class="ref" x="385" y="492" text-anchor="middle" fill="#ff7b72">150k target budget</text>
+
+  <text class="arm" x="190" y="370" text-anchor="end">Single-shot (vllm)</text>
+  <rect x="200" y="358" width="640" height="15" rx="4" fill="#21262d"/>
+  <rect x="200" y="358" width="195" height="15" rx="4" fill="#484f58"/>
+  <text class="val" x="849" y="370">158k</text>
+
+  <text class="arm" x="190" y="394" text-anchor="end">Best-of-3 (control)</text>
+  <rect x="200" y="382" width="640" height="15" rx="4" fill="#21262d"/>
+  <rect x="200" y="382" width="197" height="15" rx="4" fill="#3fb950"/>
+  <text class="val" x="849" y="394">160k</text>
+
+  <text class="arm" x="190" y="418" text-anchor="end">Multi-turn (pi) *</text>
+  <rect x="200" y="406" width="640" height="15" rx="4" fill="#21262d"/>
+  <rect x="200" y="406" width="391" height="15" rx="4" fill="#388bfd"/>
+  <text class="val" x="849" y="418" fill="#79c0ff">317k</text>
+
+  <text class="arm" x="190" y="442" text-anchor="end">3-agent swarm *</text>
+  <rect x="200" y="430" width="640" height="15" rx="4" fill="#21262d"/>
+  <rect x="200" y="430" width="592" height="15" rx="4" fill="#d29922"/>
+  <text class="val" x="849" y="442" fill="#e3b341">481k</text>
+
+  <text class="arm-hi" x="190" y="466" text-anchor="end">Swarm + Qwen4 synth</text>
+  <rect x="200" y="454" width="640" height="15" rx="4" fill="#21262d"/>
+  <rect x="200" y="454" width="220" height="15" rx="4" fill="#a371f7"/>
+  <!-- Marker tick at 94.2k (iter 1 winner) -->
+  <line x1="316" y1="452" x2="316" y2="471" stroke="#f0f6fc" stroke-width="1.8"/>
+  <text class="ref" x="430" y="466" fill="#d2a8ff">tick: hit 0.7042 @ 94k</text>
+  <text class="val-hi" x="849" y="466" fill="#d2a8ff">179k</text>
+
+  <!-- Footnote -->
+  <text class="foot" x="32" y="520">* Island prefetching drained in-flight iterations past 150k. 0 fallbacks · 0 zero-score swarm DB entries · Strong-model-alone control pending.</text>
+</svg>

@@ -1,0 +1,35 @@
+# Turn-key Docker Desktop setup for evoswarm.
+#
+# Build the sandbox image (Node 24 + Pi 1.5.0 + Python 3):
+#   docker compose build sandbox
+#
+# Optional persistent Msgboard server on http://127.0.0.1:8765:
+#   docker compose --profile board up -d msgboard
+
+services:
+  sandbox:
+    image: ghcr.io/mad-deecent/evoswarm-sandbox:latest
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    command: ["pi", "--version"]
+    profiles: ["build"]
+
+  msgboard:
+    image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    profiles: ["board"]
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - .:/app:ro
+      - msgboard-data:/data
+    working_dir: /app
+    command:
+      - sh
+      - -lc
+      - |
+        uv run --no-sync --offline python -m msgboard.cli init --data-dir /data 2>/dev/null || true
+        exec uv run --no-sync --offline python -m msgboard.cli serve --data-dir /data --host 0.0.0.0 --port 8765
+
+volumes:
+  msgboard-data:

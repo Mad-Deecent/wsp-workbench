@@ -1,0 +1,51 @@
+# 1:1 Legion spec.yaml starter (per-role model/endpoint/backend overrides supported).
+# Validate: evoswarm swarm validate examples/legion-starter/spec.yaml
+# Run:      evoswarm swarm run examples/legion-starter/spec.yaml
+name: starter-team
+compute:
+  kind: local
+harness: pi
+model: gpt-4o-mini
+naming: consecutive-id
+inference:
+  urls: https://api.openai.com/v1
+  api_key_env: OPENAI_API_KEY
+  reasoning_effort: 'off'
+task:
+  repo: HuggingFaceSwarms/smallmath
+  selector: example-task  # replace with your Harbor task selector
+agents:
+  roles:
+    planner:
+      count: 1
+    solver:
+      count: 2
+resources:
+  message_board:
+    channels: [general]
+    wake: ["mention", "thread", "channel"]
+    rules:
+      max_len: 4000
+      min_post_gap: 5s
+      max_posts: 40
+      max_channels: 1
+tools: [message_board.post, message_board.read, message_board.wait]
+environment:
+  backend: docker
+workers:
+  agents_per_worker: 3
+  turn_timeout: 10m
+loop:
+  prompt: "Read the board, share a brief plan, verify every answer with code, and stop when done."
+  every: 24h
+  notices: true
+  on: ["message_board.channel", "message_board.mention", "message_board.thread"]
+  while:
+    until: 20m
+    until_from: first_turn
+    quiet: 45s
+    max_rounds: 50
+    agent_output_tokens: 32768
+limits:
+  run_timeout_seconds: 1500
+  agent_max_turns: 30

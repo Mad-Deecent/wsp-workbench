@@ -1,0 +1,29 @@
+# Standard upstream OpenEvolve config.yaml
+max_iterations: 10
+checkpoint_interval: 5
+diff_based_evolution: false
+log_level: INFO
+
+llm:
+  api_base: http://localhost:8000/v1
+  models:
+    - name: your-model
+      weight: 1.0
+  temperature: 0.7
+  max_tokens: 4096
+  timeout: 120
+
+prompt:
+  system_message: >
+    Improve search_minimum to find the global minimum of a smooth 2D multimodal
+    function within the given bounds and step budget.
+  include_artifacts: true
+
+database:
+  population_size: 40
+  archive_size: 20
+  num_islands: 2
+
+evaluator:
+  timeout: 30
+  parallel_evaluations: 2

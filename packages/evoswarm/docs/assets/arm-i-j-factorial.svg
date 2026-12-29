@@ -1,0 +1,276 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="650" viewBox="0 0 1080 650" role="img" aria-label="Do 35 MB adapters help small AI teams? Results from two Python coding puzzle experiments.">
+  <defs>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#0b0f15"/>
+    </linearGradient>
+    <linearGradient id="bar-green" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2ea043"/>
+      <stop offset="100%" stop-color="#3fb950"/>
+    </linearGradient>
+    <linearGradient id="bar-purple" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#8957e5"/>
+      <stop offset="100%" stop-color="#a371f7"/>
+    </linearGradient>
+    <linearGradient id="bar-blue" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1f6feb"/>
+      <stop offset="100%" stop-color="#388bfd"/>
+    </linearGradient>
+    <linearGradient id="bar-red" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#da3633"/>
+      <stop offset="100%" stop-color="#f85149"/>
+    </linearGradient>
+    <clipPath id="takeaway-clip">
+      <rect x="32" y="584" width="1016" height="44" rx="12"/>
+    </clipPath>
+    <style>
+      .bg { fill: url(#bg-grad); stroke: #30363d; stroke-width: 1.5; }
+      .panel { fill: #161b22; stroke: #30363d; stroke-width: 1.2; }
+      .hi-g { fill: #0f2618; stroke: #3fb950; stroke-width: 1.2; }
+      .hi-p { fill: #1e1633; stroke: #a371f7; stroke-width: 1.2; }
+      .hi-a { fill: #2b200b; stroke: #d29922; stroke-width: 1.2; }
+      .hi-r { fill: #2d1517; stroke: #f85149; stroke-width: 1.2; }
+      .pill { fill: #21262d; stroke: #30363d; stroke-width: 1; }
+      .pill-r { fill: #3d181c; stroke: #f85149; stroke-width: 1; }
+      .banner { fill: #161b22; stroke: #30363d; stroke-width: 1.2; }
+      .title { font: 700 22px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; letter-spacing: -0.2px; }
+      .subtitle { font: 400 13px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .panel-title { font: 700 13.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .panel-sub { font: 400 10.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .pill-txt { font: 600 10px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #c9d1d9; }
+      .pill-txt-r { font: 700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ff7b72; }
+      .sec-title { font: 700 11.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .legend { font: 500 10.2px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #c9d1d9; }
+      .lbl { font: 600 11.2px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #e6edf3; }
+      .lbl-g { font: 700 11.2px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #7ee787; }
+      .lbl-r { font: 700 11.2px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #ff7b72; }
+      .sublbl { font: 400 10px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #c9d1d9; }
+      .sublbl-g { font: 600 10px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #7ee787; }
+      .sublbl-r { font: 600 10px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #ff7b72; }
+      .meta { font: 400 9.2px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #8b949e; }
+      .meta-g { font: 600 9.2px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #7ee787; }
+      .val { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #c9d1d9; }
+      .val-hi { font: 700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #f0f6fc; }
+      .val-p { font: 700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #d2a8ff; }
+      .val-r { font: 700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ff7b72; }
+      .delta { font: 600 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #8b949e; }
+      .ref { font: 600 9.2px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #6e7681; }
+      .badge { font: 700 8.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; letter-spacing: 0.5px; }
+      .kpi-big { font: 700 19px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #f0f6fc; }
+      .kpi-unit { font: 600 11.5px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #c9d1d9; }
+      .kpi-sub { font: 400 9.6px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #c9d1d9; }
+      .amber-txt { font: 600 10px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #e3b341; }
+      .foot { font: 400 9.6px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #8b949e; }
+      .tag { font: 700 9.8px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #7ee787; letter-spacing: 0.8px; }
+      .takeaway { font: 500 11.8px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; fill: #e6edf3; }
+      .track { fill: #21262d; }
+      .grid { stroke: #30363d; stroke-width: 1; stroke-dasharray: 3 3; }
+      .shimmer { animation: shimmer 3s ease-in-out infinite; }
+      @keyframes shimmer {
+        0%, 100% { opacity: 0.92; }
+        50% { opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .shimmer { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <rect class="bg" x="1" y="1" width="1078" height="648" rx="16"/>
+
+  <!-- Header -->
+  <text class="title" x="32" y="42">Do 35 MB Adapters Help Small AI Teams?</text>
+  <text class="subtitle" x="32" y="66">3 small AI agents (1.5B) · 2 tries per Python puzzle · graded by automated unit tests</text>
+
+  <!-- ==================== LEFT PANEL: EXPERIMENT 1 ==================== -->
+  <rect class="panel" x="32" y="90" width="500" height="476" rx="12"/>
+  <text class="panel-title" x="52" y="118">1. Adding a 35 MB Adapter</text>
+  <rect class="pill" x="420" y="102" width="92" height="22" rx="11"/>
+  <text class="pill-txt" x="466" y="117" text-anchor="middle">30 puzzles</text>
+
+  <!-- Legend -->
+  <rect x="52" y="134" width="10" height="8" rx="2" fill="url(#bar-blue)"/>
+  <rect x="63" y="134" width="6" height="8" rx="1" fill="url(#bar-green)"/>
+  <text class="legend" x="75" y="142">Single-agent pass rate</text>
+  <rect x="206" y="134" width="10" height="8" rx="2" fill="url(#bar-purple)"/>
+  <text class="legend" x="221" y="142">Team majority vote</text>
+  <text class="panel-sub" x="512" y="142" text-anchor="end">0–60%</text>
+  <line x1="52" y1="152" x2="512" y2="152" stroke="#30363d" stroke-width="1"/>
+
+  <!-- Gridlines (track x=216..426, width=210 => 3.5 px per %) -->
+  <line class="grid" x1="216" y1="160" x2="216" y2="418"/>
+  <line class="grid" x1="303.5" y1="160" x2="303.5" y2="418"/>
+  <line class="grid" x1="391" y1="160" x2="391" y2="418"/>
+  <text class="ref" x="216" y="432" text-anchor="middle">0%</text>
+  <text class="ref" x="303.5" y="432" text-anchor="middle">25%</text>
+  <text class="ref" x="391" y="432" text-anchor="middle">50%</text>
+
+  <!-- Row 1: Base model · Working alone -->
+  <text class="lbl" x="204" y="178" text-anchor="end">Base model</text>
+  <text class="sublbl" x="204" y="193" text-anchor="end">Working alone</text>
+  <text class="meta" x="204" y="207" text-anchor="end">286s GPU / win</text>
+  <rect class="track" x="216" y="170" width="210" height="14" rx="4"/>
+  <rect x="216" y="170" width="109" height="14" rx="4" fill="url(#bar-blue)"/>
+  <text class="val" x="436" y="181">31.1%</text>
+  <rect class="track" x="216" y="189" width="210" height="14" rx="4"/>
+  <rect x="216" y="189" width="93" height="14" rx="4" fill="url(#bar-purple)"/>
+  <text class="val" x="436" y="200">26.7%</text>
+
+  <!-- Row 2: Base model · Sharing notes -->
+  <text class="lbl" x="204" y="240" text-anchor="end">Base model</text>
+  <text class="sublbl" x="204" y="255" text-anchor="end">Sharing notes</text>
+  <text class="meta" x="204" y="269" text-anchor="end">301s GPU / win</text>
+  <rect class="track" x="216" y="232" width="210" height="14" rx="4"/>
+  <rect x="216" y="232" width="97" height="14" rx="4" fill="url(#bar-blue)"/>
+  <text class="val" x="436" y="243">27.8%</text>
+  <rect class="track" x="216" y="251" width="210" height="14" rx="4"/>
+  <rect x="216" y="251" width="93" height="14" rx="4" fill="url(#bar-purple)"/>
+  <text class="val" x="436" y="262">26.7%</text>
+
+  <!-- Row 3: + 35 MB adapter · Working alone -->
+  <text class="lbl" x="204" y="302" text-anchor="end">+ 35 MB adapter</text>
+  <text class="sublbl" x="204" y="317" text-anchor="end">Working alone</text>
+  <text class="meta" x="204" y="331" text-anchor="end">203s GPU / win</text>
+  <rect class="track" x="216" y="294" width="210" height="14" rx="4"/>
+  <rect x="216" y="294" width="148" height="14" rx="4" fill="url(#bar-blue)"/>
+  <text class="val" x="436" y="305">42.2%</text>
+  <rect class="track" x="216" y="313" width="210" height="14" rx="4"/>
+  <rect x="216" y="313" width="152" height="14" rx="4" fill="url(#bar-purple)"/>
+  <text class="val" x="436" y="324">43.3%</text>
+
+  <!-- Row 4: + 35 MB adapter · Sharing notes (Best) -->
+  <rect class="hi-g" x="48" y="352" width="468" height="64" rx="10"/>
+  <text class="lbl-g" x="204" y="372" text-anchor="end">+ 35 MB adapter</text>
+  <text class="sublbl-g" x="204" y="387" text-anchor="end">Sharing notes ★</text>
+  <text class="meta-g" x="204" y="401" text-anchor="end">179s GPU / win</text>
+  <rect class="track" x="216" y="365" width="210" height="14" rx="4"/>
+  <rect class="shimmer" x="216" y="365" width="163" height="14" rx="4" fill="url(#bar-green)"/>
+  <text class="val-hi" x="436" y="376">46.7%</text>
+  <rect class="track" x="216" y="384" width="210" height="14" rx="4"/>
+  <rect class="shimmer" x="216" y="384" width="175" height="14" rx="4" fill="url(#bar-purple)"/>
+  <text class="val-p" x="436" y="395">50.0%</text>
+
+  <!-- KPI Cards -->
+  <rect class="hi-g" x="52" y="444" width="224" height="66" rx="10"/>
+  <text class="badge" x="66" y="462" fill="#7ee787">ADAPTER VS. BASE (SHARING)</text>
+  <text class="kpi-big" x="66" y="485">+19 pts <tspan class="kpi-unit">pass rate</tspan></text>
+  <text class="kpi-sub" x="66" y="501">47% vs 28% · real signal (p=0.022)</text>
+
+  <rect class="hi-p" x="288" y="444" width="224" height="66" rx="10"/>
+  <text class="badge" x="302" y="462" fill="#d2a8ff">GPU TIME PER TEAM WIN</text>
+  <text class="kpi-big" x="302" y="485">−41% <tspan class="kpi-unit">GPU time</tspan></text>
+  <text class="kpi-sub" x="302" y="501">179s vs 301s per solved puzzle</text>
+
+  <!-- Honest Caveat -->
+  <text class="foot" x="52" y="531">Caveat: Sharing notes slightly hurt the base model and slightly helped the adapter,</text>
+  <text class="foot" x="52" y="547">but 30 puzzles is too small to prove that synergy isn&apos;t luck.</text>
+
+  <!-- ==================== RIGHT PANEL: EXPERIMENT 2 ==================== -->
+  <rect class="panel" x="548" y="90" width="500" height="476" rx="12"/>
+  <text class="panel-title" x="568" y="118">2. Same Adapter vs. Mixed Adapters</text>
+  <rect class="pill" x="898" y="102" width="130" height="22" rx="11"/>
+  <text class="pill-txt" x="963" y="117" text-anchor="middle">60 puzzles · 2 runs</text>
+
+  <!-- Legend -->
+  <rect x="568" y="134" width="10" height="8" rx="2" fill="url(#bar-blue)"/>
+  <rect x="579" y="134" width="6" height="8" rx="1" fill="url(#bar-green)"/>
+  <text class="legend" x="591" y="142">Single-agent pass rate</text>
+  <rect x="722" y="134" width="10" height="8" rx="2" fill="url(#bar-purple)"/>
+  <text class="legend" x="737" y="142">Team majority vote</text>
+  <text class="panel-sub" x="1028" y="142" text-anchor="end">0–60%</text>
+  <line x1="568" y1="152" x2="1028" y2="152" stroke="#30363d" stroke-width="1"/>
+
+  <!-- Top Comparison Gridlines (track x=732..942, width=210 => 3.5 px per %) -->
+  <line class="grid" x1="732" y1="160" x2="732" y2="286"/>
+  <line class="grid" x1="819.5" y1="160" x2="819.5" y2="286"/>
+  <line class="grid" x1="907" y1="160" x2="907" y2="286"/>
+
+  <!-- Same best adapter (highlighted winner) -->
+  <rect class="hi-g" x="564" y="164" width="468" height="62" rx="10"/>
+  <text class="lbl-g" x="720" y="183" text-anchor="end">Same best adapter</text>
+  <text class="sublbl-g" x="720" y="198" text-anchor="end">All 3 agents ★</text>
+  <text class="meta-g" x="720" y="212" text-anchor="end">196s GPU / win</text>
+  <rect class="track" x="732" y="177" width="210" height="14" rx="4"/>
+  <rect class="shimmer" x="732" y="177" width="160" height="14" rx="4" fill="url(#bar-green)"/>
+  <text class="val-hi" x="952" y="188">45.6%</text>
+  <rect class="track" x="732" y="196" width="210" height="14" rx="4"/>
+  <rect class="shimmer" x="732" y="196" width="158" height="14" rx="4" fill="url(#bar-purple)"/>
+  <text class="val-p" x="952" y="207">45.0%</text>
+
+  <!-- 3 different adapters -->
+  <text class="lbl" x="720" y="248" text-anchor="end">3 different adapters</text>
+  <text class="sublbl" x="720" y="263" text-anchor="end">One per agent</text>
+  <text class="meta" x="720" y="277" text-anchor="end">273s GPU / win</text>
+  <rect class="track" x="732" y="241" width="210" height="14" rx="4"/>
+  <rect x="732" y="241" width="128" height="14" rx="4" fill="url(#bar-blue)"/>
+  <text class="val" x="952" y="252">36.7%</text>
+  <rect class="track" x="732" y="260" width="210" height="14" rx="4"/>
+  <rect x="732" y="260" width="128" height="14" rx="4" fill="url(#bar-purple)"/>
+  <text class="val" x="952" y="271">36.7%</text>
+
+  <!-- Amber Callout Strip (2 lines) -->
+  <rect class="hi-a" x="568" y="296" width="460" height="44" rx="10"/>
+  <text class="amber-txt" x="798" y="314" text-anchor="middle">Mixing adapters burned +10% more tokens and +12s GPU time</text>
+  <text class="amber-txt" x="798" y="330" text-anchor="middle">per puzzle — while scoring lower on every accuracy metric.</text>
+
+  <!-- Divider & Per-Agent Diagnostic Header -->
+  <line x1="568" y1="352" x2="1028" y2="352" stroke="#30363d" stroke-width="1"/>
+  <text class="sec-title" x="568" y="372">Why did mixing adapters lose?</text>
+  <rect x="848" y="364" width="10" height="8" rx="2" fill="url(#bar-green)"/>
+  <text class="legend" x="862" y="372">All best</text>
+  <rect x="914" y="364" width="10" height="8" rx="2" fill="url(#bar-red)"/>
+  <text class="legend" x="928" y="372">Mixed</text>
+  <text class="panel-sub" x="1028" y="372" text-anchor="end">0–60%</text>
+
+  <!-- Diagnostic Gridlines (track x=724..898, width=174 => 2.9 px per %) -->
+  <line class="grid" x1="724" y1="382" x2="724" y2="516"/>
+  <line class="grid" x1="796.5" y1="382" x2="796.5" y2="516"/>
+  <line class="grid" x1="869" y1="382" x2="869" y2="516"/>
+  <text class="ref" x="724" y="528" text-anchor="middle">0%</text>
+  <text class="ref" x="796.5" y="528" text-anchor="middle">25%</text>
+  <text class="ref" x="869" y="528" text-anchor="middle">50%</text>
+
+  <!-- Agent 1 -->
+  <text class="lbl" x="714" y="399" text-anchor="end">Agent 1</text>
+  <text class="sublbl" x="714" y="413" text-anchor="end">Kept best adapter</text>
+  <rect class="track" x="724" y="388" width="174" height="12" rx="3"/>
+  <rect x="724" y="388" width="131" height="12" rx="3" fill="url(#bar-green)"/>
+  <text class="val" x="906" y="398">45.0%</text>
+  <rect class="track" x="724" y="404" width="174" height="12" rx="3"/>
+  <rect x="724" y="404" width="121" height="12" rx="3" fill="url(#bar-red)"/>
+  <text class="val" x="906" y="414">41.7%</text>
+  <text class="delta" x="1020" y="406" text-anchor="end">−3 pts</text>
+
+  <!-- Agent 2 (highlighted regression) -->
+  <rect class="hi-r" x="564" y="428" width="468" height="48" rx="10"/>
+  <text class="lbl-r" x="714" y="449" text-anchor="end">Agent 2</text>
+  <text class="sublbl-r" x="714" y="463" text-anchor="end">Verbose math adapter</text>
+  <rect class="track" x="724" y="438" width="174" height="12" rx="3"/>
+  <rect x="724" y="438" width="135" height="12" rx="3" fill="url(#bar-green)"/>
+  <text class="val-hi" x="906" y="448">46.7%</text>
+  <rect class="track" x="724" y="454" width="174" height="12" rx="3"/>
+  <rect x="724" y="454" width="82" height="12" rx="3" fill="url(#bar-red)"/>
+  <text class="val-r" x="906" y="464">28.3%</text>
+  <rect class="pill-r" x="958" y="441" width="64" height="22" rx="11"/>
+  <text class="pill-txt-r" x="990" y="456" text-anchor="middle">−18 pts</text>
+
+  <!-- Agent 3 -->
+  <text class="lbl" x="714" y="497" text-anchor="end">Agent 3</text>
+  <text class="sublbl" x="714" y="511" text-anchor="end">Smaller 9 MB adapter</text>
+  <rect class="track" x="724" y="486" width="174" height="12" rx="3"/>
+  <rect x="724" y="486" width="131" height="12" rx="3" fill="url(#bar-green)"/>
+  <text class="val" x="906" y="496">45.0%</text>
+  <rect class="track" x="724" y="502" width="174" height="12" rx="3"/>
+  <rect x="724" y="502" width="116" height="12" rx="3" fill="url(#bar-red)"/>
+  <text class="val" x="906" y="512">40.0%</text>
+  <text class="delta" x="1020" y="504" text-anchor="end">−5 pts</text>
+
+  <!-- Right Panel Footnote -->
+  <text class="foot" x="568" y="548">Agent 2 caused the drop: its verbose adapter ran out of room (13% vs 33% on try 1).</text>
+
+  <!-- ==================== FULL-WIDTH TAKEAWAY BANNER ==================== -->
+  <rect class="banner" x="32" y="584" width="1016" height="44" rx="12"/>
+  <rect x="32" y="584" width="6" height="44" fill="#3fb950" clip-path="url(#takeaway-clip)"/>
+  <text class="tag" x="52" y="610">TAKEAWAY</text>
+  <text class="takeaway" x="132" y="610">A balanced 35 MB adapter is a clear win — give every agent your best one unless each specialist is equally strong.</text>
+</svg>

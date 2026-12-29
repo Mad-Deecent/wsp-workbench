@@ -1,0 +1,3381 @@
+{
+  "dataset": "HuggingFaceSwarms/SmallMath",
+  "revision": "8b3dbdfcee4ab4ac5ae27e3c82086e68307c44a2",
+  "model": "smolswarm-9b",
+  "reasoning_effort": "off",
+  "agents_per_task": 4,
+  "tasks": [
+    "smallmath-0015",
+    "smallmath-0030",
+    "smallmath-0032",
+    "smallmath-0036",
+    "smallmath-0037",
+    "smallmath-0039",
+    "smallmath-0047",
+    "smallmath-0048",
+    "smallmath-0050",
+    "smallmath-0053",
+    "smallmath-0056",
+    "smallmath-0057",
+    "smallmath-0061",
+    "smallmath-0063",
+    "smallmath-0064",
+    "smallmath-0104",
+    "smallmath-0121",
+    "smallmath-0124",
+    "smallmath-0142",
+    "smallmath-0154"
+  ],
+  "modes": [
+    "parallel",
+    "parallel-iter",
+    "team"
+  ],
+  "runs": [
+    {
+      "task_id": "smallmath-0015",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 325.85,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 52155,
+      "total_output_tokens": 8369,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0015-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "1",
+          "n_input_tokens": 22466,
+          "n_output_tokens": 2105,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 8196,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6",
+          "n_input_tokens": 17874,
+          "n_output_tokens": 2108,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3619,
+          "n_output_tokens": 2078,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0015",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 688.48,
+      "n_trials": 5,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 103273,
+      "total_output_tokens": 13416,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0015-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3546,
+          "n_output_tokens": 1527,
+          "exception": "RuntimeError"
+        },
+        {
+          "trial_name": "sm-0015-pariter-agent-001-t2",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "210",
+          "n_input_tokens": 17861,
+          "n_output_tokens": 181,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 31465,
+          "n_output_tokens": 4892,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 39905,
+          "n_output_tokens": 4738,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "3840",
+          "n_input_tokens": 10496,
+          "n_output_tokens": 2078,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0015",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 567.47,
+      "n_trials": 5,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 449568,
+      "total_output_tokens": 20582,
+      "board_stats": {
+        "total_messages": 14,
+        "agent_messages": 14
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0015-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 237302,
+          "n_output_tokens": 6644,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 36628,
+          "n_output_tokens": 3575,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 131134,
+          "n_output_tokens": 8315,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0015-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 0,
+          "n_output_tokens": 0,
+          "exception": "ArtifactTransferError"
+        },
+        {
+          "trial_name": "sm-0015-team-agent-004-t2",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 44504,
+          "n_output_tokens": 2048,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0030",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 128.27,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 112576,
+      "total_output_tokens": 8033,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0030-parallel-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 18059,
+          "n_output_tokens": 693,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-parallel-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 29185,
+          "n_output_tokens": 2527,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-parallel-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 41532,
+          "n_output_tokens": 2746,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-parallel-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 23800,
+          "n_output_tokens": 2067,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0030",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 312.68,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 496916,
+      "total_output_tokens": 26716,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0030-pariter-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 56777,
+          "n_output_tokens": 4169,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 169112,
+          "n_output_tokens": 7870,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-pariter-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 76575,
+          "n_output_tokens": 4685,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 194452,
+          "n_output_tokens": 9992,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0030",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 210.14,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 572567,
+      "total_output_tokens": 17480,
+      "board_stats": {
+        "total_messages": 6,
+        "agent_messages": 6
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0030-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 165632,
+          "n_output_tokens": 4955,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 130977,
+          "n_output_tokens": 3039,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 160333,
+          "n_output_tokens": 4519,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0030-team-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "393",
+          "n_input_tokens": 115625,
+          "n_output_tokens": 4967,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0032",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 286.43,
+      "n_trials": 5,
+      "n_passed": 3,
+      "mean_acc": 0.6,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 136944,
+      "total_output_tokens": 8008,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0032-parallel-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 49765,
+          "n_output_tokens": 2541,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-parallel-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 55809,
+          "n_output_tokens": 3687,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 0,
+          "n_output_tokens": 0,
+          "exception": "RuntimeError"
+        },
+        {
+          "trial_name": "sm-0032-parallel-agent-003-t2",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 31370,
+          "n_output_tokens": 1780,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 0,
+          "n_output_tokens": 0,
+          "exception": "ArtifactTransferError"
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0032",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 361.25,
+      "n_trials": 5,
+      "n_passed": 4,
+      "mean_acc": 0.8,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 508294,
+      "total_output_tokens": 23237,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0032-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 137098,
+          "n_output_tokens": 6985,
+          "exception": "RuntimeError"
+        },
+        {
+          "trial_name": "sm-0032-pariter-agent-001-t2",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 40832,
+          "n_output_tokens": 162,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 69099,
+          "n_output_tokens": 3959,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-pariter-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 106790,
+          "n_output_tokens": 6000,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 154475,
+          "n_output_tokens": 6131,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0032",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 250.71,
+      "n_trials": 5,
+      "n_passed": 3,
+      "mean_acc": 0.6,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 369914,
+      "total_output_tokens": 11284,
+      "board_stats": {
+        "total_messages": 4,
+        "agent_messages": 4
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0032-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 138040,
+          "n_output_tokens": 3837,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 111585,
+          "n_output_tokens": 3343,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "420261",
+          "n_input_tokens": 93231,
+          "n_output_tokens": 2056,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0032-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 0,
+          "n_output_tokens": 0,
+          "exception": "ArtifactTransferError"
+        },
+        {
+          "trial_name": "sm-0032-team-agent-004-t2",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 27058,
+          "n_output_tokens": 2048,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0036",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 437.95,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 128699,
+      "total_output_tokens": 17131,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0036-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 9132,
+          "n_output_tokens": 2900,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 16011,
+          "n_output_tokens": 3490,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3890,
+          "n_output_tokens": 2477,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 99666,
+          "n_output_tokens": 8264,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0036",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 702.96,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 577570,
+      "total_output_tokens": 31887,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0036-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 342800,
+          "n_output_tokens": 12809,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 167356,
+          "n_output_tokens": 9573,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3543,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 63871,
+          "n_output_tokens": 7427,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0036",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 549.36,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 881594,
+      "total_output_tokens": 41008,
+      "board_stats": {
+        "total_messages": 7,
+        "agent_messages": 7
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0036-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "3840",
+          "n_input_tokens": 115693,
+          "n_output_tokens": 8620,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "3840",
+          "n_input_tokens": 320738,
+          "n_output_tokens": 11722,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "3840",
+          "n_input_tokens": 225587,
+          "n_output_tokens": 12084,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0036-team-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "3840",
+          "n_input_tokens": 219576,
+          "n_output_tokens": 8582,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0037",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 448.49,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 161961,
+      "total_output_tokens": 24843,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0037-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 14088,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 80134,
+          "n_output_tokens": 10342,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 47181,
+          "n_output_tokens": 7782,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 20558,
+          "n_output_tokens": 4641,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0037",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 583.32,
+      "n_trials": 4,
+      "n_passed": 1,
+      "mean_acc": 0.25,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 664917,
+      "total_output_tokens": 53800,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0037-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 196589,
+          "n_output_tokens": 16242,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "9",
+          "n_input_tokens": 339774,
+          "n_output_tokens": 15354,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 67131,
+          "n_output_tokens": 10483,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 61423,
+          "n_output_tokens": 11721,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0037",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 584.95,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 492484,
+      "total_output_tokens": 50812,
+      "board_stats": {
+        "total_messages": 3,
+        "agent_messages": 3
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0037-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 192070,
+          "n_output_tokens": 15770,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 103315,
+          "n_output_tokens": 10076,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 113525,
+          "n_output_tokens": 11965,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0037-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 83574,
+          "n_output_tokens": 13001,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0039",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 452.1,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 301227,
+      "total_output_tokens": 21298,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0039-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 131537,
+          "n_output_tokens": 6384,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0039-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 27402,
+          "n_output_tokens": 3919,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0039-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 69813,
+          "n_output_tokens": 5116,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0039-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "0",
+          "n_input_tokens": 72475,
+          "n_output_tokens": 5879,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0039",
+      "mode": "parallel-iter",
+      "returncode": 124,
+      "wall_seconds": 1205.3,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 517696,
+      "total_output_tokens": 16465,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0039-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 317364,
+          "n_output_tokens": 9693,
+          "exception": "CancelledError"
+        },
+        {
+          "trial_name": "sm-0039-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3640,
+          "n_output_tokens": 2048,
+          "exception": "CancelledError"
+        },
+        {
+          "trial_name": "sm-0039-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 33334,
+          "n_output_tokens": 1,
+          "exception": "CancelledError"
+        },
+        {
+          "trial_name": "sm-0039-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "51",
+          "n_input_tokens": 163358,
+          "n_output_tokens": 4723,
+          "exception": "CancelledError"
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0039",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 640.97,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 769545,
+      "total_output_tokens": 26861,
+      "board_stats": {
+        "total_messages": 4,
+        "agent_messages": 4
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0039-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 143635,
+          "n_output_tokens": 6545,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0039-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 154940,
+          "n_output_tokens": 8979,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0039-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 230272,
+          "n_output_tokens": 2830,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0039-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 240698,
+          "n_output_tokens": 8507,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0047",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 331.8,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 25203,
+      "total_output_tokens": 8397,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0047-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "512",
+          "n_input_tokens": 7235,
+          "n_output_tokens": 2120,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "382",
+          "n_input_tokens": 8411,
+          "n_output_tokens": 2121,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3509,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 6048,
+          "n_output_tokens": 2078,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0047",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 778.77,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 130864,
+      "total_output_tokens": 17147,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0047-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 5416,
+          "n_output_tokens": 2106,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "520",
+          "n_input_tokens": 23697,
+          "n_output_tokens": 2798,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 37354,
+          "n_output_tokens": 5536,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 64397,
+          "n_output_tokens": 6707,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0047",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 761.48,
+      "n_trials": 4,
+      "n_passed": 1,
+      "mean_acc": 0.25,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 621131,
+      "total_output_tokens": 44012,
+      "board_stats": {
+        "total_messages": 8,
+        "agent_messages": 8
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0047-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 153994,
+          "n_output_tokens": 10541,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 80016,
+          "n_output_tokens": 8677,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "1574",
+          "n_input_tokens": 190750,
+          "n_output_tokens": 12236,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0047-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "1573",
+          "n_input_tokens": 196371,
+          "n_output_tokens": 12558,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0048",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 409.52,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 135756,
+      "total_output_tokens": 20556,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0048-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 36974,
+          "n_output_tokens": 6866,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 6638,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 86749,
+          "n_output_tokens": 9434,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "0",
+          "n_input_tokens": 5395,
+          "n_output_tokens": 2178,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0048",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 579.68,
+      "n_trials": 4,
+      "n_passed": 3,
+      "mean_acc": 0.75,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 856770,
+      "total_output_tokens": 55176,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0048-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 128754,
+          "n_output_tokens": 12262,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "6992",
+          "n_input_tokens": 187093,
+          "n_output_tokens": 10247,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-pariter-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "6992",
+          "n_input_tokens": 242632,
+          "n_output_tokens": 16255,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "6992",
+          "n_input_tokens": 298291,
+          "n_output_tokens": 16412,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0048",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 658.16,
+      "n_trials": 4,
+      "n_passed": 2,
+      "mean_acc": 0.5,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 672528,
+      "total_output_tokens": 46520,
+      "board_stats": {
+        "total_messages": 4,
+        "agent_messages": 4
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0048-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "7156",
+          "n_input_tokens": 273331,
+          "n_output_tokens": 15256,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "6992",
+          "n_input_tokens": 147789,
+          "n_output_tokens": 9779,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 124059,
+          "n_output_tokens": 13103,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0048-team-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "6992",
+          "n_input_tokens": 127349,
+          "n_output_tokens": 8382,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0050",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 329.34,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 75567,
+      "total_output_tokens": 14069,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0050-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 43582,
+          "n_output_tokens": 5127,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "2",
+          "n_input_tokens": 24587,
+          "n_output_tokens": 4786,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3699,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3699,
+          "n_output_tokens": 2078,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0050",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 573.75,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 69490,
+      "total_output_tokens": 15535,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0050-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 15861,
+          "n_output_tokens": 5597,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "73786",
+          "n_input_tokens": 41601,
+          "n_output_tokens": 5782,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3751,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 8277,
+          "n_output_tokens": 2078,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0050",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 703.09,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 349234,
+      "total_output_tokens": 31195,
+      "board_stats": {
+        "total_messages": 3,
+        "agent_messages": 3
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0050-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 35317,
+          "n_output_tokens": 4117,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 55560,
+          "n_output_tokens": 5869,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 176823,
+          "n_output_tokens": 10349,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0050-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 81534,
+          "n_output_tokens": 10860,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0053",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 337.88,
+      "n_trials": 4,
+      "n_passed": 2,
+      "mean_acc": 0.5,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 52401,
+      "total_output_tokens": 9441,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0053-parallel-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "125",
+          "n_input_tokens": 17566,
+          "n_output_tokens": 2417,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-parallel-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "125",
+          "n_input_tokens": 18966,
+          "n_output_tokens": 2125,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "676",
+          "n_input_tokens": 5546,
+          "n_output_tokens": 2181,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 10323,
+          "n_output_tokens": 2718,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0053",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 569.48,
+      "n_trials": 4,
+      "n_passed": 3,
+      "mean_acc": 0.75,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 230447,
+      "total_output_tokens": 19320,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0053-pariter-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "125",
+          "n_input_tokens": 52155,
+          "n_output_tokens": 4609,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "125",
+          "n_input_tokens": 108404,
+          "n_output_tokens": 8482,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "676",
+          "n_input_tokens": 7370,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "125",
+          "n_input_tokens": 62518,
+          "n_output_tokens": 4151,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0053",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 623.87,
+      "n_trials": 4,
+      "n_passed": 3,
+      "mean_acc": 0.75,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 654301,
+      "total_output_tokens": 31571,
+      "board_stats": {
+        "total_messages": 3,
+        "agent_messages": 3
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0053-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "125",
+          "n_input_tokens": 70553,
+          "n_output_tokens": 6589,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "125",
+          "n_input_tokens": 273406,
+          "n_output_tokens": 8289,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 216463,
+          "n_output_tokens": 12948,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0053-team-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "125",
+          "n_input_tokens": 93879,
+          "n_output_tokens": 3745,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0056",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 388.25,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 71213,
+      "total_output_tokens": 16763,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0056-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 5401,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 35468,
+          "n_output_tokens": 6725,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3640,
+          "n_output_tokens": 2173,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 26704,
+          "n_output_tokens": 5787,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0056",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 655.56,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 282051,
+      "total_output_tokens": 22997,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0056-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 9365,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 10539,
+          "n_output_tokens": 2765,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 231507,
+          "n_output_tokens": 15850,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "10",
+          "n_input_tokens": 30640,
+          "n_output_tokens": 2304,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0056",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 718.64,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 416931,
+      "total_output_tokens": 30514,
+      "board_stats": {
+        "total_messages": 5,
+        "agent_messages": 5
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0056-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "4+2",
+          "n_input_tokens": 160941,
+          "n_output_tokens": 13407,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 27613,
+          "n_output_tokens": 3726,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 182061,
+          "n_output_tokens": 7024,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0056-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 46316,
+          "n_output_tokens": 6357,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0057",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 400.68,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 96720,
+      "total_output_tokens": 16348,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0057-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 8863,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 40456,
+          "n_output_tokens": 7976,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 27723,
+          "n_output_tokens": 5354,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "101",
+          "n_input_tokens": 19678,
+          "n_output_tokens": 940,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0057",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 615.03,
+      "n_trials": 4,
+      "n_passed": 3,
+      "mean_acc": 0.75,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 407451,
+      "total_output_tokens": 37897,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0057-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 14613,
+          "n_output_tokens": 3308,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "74",
+          "n_input_tokens": 215813,
+          "n_output_tokens": 14858,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-pariter-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "74",
+          "n_input_tokens": 67506,
+          "n_output_tokens": 8192,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "74",
+          "n_input_tokens": 109519,
+          "n_output_tokens": 11539,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0057",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 645.77,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 548257,
+      "total_output_tokens": 51741,
+      "board_stats": {
+        "total_messages": 2,
+        "agent_messages": 2
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0057-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 261541,
+          "n_output_tokens": 18432,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 136418,
+          "n_output_tokens": 14487,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 68178,
+          "n_output_tokens": 7713,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0057-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 82120,
+          "n_output_tokens": 11109,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0061",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 335.76,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 27247,
+      "total_output_tokens": 10050,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0061-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3540,
+          "n_output_tokens": 2048,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "864",
+          "n_input_tokens": 7430,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "432",
+          "n_input_tokens": 12720,
+          "n_output_tokens": 3846,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3557,
+          "n_output_tokens": 2078,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0061",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 658.48,
+      "n_trials": 4,
+      "n_passed": 2,
+      "mean_acc": 0.5,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 316898,
+      "total_output_tokens": 19989,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0061-pariter-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "443",
+          "n_input_tokens": 76311,
+          "n_output_tokens": 4553,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 7439,
+          "n_output_tokens": 2123,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3609,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "443",
+          "n_input_tokens": 229539,
+          "n_output_tokens": 11235,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0061",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 641.32,
+      "n_trials": 4,
+      "n_passed": 2,
+      "mean_acc": 0.5,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 575414,
+      "total_output_tokens": 24434,
+      "board_stats": {
+        "total_messages": 11,
+        "agent_messages": 11
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0061-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "443",
+          "n_input_tokens": 152189,
+          "n_output_tokens": 4999,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 64693,
+          "n_output_tokens": 6894,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "443",
+          "n_input_tokens": 324797,
+          "n_output_tokens": 6814,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0061-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 33735,
+          "n_output_tokens": 5727,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0063",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 456.5,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 34593,
+      "total_output_tokens": 9490,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0063-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "1",
+          "n_input_tokens": 10868,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0063-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3401,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0063-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "2025",
+          "n_input_tokens": 11004,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0063-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 9320,
+          "n_output_tokens": 3256,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0063",
+      "mode": "parallel-iter",
+      "returncode": 124,
+      "wall_seconds": 1204.38,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 168406,
+      "total_output_tokens": 7427,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0063-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 118006,
+          "n_output_tokens": 5767,
+          "exception": "CancelledError"
+        },
+        {
+          "trial_name": "sm-0063-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "3037",
+          "n_input_tokens": 45097,
+          "n_output_tokens": 1531,
+          "exception": "CancelledError"
+        },
+        {
+          "trial_name": "sm-0063-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 1755,
+          "n_output_tokens": 43,
+          "exception": "CancelledError"
+        },
+        {
+          "trial_name": "sm-0063-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3548,
+          "n_output_tokens": 86,
+          "exception": "CancelledError"
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0063",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 588.13,
+      "n_trials": 4,
+      "n_passed": 2,
+      "mean_acc": 0.5,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 792245,
+      "total_output_tokens": 31848,
+      "board_stats": {
+        "total_messages": 5,
+        "agent_messages": 5
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0063-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "3037",
+          "n_input_tokens": 359158,
+          "n_output_tokens": 12216,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0063-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "3037",
+          "n_input_tokens": 213954,
+          "n_output_tokens": 9398,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0063-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 182272,
+          "n_output_tokens": 6961,
+          "exception": "ArtifactTransferError"
+        },
+        {
+          "trial_name": "sm-0063-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 36861,
+          "n_output_tokens": 3273,
+          "exception": "RuntimeError"
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0064",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 55.76,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 38681,
+      "total_output_tokens": 1970,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0064-parallel-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 9781,
+          "n_output_tokens": 489,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-parallel-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 9730,
+          "n_output_tokens": 547,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-parallel-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 9621,
+          "n_output_tokens": 496,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-parallel-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 9549,
+          "n_output_tokens": 438,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0064",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 80.2,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 105891,
+      "total_output_tokens": 5454,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0064-pariter-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 22347,
+          "n_output_tokens": 1294,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 25193,
+          "n_output_tokens": 1297,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-pariter-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 31973,
+          "n_output_tokens": 1529,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 26378,
+          "n_output_tokens": 1334,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0064",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 164.57,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 237700,
+      "total_output_tokens": 5194,
+      "board_stats": {
+        "total_messages": 4,
+        "agent_messages": 4
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0064-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 61864,
+          "n_output_tokens": 1222,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 51592,
+          "n_output_tokens": 1040,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 68739,
+          "n_output_tokens": 1594,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0064-team-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "-69",
+          "n_input_tokens": 55505,
+          "n_output_tokens": 1338,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0104",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 452.53,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 20846,
+      "total_output_tokens": 8312,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0104-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 6975,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3379,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3379,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 7113,
+          "n_output_tokens": 2078,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0104",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 563.77,
+      "n_trials": 4,
+      "n_passed": 2,
+      "mean_acc": 0.5,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 76230,
+      "total_output_tokens": 13503,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0104-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6",
+          "n_input_tokens": 7150,
+          "n_output_tokens": 115,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "9",
+          "n_input_tokens": 47474,
+          "n_output_tokens": 6768,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 3433,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "9",
+          "n_input_tokens": 18173,
+          "n_output_tokens": 4542,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0104",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 725.2,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 164458,
+      "total_output_tokens": 23601,
+      "board_stats": {
+        "total_messages": 3,
+        "agent_messages": 3
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0104-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 16713,
+          "n_output_tokens": 5447,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 45238,
+          "n_output_tokens": 8745,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 86352,
+          "n_output_tokens": 7151,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0104-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 16155,
+          "n_output_tokens": 2258,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0121",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 136.97,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 64822,
+      "total_output_tokens": 5956,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0121-parallel-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 17633,
+          "n_output_tokens": 1413,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-parallel-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 18061,
+          "n_output_tokens": 1696,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-parallel-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 17187,
+          "n_output_tokens": 1489,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-parallel-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 11941,
+          "n_output_tokens": 1358,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0121",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 166.97,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 227288,
+      "total_output_tokens": 14615,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0121-pariter-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 82667,
+          "n_output_tokens": 4755,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 35608,
+          "n_output_tokens": 2746,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-pariter-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 58377,
+          "n_output_tokens": 3495,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 50636,
+          "n_output_tokens": 3619,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0121",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 190.63,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 350521,
+      "total_output_tokens": 10202,
+      "board_stats": {
+        "total_messages": 4,
+        "agent_messages": 4
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0121-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 100009,
+          "n_output_tokens": 2602,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 96123,
+          "n_output_tokens": 2629,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 59017,
+          "n_output_tokens": 1836,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0121-team-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "17",
+          "n_input_tokens": 95372,
+          "n_output_tokens": 3135,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0124",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 420.12,
+      "n_trials": 4,
+      "n_passed": 1,
+      "mean_acc": 0.25,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 336948,
+      "total_output_tokens": 20315,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0124-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 35081,
+          "n_output_tokens": 3401,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 100172,
+          "n_output_tokens": 8471,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-parallel-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "18607",
+          "n_input_tokens": 42065,
+          "n_output_tokens": 5358,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 159630,
+          "n_output_tokens": 3085,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0124",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 527.6,
+      "n_trials": 4,
+      "n_passed": 3,
+      "mean_acc": 0.75,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 803557,
+      "total_output_tokens": 35285,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0124-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 277600,
+          "n_output_tokens": 6618,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "18607",
+          "n_input_tokens": 219080,
+          "n_output_tokens": 9067,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-pariter-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "18607",
+          "n_input_tokens": 218475,
+          "n_output_tokens": 9533,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "18607",
+          "n_input_tokens": 88402,
+          "n_output_tokens": 10067,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0124",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 600.24,
+      "n_trials": 4,
+      "n_passed": 3,
+      "mean_acc": 0.75,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 1130791,
+      "total_output_tokens": 34094,
+      "board_stats": {
+        "total_messages": 3,
+        "agent_messages": 3
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0124-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "18607",
+          "n_input_tokens": 167426,
+          "n_output_tokens": 6210,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "18607",
+          "n_input_tokens": 496863,
+          "n_output_tokens": 7780,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "18607",
+          "n_input_tokens": 327850,
+          "n_output_tokens": 11371,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0124-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 138652,
+          "n_output_tokens": 8733,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0142",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 403.86,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 53271,
+      "total_output_tokens": 8176,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0142-parallel-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6436",
+          "n_input_tokens": 22840,
+          "n_output_tokens": 2098,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-parallel-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6436",
+          "n_input_tokens": 10349,
+          "n_output_tokens": 1922,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "4411",
+          "n_input_tokens": 12982,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-parallel-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 7100,
+          "n_output_tokens": 2078,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0142",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 617.04,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 745956,
+      "total_output_tokens": 46593,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0142-pariter-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 132048,
+          "n_output_tokens": 8450,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-pariter-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6436",
+          "n_input_tokens": 250087,
+          "n_output_tokens": 17091,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-pariter-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6436",
+          "n_input_tokens": 257200,
+          "n_output_tokens": 12769,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-pariter-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6436",
+          "n_input_tokens": 106621,
+          "n_output_tokens": 8283,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0142",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 765.31,
+      "n_trials": 4,
+      "n_passed": 0,
+      "mean_acc": 0.0,
+      "pass_at_4": false,
+      "vote_at_4": false,
+      "total_input_tokens": 696767,
+      "total_output_tokens": 38867,
+      "board_stats": {
+        "total_messages": 10,
+        "agent_messages": 10
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0142-team-agent-001-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6436",
+          "n_input_tokens": 286718,
+          "n_output_tokens": 12429,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-team-agent-002-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 44206,
+          "n_output_tokens": 5355,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-team-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "674943865596001",
+          "n_input_tokens": 113036,
+          "n_output_tokens": 9007,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0142-team-agent-004-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "6436",
+          "n_input_tokens": 252807,
+          "n_output_tokens": 12076,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0154",
+      "mode": "parallel",
+      "returncode": 0,
+      "wall_seconds": 320.39,
+      "n_trials": 4,
+      "n_passed": 3,
+      "mean_acc": 0.75,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 68847,
+      "total_output_tokens": 9585,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0154-parallel-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 29348,
+          "n_output_tokens": 2984,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-parallel-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 10916,
+          "n_output_tokens": 2196,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-parallel-agent-003-t1",
+          "reward": 0.0,
+          "passed": false,
+          "answer": "",
+          "n_input_tokens": 5985,
+          "n_output_tokens": 2078,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-parallel-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 22598,
+          "n_output_tokens": 2327,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0154",
+      "mode": "parallel-iter",
+      "returncode": 0,
+      "wall_seconds": 420.4,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 369403,
+      "total_output_tokens": 29453,
+      "board_stats": {
+        "total_messages": 0,
+        "agent_messages": 0
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0154-pariter-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 119227,
+          "n_output_tokens": 7508,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-pariter-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 77852,
+          "n_output_tokens": 6911,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-pariter-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 79161,
+          "n_output_tokens": 7458,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-pariter-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 93163,
+          "n_output_tokens": 7576,
+          "exception": null
+        }
+      ]
+    },
+    {
+      "task_id": "smallmath-0154",
+      "mode": "team",
+      "returncode": 0,
+      "wall_seconds": 343.0,
+      "n_trials": 4,
+      "n_passed": 4,
+      "mean_acc": 1.0,
+      "pass_at_4": true,
+      "vote_at_4": true,
+      "total_input_tokens": 717065,
+      "total_output_tokens": 24039,
+      "board_stats": {
+        "total_messages": 10,
+        "agent_messages": 10
+      },
+      "trials": [
+        {
+          "trial_name": "sm-0154-team-agent-001-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 180329,
+          "n_output_tokens": 6008,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-team-agent-002-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 184632,
+          "n_output_tokens": 6223,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-team-agent-003-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 259357,
+          "n_output_tokens": 6298,
+          "exception": null
+        },
+        {
+          "trial_name": "sm-0154-team-agent-004-t1",
+          "reward": 1.0,
+          "passed": true,
+          "answer": "793",
+          "n_input_tokens": 92747,
+          "n_output_tokens": 5510,
+          "exception": null
+        }
+      ]
+    }
+  ]
+}
