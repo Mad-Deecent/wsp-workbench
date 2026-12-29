@@ -35,15 +35,10 @@ This audit applies the `codebase-design` vocabulary (**module**, **interface**, 
 - **Proposed deepening:** Deepen cartridge identity behind one public **module** or function owning the **entire** canonical name derivation (`route_name + cartridge_dir -> (name, digest)`) rather than merely un-underscoring `_hash_cartridge_dir` and `_safe_slug`. Defer splitting `proxy.py` until targeted changes touch `CartridgeResolver` or `LoraSlotPool` independently.
 - **Leverage & locality:** Centralizes slug, hashing, and truncation rules in one place so `proxy.py` and `live_steward.py` can never disagree on loaded cartridge names.
 
-### 3. Manifest Wiring & Experiment Harness Layering — **Strong**
-- **Files:** `experiments/manifest.py` (87 L), `experiments/py_opt_harness.py` (1,562 L), `experiments/m3_harness.py` (1,029 L), `experiments/run_placebo_replication.py` (931 L), `experiments/run_m42b_ext.py` (131 L).
-- **Problem:** Only tests currently call `experiments.manifest.write_or_verify_manifest`. Legacy `m3_harness.py` still writes its own `wsp-m3-pilot/v1` manifest (`:708–722`) and retains an optional `EVOSWARM_SRC` `sys.path` shim (`:945–946`). Separately, `run_placebo_replication.py:50–73` pulls **22 imports** from `py_opt_harness.py`, mixing task-agnostic campaign primitives (`atomic_write_json`, `append_jsonl`, `BudgetLedger`, swap guards, OpenAI tool-call client in `m3_harness.py`) with Python-specific optimization code (prompts, archive, proposer, canary runner).
-- **Dependency category:** *In-process* (ledger, guards, manifest verification, archive helpers) and *Remote but owned* (OpenAI chat client, substrate client).
-- **Proposed deepening:** Separate two distinct layers rather than conflating them:
-  1. A narrow task-agnostic campaign interface (wiring `write_or_verify_manifest` as a mandatory pre-flight gate for Wave 2+ runs alongside `BudgetLedger`, swap guards, and atomic JSON/JSONL helpers).
-  2. A shared Python optimization module owning prompts, archive selection, proposer, and canary panel execution so `run_placebo_replication.py` and `run_m42b_ext.py` no longer reach into `py_opt_harness.py`'s internals.
-  Leave legacy `m3_harness.py` grandfathered unless re-run in Wave 2.
-- **Leverage & locality:** Guarantees Wave 2+ runners enforce the ADR-0003 provenance contract through one **interface**, while keeping Python-specific logic distinct from generic campaign plumbing.
+### 3. Manifest Wiring & Experiment Harness Layering — **Layer 1 Landed; Layer 2 Open**
+- **Files:** `experiments/manifest.py`, `experiments/campaign_core.py`, `experiments/py_opt_harness.py`, `experiments/m3_harness.py`, `experiments/run_placebo_replication.py`, `experiments/run_caveman_ab.py`.
+- **Layer 1 (Landed):** Added `experiments/campaign_core.py` (`CampaignSession`, `atomic_write_json`, `append_jsonl`, `BudgetLedger`, `StaticArmSwapError`, `make_arm_swap_guard`), hardened `experiments/manifest.py` with fsynced atomic writes and corrupt/non-dict/missing-key checks, re-exported primitives from `m3_harness.py` to remove duplication, and wired `CampaignSession.open(...)` fail-closed ahead of block execution in `run_placebo_replication.py` and `run_caveman_ab.py`. Legacy `m3_harness.py` (`:708–722`, `:945–946`) stays grandfathered.
+- **Layer 2 (Open):** Extract a shared Python optimization module owning prompts, archive selection, proposer, and canary panel execution so `run_placebo_replication.py` (`22` imports) and `run_m42b_ext.py` no longer reach into `py_opt_harness.py`'s internals.
 
 ### 4. `kubectl-ate` Timeout & Failure-Cleanup Consistency in `evoswarm` — **Worth exploring**
 - **Files:** `packages/evoswarm/src/evoswarm/sandboxes/substrate.py` (424 L) and `packages/evoswarm/src/evoswarm/evaluators/binary_fuse.py` (867 L).

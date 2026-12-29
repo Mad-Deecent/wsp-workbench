@@ -34,6 +34,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
+from campaign_core import CampaignSession  # noqa: E402
 from m3_harness import (  # noqa: E402
     BudgetLedger,
     append_jsonl,
@@ -878,6 +879,15 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    session = CampaignSession.open(
+        out_dir=out_dir,
+        config=prereg,
+        repo_dir=getattr(args, "repo_dir", HERE.parent),
+        model_revision=getattr(args, "model_revision", "unspecified"),
+        image_digest=getattr(args, "image_digest", "unspecified"),
+        seed=int(prereg.get("order_seed", ORDER_SEED)),
+        allow_dirty=bool(getattr(args, "allow_dirty", False)),
+    )
     parent_score = float(prereg["stock_baseline_score"])
     blocks = []
     for entry in prereg["schedule"]:
@@ -889,15 +899,16 @@ def cmd_run(args: argparse.Namespace) -> int:
             parent_score=parent_score,
             prereg=prereg,
             placebo_bank=placebo_bank,
-            out_dir=out_dir,
+            out_dir=session.out_dir,
             proxy_url=args.proxy_url,
             admin_url=args.admin_url,
             atespace=args.atespace,
         )
         blocks.append(rec)
 
-    atomic_write_json(out_dir / "campaign_raw_summary.json", {
+    session.write_json("campaign_raw_summary.json", {
         "completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "manifest_path": str(session.manifest_path.name),
         "prereg": prereg,
         "blocks": blocks,
     })
@@ -918,6 +929,10 @@ def build_cli() -> argparse.ArgumentParser:
     rn.add_argument("--proxy-url", default="http://127.0.0.1:18080/v1")
     rn.add_argument("--admin-url", default="http://127.0.0.1:18081/admin/swap")
     rn.add_argument("--atespace", default=os.environ.get("ATE_ATESPACE", "default"))
+    rn.add_argument("--repo-dir", default=str(HERE.parent))
+    rn.add_argument("--model-revision", default="unspecified")
+    rn.add_argument("--image-digest", default="unspecified")
+    rn.add_argument("--allow-dirty", action="store_true")
     return p
 
 

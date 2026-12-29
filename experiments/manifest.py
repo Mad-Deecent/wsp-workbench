@@ -9,12 +9,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
 VOLATILE_CONFIG_KEYS = {"frozen_at", "config_sha256", "git_sha", "dirty"}
+REQUIRED_MANIFEST_KEYS = (
+    "schema",
+    "git_sha",
+    "dirty",
+    "config_sha256",
+    "model_revision",
+    "image_digest",
+    "seed",
+)
 
 
 def canonical_config_sha256(cfg: dict[str, Any]) -> str:
@@ -70,18 +81,41 @@ def write_or_verify_manifest(path: Path | str, manifest: dict[str, Any]) -> None
     """Atomically write a new manifest, or fail closed if an existing one disagrees."""
     out = Path(path)
     if out.exists():
-        existing = json.loads(out.read_text(encoding="utf-8"))
-        for key in ("schema", "git_sha", "dirty", "config_sha256", "model_revision", "image_digest", "seed"):
+        try:
+            existing = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Manifest unreadable or corrupt in {out}: {exc}") from exc
+        if not isinstance(existing, dict):
+            raise RuntimeError(f"Manifest root must be a JSON object in {out}, got {type(existing).__name__}")
+        missing = [k for k in (*REQUIRED_MANIFEST_KEYS, "config") if k not in existing]
+        if missing:
+            raise RuntimeError(f"Manifest missing required key(s) {missing} in {out}")
+        if not isinstance(existing["config"], dict):
+            raise RuntimeError(f"Manifest 'config' must be a JSON object in {out}")
+        for key in REQUIRED_MANIFEST_KEYS:
             if existing.get(key) != manifest.get(key):
                 raise RuntimeError(
                     f"Manifest mismatch on {key} in {out}: "
                     f"existing={existing.get(key)!r} != new={manifest.get(key)!r}"
                 )
-        recomp = canonical_config_sha256(existing.get("config", {}))
+        recomp = canonical_config_sha256(existing["config"])
         if recomp != existing.get("config_sha256"):
-            raise RuntimeError(f"Stored config_sha256 invalid in {out}: {existing.get('config_sha256')} != {recomp}")
+            raise RuntimeError(
+                f"Stored config_sha256 invalid in {out}: {existing.get('config_sha256')} != {recomp}"
+            )
         return
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(out.suffix + ".tmp")
-    tmp.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    tmp.replace(out)
+    payload = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{out.name}.", dir=str(out.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, out)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise

@@ -6,7 +6,7 @@
 
 - [Weight-Space Compilation & Serving (`wsp-evolve`)](./packages/wsp-evolve/GLOSSARY.md): compiles zero-training weight-space **Cartridges** from open checkpoints, validates them against **Scorecard** gates, and hot-swaps them behind the **Cartridge Proxy** with canary-gated **Live Steward** control.
 - [Evolutionary Swarms (`evoswarm`)](./packages/evoswarm/GLOSSARY.md): orchestrates sandboxed coding-agent **Swarms** and **Parallel Worker Loops**, enforces token budgets through the **Sandbox Auth Proxy**, and scores **Candidate Programs** inside isolated **Evaluators**.
-- [Experimental Campaigns (`experiments`)](./experiments/GLOSSARY.md): drives controlled, preregistered **Campaigns** comparing arms under **Trigger Parity** and **Grader Parity** with fail-closed **Campaign Manifests** (target contract for Wave 2+ runners; legacy Wave 1 harnesses remain grandfathered).
+- [Experimental Campaigns (`experiments`)](./experiments/GLOSSARY.md): drives controlled, preregistered **Campaigns** comparing arms under **Trigger Parity** and **Grader Parity** with fail-closed **Campaign Manifests** enforced via `CampaignSession` on Wave 2+ runners (legacy Wave 1 `m3_harness.py` remains grandfathered).
 
 ## Relationships
 
