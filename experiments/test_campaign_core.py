@@ -247,21 +247,34 @@ def test_placebo_cmd_run_fails_closed_on_dirty_repo_before_blocks(
     assert block_called is False
 
 
-def test_concurrent_first_open_no_clobber_rejects_conflict(tmp_path: Path) -> None:
+def test_concurrent_first_open_no_clobber_rejects_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
     import threading
+
+    import manifest as manifest_mod
 
     repo = tmp_path / "repo"
     _init_repo(repo)
     out = tmp_path / "race_out"
     cfg = {"task": "circle_packing"}
-    barrier = threading.Barrier(2)
+    link_barrier = threading.Barrier(2)
+    real_link = os.link
+
+    def _sync_link(src: str | bytes | os.PathLike[str], dst: str | bytes | os.PathLike[str]) -> None:
+        if Path(dst).name == "manifest.json":
+            link_barrier.wait(timeout=5.0)
+        real_link(src, dst)
+
+    monkeypatch.setattr(manifest_mod.os, "link", _sync_link)
+
     results: list[str] = []
     errors: list[BaseException] = []
     lock = threading.Lock()
 
     def _worker(rev: str) -> None:
         try:
-            barrier.wait(timeout=5.0)
             CampaignSession.open(
                 out_dir=out,
                 config=cfg,
@@ -288,6 +301,45 @@ def test_concurrent_first_open_no_clobber_rejects_conflict(tmp_path: Path) -> No
     assert "model_revision" in str(errors[0])
     stored = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
     assert stored["model_revision"] == results[0]
+
+
+def test_iterdir_interleaving_verifies_concurrently_published_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    out = tmp_path / "interleave_out"
+    out.mkdir()
+    cfg = {"task": "circle_packing"}
+
+    # Pre-build the identical winning manifest that will appear between exists() and iterdir().
+    import manifest as manifest_mod
+
+    winner = manifest_mod.build_manifest(
+        config=cfg,
+        repo_dir=repo,
+        model_revision="rev-same",
+        image_digest="sha256:1",
+        seed=7,
+    )
+    real_iterdir = Path.iterdir
+
+    def _inject_winner_on_scan(self: Path):
+        if self == out.resolve() and not (self / "manifest.json").exists():
+            (self / "manifest.json").write_text(json.dumps(winner, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", _inject_winner_on_scan)
+
+    resumed = CampaignSession.open(
+        out_dir=out,
+        config=cfg,
+        repo_dir=repo,
+        model_revision="rev-same",
+        image_digest="sha256:1",
+        seed=7,
+    )
+    assert resumed.manifest["model_revision"] == "rev-same"
 
 
 def test_missing_manifest_rejected_when_campaign_artifacts_exist(tmp_path: Path) -> None:

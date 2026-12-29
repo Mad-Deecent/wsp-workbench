@@ -172,9 +172,10 @@ class CampaignSession:
             existing_artifacts = [
                 p.name
                 for p in resolved_out.iterdir()
-                if not p.name.startswith(f".{manifest_path.name}.")
+                if p.name != manifest_path.name and not p.name.startswith(f".{manifest_path.name}.")
             ]
-            if existing_artifacts:
+            # Recheck existence in case a concurrent opener published the manifest mid-scan.
+            if existing_artifacts and not manifest_path.exists():
                 raise RuntimeError(
                     f"Refusing to create missing manifest {manifest_path} in non-empty directory "
                     f"containing existing campaign artifacts: {sorted(existing_artifacts)[:5]}"
