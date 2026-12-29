@@ -38,6 +38,8 @@ for _p in (str(HERE), _WSP_EXP_DIR):
     if _p and _p not in sys.path:
         sys.path.insert(0, _p)
 
+from campaign_core import CampaignSession  # noqa: E402
+
 try:
     import m3_harness as mh
     import py_opt_harness as poh
@@ -433,6 +435,10 @@ def main() -> int:
     p.add_argument("--max-tokens", type=int, default=8192)
     p.add_argument("--temperature", type=float, default=0.65)
     p.add_argument("--order-seed", type=int, default=ORDER_SEED)
+    p.add_argument("--repo-dir", default=str(HERE.parent))
+    p.add_argument("--model-revision", required=True)
+    p.add_argument("--image-digest", required=True)
+    p.add_argument("--allow-dirty", action="store_true")
     args = p.parse_args()
 
     _require_external_helpers()
@@ -467,7 +473,17 @@ def main() -> int:
     }
     cfg_sha = canonical_config_sha256(prereg)
     prereg["config_sha256"] = cfg_sha
-    prereg_path = out_dir / "prereg_caveman.json"
+    session = CampaignSession.open(
+        out_dir=out_dir,
+        config=prereg,
+        repo_dir=args.repo_dir,
+        model_revision=args.model_revision,
+        image_digest=args.image_digest,
+        seed=int(args.order_seed),
+        wall_budget_s=float(args.block_wall_s),
+        allow_dirty=bool(args.allow_dirty),
+    )
+    prereg_path = session.path("prereg_caveman.json")
     if prereg_path.exists():
         existing = json.loads(prereg_path.read_text(encoding="utf-8"))
         recomp_sha = canonical_config_sha256(existing)
@@ -477,7 +493,7 @@ def main() -> int:
         if recomp_sha != cfg_sha:
             raise RuntimeError(f"Refusing to overwrite {prereg_path}: config_sha256 {recomp_sha} != {cfg_sha}")
     else:
-        mh.atomic_write_json(prereg_path, prereg)
+        session.write_json("prereg_caveman.json", prereg)
     print(f"[CAVEMAN A/B] config_sha256={cfg_sha} schedule={[(e['block_id'], e['pair_order'], e['base_seed']) for e in schedule]}", flush=True)
 
     summaries = []

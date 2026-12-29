@@ -27,12 +27,10 @@ import os
 import random
 import statistics
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +38,24 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from campaign_core import (  # noqa: E402
+    ALLOWED_ARMS as ALLOWED_ARMS,
+)
+from campaign_core import (  # noqa: E402
+    BudgetLedger as BudgetLedger,
+)
+from campaign_core import (  # noqa: E402
+    StaticArmSwapError as StaticArmSwapError,
+)
+from campaign_core import (  # noqa: E402
+    append_jsonl as append_jsonl,
+)
+from campaign_core import (  # noqa: E402
+    atomic_write_json as atomic_write_json,
+)
+from campaign_core import (  # noqa: E402
+    make_arm_swap_guard as make_arm_swap_guard,
+)
 from canary_bank import (  # noqa: E402
     CANARY_MAX_TOKENS,
     CANARY_SYSTEM_PROMPT,
@@ -95,8 +111,6 @@ FOUR_TRIPLET_LATIN_SQUARE: tuple[tuple[str, str, int], ...] = (
     ("B4", "evolving", 3),
 )
 
-ALLOWED_ARMS = frozenset({"static", "evolving", "random_mutation"})
-
 DEFAULT_CADENCE_MINUTES: tuple[int, ...] = (15, 30, 45, 60, 75)
 PILOT_SEEDS: tuple[int, ...] = (101, 202, 303, 404)
 PILOT_REPS = 2
@@ -117,36 +131,6 @@ Strict contract:
 6. Must pass `-std=c99 -g -O2 -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Wshadow -Wcast-qual -Wconversion -Wsign-conversion` + LeakSanitizer AND `-std=c99 -O3 -fno-lto -DNDEBUG` + upstream `./query`.
 7. Do NOT merely reformat, rename, or strip comments; every submission must contain a real semantic code change.
 """
-
-
-class StaticArmSwapError(RuntimeError):
-    """Raised fail-closed if a static arm ever attempts to apply an adapter swap."""
-
-
-def atomic_write_json(path: Path, data: Any) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2, sort_keys=True)
-            fh.write("\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-    return path
-
-
-def append_jsonl(path: Path, record: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, sort_keys=True) + "\n")
-        fh.flush()
 
 
 @dataclass(frozen=True)
@@ -190,62 +174,6 @@ def parse_local_profile(stdout: str) -> LocalProfile | None:
         fuse16_lookup_ns=float(m16.group(2)),
         fuse16_resident_bytes=int(m16.group(3)),
     )
-
-
-@dataclass
-class BudgetLedger:
-    """Strict wall-clock & token accounting (charging Arm B overhead to Arm B)."""
-
-    wall_budget_s: float
-    started_monotonic: float = field(default_factory=time.monotonic)
-    generation_s: float = 0.0
-    sandbox_s: float = 0.0
-    eval_s: float = 0.0
-    steward_proposal_s: float = 0.0
-    steward_compile_s: float = 0.0
-    steward_canary_s: float = 0.0
-    steward_swap_s: float = 0.0
-    steward_rollback_s: float = 0.0
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
-
-    @property
-    def elapsed_s(self) -> float:
-        return max(0.0, time.monotonic() - self.started_monotonic)
-
-    @property
-    def remaining_s(self) -> float:
-        return max(0.0, self.wall_budget_s - self.elapsed_s)
-
-    @property
-    def total_steward_overhead_s(self) -> float:
-        return (
-            self.steward_proposal_s
-            + self.steward_compile_s
-            + self.steward_canary_s
-            + self.steward_swap_s
-            + self.steward_rollback_s
-        )
-
-    def expired(self) -> bool:
-        return self.elapsed_s >= self.wall_budget_s
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "wall_budget_s": round(self.wall_budget_s, 3),
-            "elapsed_s": round(self.elapsed_s, 3),
-            "generation_s": round(self.generation_s, 3),
-            "sandbox_s": round(self.sandbox_s, 3),
-            "eval_s": round(self.eval_s, 3),
-            "steward_proposal_s": round(self.steward_proposal_s, 3),
-            "steward_compile_s": round(self.steward_compile_s, 3),
-            "steward_canary_s": round(self.steward_canary_s, 3),
-            "steward_swap_s": round(self.steward_swap_s, 3),
-            "steward_rollback_s": round(self.steward_rollback_s, 3),
-            "total_steward_overhead_s": round(self.total_steward_overhead_s, 3),
-            "prompt_tokens": self.prompt_tokens,
-            "completion_tokens": self.completion_tokens,
-        }
 
 
 @dataclass(frozen=True)
@@ -388,19 +316,6 @@ def propose_random_bounded_mutation(
     if rng.random() < 0.5:
         new_alpha = _jitter(new_alpha, a_min, a_max, a_step)
     return current_recipe.model_copy(update={"global_alpha": new_alpha, "donors": new_donors})
-
-
-def make_arm_swap_guard(arm: str, swap_fn: Callable[[str, Path], dict[str, Any]]):
-    """Fail-closed wrapper ensuring Arm A (`static`) can never mutate adapters."""
-    if arm not in ALLOWED_ARMS:
-        raise ValueError(f"Unknown arm {arm!r}; expected one of {sorted(ALLOWED_ARMS)}")
-
-    def _guarded(route_name: str, cartridge_path: Path) -> dict[str, Any]:
-        if arm == "static":
-            raise StaticArmSwapError(f"Arm A (static) attempted forbidden swap on {route_name!r} -> {cartridge_path}")
-        return swap_fn(route_name, cartridge_path)
-
-    return _guarded
 
 
 def compute_incumbent_curve_metrics(
