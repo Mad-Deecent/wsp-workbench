@@ -23,12 +23,10 @@ This audit applies the `codebase-design` vocabulary (**module**, **interface**, 
 
 ## Deepening Candidates
 
-### 1. Cross-Proxy Telemetry Encoding Discrepancy — **Strong** (Shared Fixtures; 3rd Package **Speculative**)
-- **Files:** `packages/wsp-evolve/src/wsp_evolve/telemetry.py` (486 L) and `packages/evoswarm/src/evoswarm/telemetry.py` (779 L).
-- **Problem:** While the two packages' differing Python return types for `parse_traceparent` (`TraceContext(trace_id, span_id, flags)` at `wsp_evolve/telemetry.py:35–76` vs. `tuple[str, str, str]` at `evoswarm/telemetry.py:102`) interoperate cleanly over the wire, there is a concrete OTLP encoding discrepancy: `wsp_evolve/telemetry.py:120–123` encodes list/tuple values as `arrayValue`, whereas `evoswarm/telemetry.py:213–222` falls through to `stringValue`. Meanwhile, `tests/integration/test_telemetry_contract.py` covers `traceparent` header round-trips and rejection cases only—not OTLP/JSONL payload parity.
-- **Dependency category:** *In-process* for W3C parsing and OTLP encoding; *True external (Mock)* for the HTTP collector transport.
-- **Proposed deepening:** Add shared cross-package **contract fixtures** testing OTLP attribute encoding (including arrays, booleans, ints, floats, and nulls) and JSONL field parity across both exporters. Keep a third shared stdlib package (`wsp-telemetry`) **speculative** until ongoing maintenance cost justifies another distributable artifact.
-- **Leverage & locality:** Catches real wire-level serialization drift immediately while preserving ADR-0001 and ADR-0002 with zero new packaging overhead.
+### 1. Cross-Proxy Telemetry Encoding Discrepancy — **Landed (Shared Fixtures); 3rd Package Speculative**
+- **Files:** `packages/wsp-evolve/src/wsp_evolve/telemetry.py` (486 L) and `packages/evoswarm/src/evoswarm/telemetry.py` (794 L).
+- **Resolution:** Fixed `_encode_otlp_value` in `evoswarm/telemetry.py` to emit `arrayValue` for lists/tuples (matching `wsp_evolve/telemetry.py:120–123`) and preserved JSON-native lists in `SpanRecord.to_event_dict`. Added shared contract fixtures in `tests/integration/test_telemetry_contract.py` covering W3C `traceparent`, parameterized OTLP attribute encoding (including `arrayValue`, nested lists, and `None` filtering), JSONL flat-event parity, and an in-process HTTP collector round-trip.
+- **Remaining:** Keep a third shared stdlib package (`wsp-telemetry`) **speculative** until ongoing maintenance cost justifies another distributable artifact.
 
 ### 2. Private Cross-Module Imports & Duplicated Cartridge Identity — **Strong**
 - **Files:** `packages/wsp-evolve/src/wsp_evolve/proxy.py` (2,309 L) and `packages/wsp-evolve/src/wsp_evolve/live_steward.py` (1,467 L).

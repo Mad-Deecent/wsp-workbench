@@ -219,7 +219,20 @@ def _encode_otlp_value(value: Any) -> dict[str, Any] | None:
         return {"intValue": str(value)}
     if isinstance(value, float):
         return {"doubleValue": value}
+    if isinstance(value, (list, tuple)):
+        encoded = [_encode_otlp_value(item) for item in value]
+        return {"arrayValue": {"values": [e for e in encoded if e is not None]}}
     return {"stringValue": str(value)}
+
+
+def _sanitize_event_value(value: Any) -> Any:
+    if value is None:
+        return None
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_event_value(item) for item in value]
+    return str(value)
 
 
 def _encode_otlp_attributes(attributes: dict[str, Any]) -> list[dict[str, Any]]:
@@ -287,10 +300,7 @@ class SpanRecord:
         for key, value in self.attributes.items():
             if value is None or key in _CORE_EVENT_KEYS:
                 continue
-            if isinstance(value, (str, int, float, bool)):
-                event[key] = value
-            else:
-                event[key] = str(value)
+            event[key] = _sanitize_event_value(value)
         return event
 
 

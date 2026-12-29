@@ -4,5 +4,5 @@ Even after consolidating both packages into one monorepo, `wsp_evolve.proxy.Cart
 
 ## Consequences
 
-- Cross-proxy observability relies strictly on the W3C `traceparent` wire contract and aligned OpenTelemetry / JSONL field names. `tests/integration/test_telemetry_contract.py` currently verifies `traceparent` header interoperability and invalid-header rejection only; OTLP and JSONL field-encoding parity remains a planned contract-fixture addition.
+- Cross-proxy observability relies strictly on the W3C `traceparent` wire contract and aligned OpenTelemetry / JSONL field names, enforced by `tests/integration/test_telemetry_contract.py` (header interoperability, invalid-header rejection, OTLP attribute/array encoding parity, JSONL list preservation, and localhost collector round-trip).
 - Any future shared telemetry helper must remain zero-dependency stdlib Python (no PyTorch, no `openevolve`) so both proxies stay independently deployable.
