@@ -25,8 +25,8 @@ A control arm running the exact same proposer, mutation bounds, **Canary Gate**,
 _Avoid_: Null baseline, dummy arm, static arm
 
 **Trigger Parity**:
-The experimental invariant guaranteeing that compared adaptive arms receive identical mutation-opportunity schedules, candidate pools, and overhead accounting so differences isolate selection quality rather than timing or compute.
-_Avoid_: Fair schedule, equal iterations
+The experimental invariant guaranteeing that compared adaptive arms receive identical mutation-opportunity schedules, mutation bounds, and overhead accounting so differences isolate selection quality rather than timing or compute.
+_Avoid_: Fair schedule, equal iterations, identical candidate pool (a separate control; a **Placebo Arm** intentionally feeds different telemetry into candidate generation)
 
 **Grader Parity**:
 Verified exact score agreement between a remote isolated **Evaluator** and the local reference evaluator on an identical set of **Candidate Programs**.

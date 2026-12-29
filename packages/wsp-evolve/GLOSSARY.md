@@ -11,7 +11,7 @@ A compact, hot-swappable low-rank weight patch bound to a single frozen base che
 _Avoid_: Adapter (too generic), plugin, fine-tune, merged model
 
 **Donor Basis**:
-A cached spectral decomposition of the weight delta between a post-trained donor checkpoint and its base checkpoint, reused across compilations without re-reading raw donor weights.
+A reusable spectral decomposition of the weight delta between a post-trained donor checkpoint and its base checkpoint.
 _Avoid_: Checkpoint diff, SVD cache, base weights
 
 **Recipe**:
@@ -23,13 +23,13 @@ The recorded benchmark evaluation accompanying a **Recipe**, measuring task accu
 _Avoid_: Eval log, leaderboard entry, report card
 
 **Ensemble**:
-A coordinated set of complementary **Cartridges** mounted on one frozen base checkpoint and assigned to distinct agent roles rather than collapsed into a single blended **Cartridge**.
+A coordinated set of complementary **Cartridges** paired with one frozen base checkpoint and assigned to distinct agent roles rather than collapsed into a single blended **Cartridge**.
 _Avoid_: Merge, soup, multi-adapter bag
 
 ### Serving & Adaptation
 
 **Cartridge Proxy**:
-The HTTP serving front door that maps role routes to loaded **Cartridges**, manages GPU slot capacity, supports zero-drop hot swaps, and emits per-turn telemetry.
+The serving front door that maps role routes to active **Cartridges**, manages live capacity, supports zero-drop swaps, and records per-turn telemetry.
 _Avoid_: Auth proxy, LLM router, gateway
 
 **Live Steward**:
@@ -41,7 +41,7 @@ A fixed, isolated pre-promotion evaluation comparing a candidate **Cartridge** a
 _Avoid_: Smoke test, unit test, holdout check
 
 **Level A Mutation**:
-A zero-gradient change to **Recipe** weights, layer ramps, or module multipliers over cached **Donor Bases**, compiled quickly on CPU and verified by the **Canary Gate**.
+A zero-gradient change to **Recipe** weights, layer ramps, or module multipliers over existing **Donor Bases**, verified by the **Canary Gate** before promotion.
 _Avoid_: Online fine-tuning, gradient step, prompt mutation
 
 **Level B Distillation**:

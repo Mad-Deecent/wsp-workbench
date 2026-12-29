@@ -1,6 +1,6 @@
 # Evolutionary Swarms (`evoswarm`)
 
-This context covers orchestrating coding agents inside isolated sandboxes, bounding inference spend, and evaluating **Candidate Programs** without leaking secrets or importing weight-space libraries.
+This context covers orchestrating coding agents inside isolated sandboxes, bounding inference spend, and evaluating **Candidate Programs** without exposing upstream secrets or weight-space dependencies.
 
 ## Language
 
@@ -13,7 +13,7 @@ Multiple independent single-agent workers sampling and submitting **Candidate Pr
 _Avoid_: Swarm, multi-agent team
 
 **Sandbox Auth Proxy**:
-The host-side HTTP boundary that injects upstream credentials on behalf of sandboxed agents, clamps generation length, and atomically enforces the run-wide token budget.
+The host-side boundary that injects upstream credentials on behalf of sandboxed agents and accounts for inference spend against a run's token allowance.
 _Avoid_: Cartridge proxy, API wrapper, reverse proxy
 
 **Message Board**:
@@ -29,8 +29,8 @@ An isolated, zero-egress execution boundary that scores a **Candidate Program** 
 _Avoid_: Grader helper, judge LLM, test runner
 
 **Budget Clamp**:
-The atomic pre-request reservation and `max_tokens` ceiling enforced by the **Sandbox Auth Proxy** so concurrent workers cannot overrun a run's token allowance.
-_Avoid_: Rate limit, soft cap, timeout
+A pre-request generation limit derived from estimated remaining allowance and reconciled against reported usage after each response completes.
+_Avoid_: Hard cap, rate limit, timeout
 
 **Island**:
 An isolated sub-population within an evolutionary search that evolves independently before periodic migration shares high-scoring **Candidate Programs**.
