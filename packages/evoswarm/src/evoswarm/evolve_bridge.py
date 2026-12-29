@@ -33,6 +33,7 @@ from evoswarm.sandboxes import (
     run_prefix,
     sweep_substrate_actors,
 )
+from evoswarm.sandboxes.docker import DEFAULT_DOCKER_IMAGE
 from evoswarm.telemetry import TelemetryEmitter
 
 logger = logging.getLogger(__name__)
@@ -343,7 +344,7 @@ def run_evolve(
     mode: EvolveMode = "vllm",
     sandbox: SandboxKind = "local",
     eval_sandbox: EvalSandboxMode = "auto",
-    docker_image: str = "ghcr.io/mad-deecent/evoswarm-sandbox:latest",
+    docker_image: str = DEFAULT_DOCKER_IMAGE,
     eval_image: str = "python:3.12-slim",
     atespace: str = DEFAULT_ATESPACE,
     sandbox_template: str = DEFAULT_TEMPLATE,

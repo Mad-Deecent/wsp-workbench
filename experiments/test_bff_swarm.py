@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-from run_bff_swarm import evaluate_two_pass_promotion, summarize_two_pass_outcome
+from run_bff_swarm import evaluate_two_pass_promotion, summarize_two_pass_outcome  # noqa: E402
 
 
 def test_failed_confirmation_blocks_promotion() -> None:

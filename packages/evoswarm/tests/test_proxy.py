@@ -84,7 +84,7 @@ def test_compose_yaml_and_dockerfile_are_valid() -> None:
     assert "msgboard" in compose["services"]
     dockerfile = (root / "Dockerfile.sandbox").read_text(encoding="utf-8")
     assert "FROM node:24-slim" in dockerfile
-    assert 'org.opencontainers.image.source="https://github.com/Mad-Deecent/evoswarm"' in dockerfile
+    assert 'org.opencontainers.image.source="https://github.com/Mad-Deecent/wsp-workbench"' in dockerfile
     assert "python3-numpy" in dockerfile
     assert "@earendil-works/pi-coding-agent" in dockerfile
 

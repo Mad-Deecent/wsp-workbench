@@ -9,7 +9,7 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import run_caveman_ab as cab
+import run_caveman_ab as cab  # noqa: E402
 
 
 def test_schedule_reproducible_and_balanced_pairs() -> None:

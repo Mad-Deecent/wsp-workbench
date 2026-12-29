@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  wsp-evolve-standalone:
+    name: wsp-evolve wheel (Py ${{ matrix.python-version }}, CPU torch)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Build and install wsp-evolve wheel independently with explicit CPU PyTorch
+        run: |
+          uv venv --clear
+          uv pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
+          uv build --wheel --out-dir dist/wsp-evolve packages/wsp-evolve
+          WHEEL=$(ls dist/wsp-evolve/wsp_evolve-*.whl)
+          uv pip install "${WHEEL}[dev]" pytest ruff
+      - name: Lint with ruff
+        run: .venv/bin/ruff check --select E,F,I --ignore E501 packages/wsp-evolve/src packages/wsp-evolve/tests
+      - name: Run unit tests
+        run: .venv/bin/pytest -v packages/wsp-evolve/tests
+      - name: Validate bundled recipe catalog
+        run: |
+          .venv/bin/wsp list-recipes
+          .venv/bin/wsp validate-recipe r1-distill-qwen-1.5b/oe-tapered-safe-r16 --require-scorecard-gates
+          .venv/bin/wsp validate-recipe qwen2.5-1.5b/simplerl-band0-4 --require-scorecard-gates
+          .venv/bin/wsp validate-recipe r1-distill-qwen-1.5b/balanced-seed-r4
+
+  evoswarm-standalone:
+    name: evoswarm wheel (Py 3.12, no torch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Build and install evoswarm wheel independently without PyTorch
+        run: |
+          uv venv --clear
+          uv build --wheel --out-dir dist/evoswarm packages/evoswarm
+          WHEEL=$(ls dist/evoswarm/evoswarm-*.whl)
+          uv pip install "${WHEEL}[dev]" pytest ruff
+      - name: Verify torch is NOT installed
+        run: |
+          .venv/bin/python -c '
+          try:
+              import torch
+              raise SystemExit(f"ERROR: torch leaked into evoswarm env: {torch}")
+          except ModuleNotFoundError:
+              print("NO_TORCH_OK")
+          '
+      - name: Lint with ruff
+        run: .venv/bin/ruff check packages/evoswarm/src packages/evoswarm/tests
+      - name: Run offline unit tests
+        run: .venv/bin/pytest -m "not live" -v packages/evoswarm/tests
+
+  integration-and-experiments:
+    name: Cross-package integration & experiments (Py 3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install both packages (explicit CPU PyTorch)
+        run: |
+          uv venv --clear
+          uv pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
+          uv pip install -e "packages/wsp-evolve[dev]" -e "packages/evoswarm[dev]"
+      - name: Lint integration & experiments
+        run: |
+          .venv/bin/ruff check --select E,F,I --ignore E501 tests/integration experiments
+      - name: Run integration & offline experiment tests
+        run: |
+          .venv/bin/pytest -v tests/integration experiments/test_*.py

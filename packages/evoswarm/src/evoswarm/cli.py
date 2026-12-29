@@ -25,6 +25,7 @@ from evoswarm.sandboxes import (
     SandboxKind,
     sweep_substrate_actors,
 )
+from evoswarm.sandboxes.docker import DEFAULT_DOCKER_IMAGE
 
 app = typer.Typer(
     name="evoswarm",
@@ -221,7 +222,7 @@ def evolve_cmd(
     ] = "auto",
     docker_image: Annotated[
         str, typer.Option()
-    ] = "ghcr.io/mad-deecent/evoswarm-sandbox:latest",
+    ] = DEFAULT_DOCKER_IMAGE,
     eval_image: Annotated[str, typer.Option()] = "python:3.12-slim",
     atespace: Annotated[str, typer.Option()] = DEFAULT_ATESPACE,
     sandbox_template: Annotated[str, typer.Option()] = DEFAULT_TEMPLATE,

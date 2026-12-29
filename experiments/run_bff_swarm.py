@@ -29,13 +29,12 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-REPO_SRC = HERE.parent.parent / "src"
-HELPER_DIR = os.environ.get("EVOSWARM_BFF_HELPER_DIR", "")
-PROBES_DIR = Path(HELPER_DIR) if HELPER_DIR else HERE
+HELPER_DIR = os.environ.get("EVOSWARM_BFF_HELPER_DIR", str(HERE))
+PROBES_DIR = Path(HELPER_DIR)
 BFF_REPO = Path(os.environ.get("EVOSWARM_BFF_REPO", str(HERE / "binary_fuse_filter" / "repo")))
 
-for _p in (str(HERE), str(REPO_SRC), *([HELPER_DIR] if HELPER_DIR else [])):
-    if _p not in sys.path:
+for _p in (str(HERE), HELPER_DIR):
+    if _p and _p not in sys.path:
         sys.path.insert(0, _p)
 
 def evaluate_two_pass_promotion(
