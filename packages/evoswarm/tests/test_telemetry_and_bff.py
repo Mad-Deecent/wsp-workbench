@@ -156,6 +156,57 @@ def test_telemetry_disabled_by_default_and_otlp_exports_plus_events_jsonl(
     assert ev["span_id"] == span["spanId"]
 
 
+def test_telemetry_otlp_array_value_and_jsonl_list_preservation(tmp_path: Path) -> None:
+    from evoswarm.telemetry import SpanRecord
+
+    record = SpanRecord(
+        name="gen_ai.chat",
+        trace_id="0123456789abcdef0123456789abcdef",
+        span_id="0123456789abcdef",
+        parent_span_id="fedcba9876543210",
+        start_ns=1_000_000,
+        end_ns=2_000_000,
+        attributes={
+            "gen_ai.response.finish_reasons": ["stop"],
+            "mixed_tuple": (1, True, "ok", None),
+            "nested": [["a", None], [2, 3.5]],
+            "omit_me": None,
+        },
+    )
+    otlp = record.to_otlp_dict()
+    attrs = {a["key"]: a["value"] for a in otlp["attributes"]}
+    assert "omit_me" not in attrs
+    assert attrs["gen_ai.response.finish_reasons"] == {
+        "arrayValue": {"values": [{"stringValue": "stop"}]}
+    }
+    assert attrs["mixed_tuple"] == {
+        "arrayValue": {
+            "values": [
+                {"intValue": "1"},
+                {"boolValue": True},
+                {"stringValue": "ok"},
+            ]
+        }
+    }
+    assert attrs["nested"] == {
+        "arrayValue": {
+            "values": [
+                {"arrayValue": {"values": [{"stringValue": "a"}]}},
+                {"arrayValue": {"values": [{"intValue": "2"}, {"doubleValue": 3.5}]}},
+            ]
+        }
+    }
+
+    ev = record.to_event_dict(service_name="evoswarm-test")
+    assert "omit_me" not in ev
+    assert ev["gen_ai.response.finish_reasons"] == ["stop"]
+    assert ev["mixed_tuple"] == [1, True, "ok"]
+    assert ev["nested"] == [["a"], [2, 3.5]]
+    assert ev["trace_id"] == record.trace_id
+    assert ev["span_id"] == record.span_id
+    assert ev["parent_span_id"] == record.parent_span_id
+
+
 def test_telemetry_non_blocking_drop_on_full_when_collector_unreachable(tmp_path: Path) -> None:
     # Closed loopback port forces immediate connection failure.
     events_path = tmp_path / "events.jsonl"
