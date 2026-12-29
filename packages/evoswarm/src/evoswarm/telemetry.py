@@ -231,12 +231,7 @@ def _sanitize_event_value(value: Any) -> Any:
     if isinstance(value, (str, int, float, bool)):
         return value
     if isinstance(value, (list, tuple)):
-        out = []
-        for item in value:
-            san = _sanitize_event_value(item)
-            if san is not None:
-                out.append(san)
-        return out
+        return [_sanitize_event_value(item) for item in value]
     return str(value)
 
 

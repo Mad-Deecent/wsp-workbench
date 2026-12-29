@@ -200,8 +200,8 @@ def test_telemetry_otlp_array_value_and_jsonl_list_preservation(tmp_path: Path) 
     ev = record.to_event_dict(service_name="evoswarm-test")
     assert "omit_me" not in ev
     assert ev["gen_ai.response.finish_reasons"] == ["stop"]
-    assert ev["mixed_tuple"] == [1, True, "ok"]
-    assert ev["nested"] == [["a"], [2, 3.5]]
+    assert ev["mixed_tuple"] == [1, True, "ok", None]
+    assert ev["nested"] == [["a", None], [2, 3.5]]
     assert ev["trace_id"] == record.trace_id
     assert ev["span_id"] == record.span_id
     assert ev["parent_span_id"] == record.parent_span_id

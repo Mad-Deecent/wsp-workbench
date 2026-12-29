@@ -123,6 +123,8 @@ def test_jsonl_flat_event_parity(tmp_path: Path) -> None:
         "wsp.latency_s": 1.5,
         "wsp.ok": True,
         "wsp.cartridge": "coding",
+        "list_with_none": ["a", None, True, 7],
+        "nested_with_none": [["x", None], (2, 1.25)],
     }
     wsp_jsonl = tmp_path / "wsp_events.jsonl"
     es_jsonl = tmp_path / "es_events.jsonl"
@@ -158,6 +160,8 @@ def test_jsonl_flat_event_parity(tmp_path: Path) -> None:
     for key in ("trace_id", "span_id", "parent_span_id", *shared_attrs.keys()):
         assert wsp_ev[key] == es_ev[key], f"JSONL mismatch on {key}: {wsp_ev[key]!r} != {es_ev[key]!r}"
     assert es_ev["gen_ai.response.finish_reasons"] == ["stop"]
+    assert es_ev["list_with_none"] == ["a", None, True, 7]
+    assert es_ev["nested_with_none"] == [["x", None], [2, 1.25]]
 
 
 def test_in_process_otlp_collector_round_trip(tmp_path: Path) -> None:
