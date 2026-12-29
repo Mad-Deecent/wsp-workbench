@@ -29,6 +29,19 @@ from typing import Any, Self
 import yaml
 
 from wsp_evolve.backends import VLLMHotSwapBackend
+from wsp_evolve.cartridge_id import (
+    ALLOWED_CARTRIDGE_FILES as _ALLOWED_CARTRIDGE_FILES,
+)
+from wsp_evolve.cartridge_id import (
+    derive_cartridge_identity,
+    format_lora_name,
+)
+from wsp_evolve.cartridge_id import (
+    hash_cartridge_dir as _hash_cartridge_dir,
+)
+from wsp_evolve.cartridge_id import (
+    safe_slug as _safe_slug,
+)
 from wsp_evolve.catalog import resolve_recipe_ref
 from wsp_evolve.core import compile_delta
 from wsp_evolve.exporters import get_exporter
@@ -50,15 +63,6 @@ DEFAULT_MAX_REQUEST_BYTES = 16 * 1024 * 1024  # 16 MiB JSON request cap
 DEFAULT_MAX_METADATA_BYTES = 2 * 1024 * 1024  # 2 MiB remote API metadata cap
 DEFAULT_MAX_SSE_LINE_BYTES = 1 * 1024 * 1024  # 1 MiB SSE line cap
 
-_ALLOWED_CARTRIDGE_FILES: frozenset[str] = frozenset(
-    {
-        "adapter_model.safetensors",
-        "adapter_config.json",
-        "wsp_metadata.json",
-        "scorecard.json",
-        "README.md",
-    }
-)
 _REQUIRED_CARTRIDGE_FILES: frozenset[str] = frozenset(
     {"adapter_model.safetensors", "adapter_config.json"}
 )
@@ -161,11 +165,6 @@ class ResolvedCartridge:
     @property
     def adapter_ref(self) -> str:
         return self.remote_ref if self.remote_ref else str(self.local_path)
-
-
-def _safe_slug(value: str, max_len: int = 48) -> str:
-    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", value).strip("-._")
-    return cleaned[:max_len].rstrip("-._") or "cartridge"
 
 
 def _uri_cache_key(name: str, uri: str) -> str:
@@ -333,7 +332,7 @@ def _resolve_remote_hf_route(spec: RouteSpec) -> ResolvedCartridge:
     """
     repo_id = _parse_hf_passthrough_repo_id(spec.uri)
     digest = hashlib.sha256(f"hf-passthrough:{repo_id}".encode("utf-8")).hexdigest()
-    lora_name = f"{_safe_slug(spec.name)}-{digest[:8]}"
+    lora_name = format_lora_name(spec.name, digest)
     return ResolvedCartridge(
         route_name=spec.name,
         lora_name=lora_name,
@@ -562,20 +561,6 @@ def validate_cartridge_dir(
     return resolved_root
 
 
-def _hash_cartridge_dir(root: Path) -> str:
-    h = hashlib.sha256()
-    for name in sorted(_ALLOWED_CARTRIDGE_FILES):
-        fp = root / name
-        if not fp.is_file():
-            continue
-        h.update(name.encode("utf-8"))
-        h.update(b"\0")
-        with fp.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                h.update(chunk)
-    return h.hexdigest()
-
-
 class CartridgeResolver:
     """Thread-safe resolver turning local dirs, recipes, or remote URIs into safe PEFT caches."""
 
@@ -615,9 +600,8 @@ class CartridgeResolver:
                     max_cartridge_bytes=self.max_cartridge_bytes,
                     allowed_roots=self.allowed_local_roots,
                 )
-                digest = _hash_cartridge_dir(root)
-                lora_name = f"{_safe_slug(spec.name)}-{digest[:8]}"
-                return ResolvedCartridge(spec.name, lora_name, root, digest)
+                ident = derive_cartridge_identity(spec.name, root)
+                return ResolvedCartridge(spec.name, ident.lora_name, root, ident.digest)
 
             if spec.recipe:
                 return self._resolve_recipe(spec)
@@ -755,7 +739,7 @@ class CartridgeResolver:
         recipe = entry.recipe
         digest = recipe.canonical_sha256()
         cached = self.cache_dir / f"{_safe_slug(spec.name)}-{digest[:12]}"
-        lora_name = f"{_safe_slug(spec.name)}-{digest[:8]}"
+        lora_name = format_lora_name(spec.name, digest)
         if cached.is_dir():
             validate_cartridge_dir(cached, max_cartridge_bytes=self.max_cartridge_bytes)
             return ResolvedCartridge(spec.name, lora_name, cached, digest)
@@ -809,12 +793,10 @@ class CartridgeResolver:
                     if not cached.is_dir():
                         raise FileNotFoundError(f"Pointer target {dir_name!r} missing.")
                     validate_cartridge_dir(cached, max_cartridge_bytes=self.max_cartridge_bytes)
-                    digest = _hash_cartridge_dir(cached)
-                    if digest != expected_digest:
+                    ident = derive_cartridge_identity(spec.name, cached)
+                    if ident.digest != expected_digest:
                         raise ValueError("Pointer target digest mismatch.")
-                    return ResolvedCartridge(
-                        spec.name, f"{_safe_slug(spec.name)}-{digest[:8]}", cached, digest
-                    )
+                    return ResolvedCartridge(spec.name, ident.lora_name, cached, ident.digest)
                 except (OSError, ValueError, TypeError, json.JSONDecodeError, CartridgeSecurityError) as exc:
                     logger.warning(
                         "Invalid or stale URI cache pointer for %r (%s); re-fetching.",
@@ -833,15 +815,15 @@ class CartridgeResolver:
             else:
                 raise ValueError(f"Unsupported cartridge URI scheme {scheme!r} in {spec.uri!r}.")
             validate_cartridge_dir(tmp, max_cartridge_bytes=self.max_cartridge_bytes)
-            digest = _hash_cartridge_dir(tmp)
+            ident = derive_cartridge_identity(spec.name, tmp)
             # Content-address directory by (bounded_slug, full_uri_hash, content_digest) so refreshes never overwrite in place.
-            final_dir = self._stage_into_cache(spec.name, tmp, digest, cache_key=cache_key, overwrite=False)
+            final_dir = self._stage_into_cache(spec.name, tmp, ident.digest, cache_key=cache_key, overwrite=False)
             if commit_pointer:
-                self._write_uri_pointer(cache_key, digest, final_dir.name)
+                self._write_uri_pointer(cache_key, ident.digest, final_dir.name)
         except Exception:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
-        return ResolvedCartridge(spec.name, f"{_safe_slug(spec.name)}-{digest[:8]}", final_dir, digest)
+        return ResolvedCartridge(spec.name, ident.lora_name, final_dir, ident.digest)
 
     def _fetch_hf(self, repo_spec: str, dest: Path) -> None:
         try:

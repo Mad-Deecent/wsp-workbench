@@ -16,6 +16,7 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
+from wsp_evolve.cartridge_id import derive_cartridge_identity
 from wsp_evolve.live_steward import (
     BoardAlertClient,
     CanaryResult,
@@ -33,8 +34,6 @@ from wsp_evolve.proxy import (
     CartridgeResolver,
     ProxyConfig,
     RouteSpec,
-    _hash_cartridge_dir,
-    _safe_slug,
 )
 from wsp_evolve.schema import BaseModelSpec, DonorSpec, LayerProfileSpec, RecipeSpec
 from wsp_evolve.telemetry import (
@@ -64,7 +63,7 @@ def _make_dummy_cartridge(directory: Path, marker: str = "v1") -> Path:
 
 
 def _expected_lora(route: str, path: Path) -> str:
-    return f"{_safe_slug(route)}-{_hash_cartridge_dir(path)[:8]}"
+    return derive_cartridge_identity(route, path).lora_name
 
 
 def _make_sample_recipe(slug: str = "test/demo-r4") -> RecipeSpec:
