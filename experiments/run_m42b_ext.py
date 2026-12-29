@@ -17,10 +17,8 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 
 HERE = Path(__file__).resolve().parent
 SCRATCH = HERE.parent
-REPO_SRC = HERE.parent.parent / "src"
-for _p in (str(HERE), str(REPO_SRC)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
 import py_opt_harness as poh  # noqa: E402
 import run_placebo_replication as rpr  # noqa: E402

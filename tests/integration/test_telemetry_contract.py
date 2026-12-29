@@ -16,9 +16,9 @@ def test_traceparent_round_trip_interop() -> None:
     assert wsp_ctx is not None
     assert wsp_ctx.trace_id == tid
     assert wsp_ctx.span_id == sid
-    assert wsp_ctx.trace_flags == "01"
+    assert wsp_ctx.flags == "01"
 
-    wsp_header = wsp_format(wsp_ctx)
+    wsp_header = wsp_format(wsp_ctx.trace_id, wsp_ctx.span_id, wsp_ctx.flags)
     es_tuple = es_parse(wsp_header)
     assert es_tuple == (tid, sid, "01")
 

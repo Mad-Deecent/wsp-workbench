@@ -71,7 +71,7 @@ def write_or_verify_manifest(path: Path | str, manifest: dict[str, Any]) -> None
     out = Path(path)
     if out.exists():
         existing = json.loads(out.read_text(encoding="utf-8"))
-        for key in ("git_sha", "config_sha256", "model_revision", "image_digest", "seed"):
+        for key in ("schema", "git_sha", "dirty", "config_sha256", "model_revision", "image_digest", "seed"):
             if existing.get(key) != manifest.get(key):
                 raise RuntimeError(
                     f"Manifest mismatch on {key} in {out}: "

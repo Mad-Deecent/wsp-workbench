@@ -50,10 +50,8 @@ os.environ.setdefault("MKL_NUM_THREADS", "4")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-REPO_SRC = SCRIPT_DIR.parent.parent / "src"
-for _p in (str(SCRIPT_DIR), str(REPO_SRC)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
 from m3_harness import (  # noqa: E402
     THREE_ARM_LATIN_SQUARE,

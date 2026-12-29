@@ -34,7 +34,7 @@ jobs:
           OWNER=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           BASE="ghcr.io/${OWNER}/evoswarm-sandbox"
           TAGS="${BASE}:sha-${{ github.sha }}"
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.publish_latest }}" = "true" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.publish_latest }}" = "true" ]; then
             TAGS="${BASE}:latest"$'\n'"${TAGS}"
           fi
           {

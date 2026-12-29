@@ -31,10 +31,8 @@ os.environ.setdefault("MKL_NUM_THREADS", "4")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 
 HERE = Path(__file__).resolve().parent
-REPO_SRC = HERE.parent.parent / "src"
-for _p in (str(HERE), str(REPO_SRC)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 
 from m3_harness import (  # noqa: E402
     BudgetLedger,

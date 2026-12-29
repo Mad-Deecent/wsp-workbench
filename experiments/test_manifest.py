@@ -79,3 +79,27 @@ def test_write_or_verify_manifest_detects_tampering(tmp_path: Path) -> None:
     mp.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(RuntimeError, match="invalid"):
         write_or_verify_manifest(mp, m1)
+
+
+def test_write_or_verify_manifest_rejects_dirty_and_schema_mismatch(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    cfg = {"task": "circle_packing", "wall_s": 1800}
+    clean = build_manifest(
+        config=cfg,
+        repo_dir=repo,
+        model_revision="rev1",
+        image_digest="sha256:111",
+        seed=7,
+    )
+    dirty_path = tmp_path / "dirty_manifest.json"
+    dirty = dict(clean, dirty=True)
+    write_or_verify_manifest(dirty_path, dirty)
+    with pytest.raises(RuntimeError, match="dirty"):
+        write_or_verify_manifest(dirty_path, clean)
+
+    bad_schema_path = tmp_path / "schema_manifest.json"
+    bad_schema = dict(clean, schema="wsp-workbench-manifest/v0")
+    write_or_verify_manifest(bad_schema_path, bad_schema)
+    with pytest.raises(RuntimeError, match="schema"):
+        write_or_verify_manifest(bad_schema_path, clean)
