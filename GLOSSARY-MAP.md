@@ -6,11 +6,11 @@
 
 - [Weight-Space Compilation & Serving (`wsp-evolve`)](./packages/wsp-evolve/GLOSSARY.md): compiles zero-training weight-space **Cartridges** from open checkpoints, validates them against **Scorecard** gates, and hot-swaps them behind the **Cartridge Proxy** with canary-gated **Live Steward** control.
 - [Evolutionary Swarms (`evoswarm`)](./packages/evoswarm/GLOSSARY.md): orchestrates sandboxed coding-agent **Swarms** and **Parallel Worker Loops**, enforces token budgets through the **Sandbox Auth Proxy**, and scores **Candidate Programs** inside isolated **Evaluators**.
-- [Experimental Campaigns (`experiments`)](./experiments/GLOSSARY.md): drives controlled, preregistered **Campaigns** comparing arms under **Trigger Parity** and **Grader Parity** with fail-closed **Campaign Manifests**.
+- [Experimental Campaigns (`experiments`)](./experiments/GLOSSARY.md): drives controlled, preregistered **Campaigns** comparing arms under **Trigger Parity** and **Grader Parity** with fail-closed **Campaign Manifests** (target contract for Wave 2+ runners; legacy Wave 1 harnesses remain grandfathered).
 
 ## Relationships
 
 - **`wsp-evolve` → `evoswarm`**: `wsp-evolve` exports runnable **Cartridges** (served over OpenAI-compatible HTTP) and scaffolds starter projects consumed by `evoswarm`. `evoswarm` remains free of PyTorch and weight-space dependencies.
-- **`evoswarm` ↔ `wsp-evolve` (Wire Contract)**: Requests crossing from the **Sandbox Auth Proxy** to the **Cartridge Proxy** propagate W3C `traceparent` headers and emit matching OpenTelemetry spans and flat JSONL event records.
-- **`experiments` → `wsp-evolve` & `evoswarm`**: **Campaign** harnesses treat both packages as versioned dependencies invoked through their public interfaces, recording every code revision, configuration hash, model revision, and runtime image digest inside a **Campaign Manifest**.
+- **`evoswarm` ↔ `wsp-evolve` (Wire Contract)**: Requests crossing from the **Sandbox Auth Proxy** to the **Cartridge Proxy** propagate W3C `traceparent` headers (currently verified for header interoperability and rejection). Aligned OpenTelemetry and JSONL payload parity is the target contract; see `docs/adr/0002-separate-proxy-trust-boundaries.md` and `docs/architecture/CODEBASE_AUDIT.md`.
+- **`experiments` → `wsp-evolve` & `evoswarm`**: **Campaign** harnesses treat both packages as versioned dependencies invoked through their public interfaces; Wave 2+ runners target fail-closed **Campaign Manifest** enforcement recording code revision, configuration hash, model revision, and runtime image digest.
 - **Shared Term Disambiguation**: Do not use bare *adapter*, *proxy*, *steward*, or *swarm* across contexts. Always qualify the concept (**Cartridge Proxy** vs. **Sandbox Auth Proxy**; **Cartridge** vs. **Donor Basis**; **Swarm** vs. **Parallel Worker Loop**).
