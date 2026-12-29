@@ -167,6 +167,18 @@ class CampaignSession:
         resolved_out.mkdir(parents=True, exist_ok=True)
         manifest_path = (resolved_out / manifest_rel).resolve()
         manifest_path.relative_to(resolved_out)
+        if not manifest_path.exists():
+            # Refuse to recreate a missing manifest over existing campaign artifacts.
+            existing_artifacts = [
+                p.name
+                for p in resolved_out.iterdir()
+                if not p.name.startswith(f".{manifest_path.name}.")
+            ]
+            if existing_artifacts:
+                raise RuntimeError(
+                    f"Refusing to create missing manifest {manifest_path} in non-empty directory "
+                    f"containing existing campaign artifacts: {sorted(existing_artifacts)[:5]}"
+                )
         write_or_verify_manifest(manifest_path, manifest)
         return cls(
             out_dir=resolved_out,

@@ -245,3 +245,98 @@ def test_placebo_cmd_run_fails_closed_on_dirty_repo_before_blocks(
     with pytest.raises(RuntimeError, match="dirty git tree"):
         rpr.cmd_run(ns)
     assert block_called is False
+
+
+def test_concurrent_first_open_no_clobber_rejects_conflict(tmp_path: Path) -> None:
+    import threading
+
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    out = tmp_path / "race_out"
+    cfg = {"task": "circle_packing"}
+    barrier = threading.Barrier(2)
+    results: list[str] = []
+    errors: list[BaseException] = []
+    lock = threading.Lock()
+
+    def _worker(rev: str) -> None:
+        try:
+            barrier.wait(timeout=5.0)
+            CampaignSession.open(
+                out_dir=out,
+                config=cfg,
+                repo_dir=repo,
+                model_revision=rev,
+                image_digest="sha256:1",
+                seed=7,
+            )
+            with lock:
+                results.append(rev)
+        except BaseException as exc:  # noqa: BLE001
+            with lock:
+                errors.append(exc)
+
+    t1 = threading.Thread(target=_worker, args=("rev-A",))
+    t2 = threading.Thread(target=_worker, args=("rev-B",))
+    t1.start()
+    t2.start()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+
+    assert len(results) == 1, f"Expected exactly 1 winner, got results={results}, errors={errors}"
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+    assert "model_revision" in str(errors[0])
+    stored = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+    assert stored["model_revision"] == results[0]
+
+
+def test_missing_manifest_rejected_when_campaign_artifacts_exist(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    out = tmp_path / "resume_out"
+    cfg = {"task": "circle_packing"}
+    session = CampaignSession.open(
+        out_dir=out,
+        config=cfg,
+        repo_dir=repo,
+        model_revision="rev-A",
+        image_digest="sha256:1",
+        seed=7,
+    )
+    session.write_json("block_B1_summary.json", {"best_score": 0.5})
+    session.manifest_path.unlink()
+
+    with pytest.raises(RuntimeError, match="existing campaign artifacts"):
+        CampaignSession.open(
+            out_dir=out,
+            config=cfg,
+            repo_dir=repo,
+            model_revision="rev-B",
+            image_digest="sha256:1",
+            seed=7,
+        )
+    assert not session.manifest_path.exists()
+
+
+def test_blank_model_revision_or_image_digest_rejected(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    cfg = {"task": "circle_packing"}
+    with pytest.raises(ValueError, match="model_revision"):
+        CampaignSession.open(
+            out_dir=tmp_path / "b1",
+            config=cfg,
+            repo_dir=repo,
+            model_revision="   ",
+            image_digest="sha256:1",
+            seed=1,
+        )
+    with pytest.raises(ValueError, match="image_digest"):
+        CampaignSession.open(
+            out_dir=tmp_path / "b2",
+            config=cfg,
+            repo_dir=repo,
+            model_revision="rev-A",
+            image_digest="",
+            seed=1,
+        )

@@ -436,8 +436,8 @@ def main() -> int:
     p.add_argument("--temperature", type=float, default=0.65)
     p.add_argument("--order-seed", type=int, default=ORDER_SEED)
     p.add_argument("--repo-dir", default=str(HERE.parent))
-    p.add_argument("--model-revision", default="unspecified")
-    p.add_argument("--image-digest", default="unspecified")
+    p.add_argument("--model-revision", required=True)
+    p.add_argument("--image-digest", required=True)
     p.add_argument("--allow-dirty", action="store_true")
     args = p.parse_args()
 

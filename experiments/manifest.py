@@ -57,7 +57,11 @@ def build_manifest(
     seed: int,
     allow_dirty: bool = False,
 ) -> dict[str, Any]:
-    """Build a verified campaign manifest; fails closed on dirty trees by default."""
+    """Build a verified campaign manifest; fails closed on dirty trees or blank provenance."""
+    if not str(model_revision or "").strip():
+        raise ValueError("model_revision must be a non-empty string")
+    if not str(image_digest or "").strip():
+        raise ValueError("image_digest must be a non-empty string")
     git_sha, dirty = git_provenance(repo_dir)
     if dirty and not allow_dirty:
         raise RuntimeError(
@@ -70,39 +74,43 @@ def build_manifest(
         "git_sha": git_sha,
         "dirty": dirty,
         "config_sha256": canonical_config_sha256(config),
-        "model_revision": model_revision,
-        "image_digest": image_digest,
+        "model_revision": str(model_revision).strip(),
+        "image_digest": str(image_digest).strip(),
         "seed": int(seed),
         "config": config,
     }
 
 
+def _verify_existing_manifest(out: Path, manifest: dict[str, Any]) -> None:
+    try:
+        existing = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Manifest unreadable or corrupt in {out}: {exc}") from exc
+    if not isinstance(existing, dict):
+        raise RuntimeError(f"Manifest root must be a JSON object in {out}, got {type(existing).__name__}")
+    missing = [k for k in (*REQUIRED_MANIFEST_KEYS, "config") if k not in existing]
+    if missing:
+        raise RuntimeError(f"Manifest missing required key(s) {missing} in {out}")
+    if not isinstance(existing["config"], dict):
+        raise RuntimeError(f"Manifest 'config' must be a JSON object in {out}")
+    for key in REQUIRED_MANIFEST_KEYS:
+        if existing.get(key) != manifest.get(key):
+            raise RuntimeError(
+                f"Manifest mismatch on {key} in {out}: "
+                f"existing={existing.get(key)!r} != new={manifest.get(key)!r}"
+            )
+    recomp = canonical_config_sha256(existing["config"])
+    if recomp != existing.get("config_sha256"):
+        raise RuntimeError(
+            f"Stored config_sha256 invalid in {out}: {existing.get('config_sha256')} != {recomp}"
+        )
+
+
 def write_or_verify_manifest(path: Path | str, manifest: dict[str, Any]) -> None:
-    """Atomically write a new manifest, or fail closed if an existing one disagrees."""
+    """Atomically publish a new manifest without clobbering, or fail closed if an existing one disagrees."""
     out = Path(path)
     if out.exists():
-        try:
-            existing = json.loads(out.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise RuntimeError(f"Manifest unreadable or corrupt in {out}: {exc}") from exc
-        if not isinstance(existing, dict):
-            raise RuntimeError(f"Manifest root must be a JSON object in {out}, got {type(existing).__name__}")
-        missing = [k for k in (*REQUIRED_MANIFEST_KEYS, "config") if k not in existing]
-        if missing:
-            raise RuntimeError(f"Manifest missing required key(s) {missing} in {out}")
-        if not isinstance(existing["config"], dict):
-            raise RuntimeError(f"Manifest 'config' must be a JSON object in {out}")
-        for key in REQUIRED_MANIFEST_KEYS:
-            if existing.get(key) != manifest.get(key):
-                raise RuntimeError(
-                    f"Manifest mismatch on {key} in {out}: "
-                    f"existing={existing.get(key)!r} != new={manifest.get(key)!r}"
-                )
-        recomp = canonical_config_sha256(existing["config"])
-        if recomp != existing.get("config_sha256"):
-            raise RuntimeError(
-                f"Stored config_sha256 invalid in {out}: {existing.get('config_sha256')} != {recomp}"
-            )
+        _verify_existing_manifest(out, manifest)
         return
     out.parent.mkdir(parents=True, exist_ok=True)
     payload = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -112,10 +120,13 @@ def write_or_verify_manifest(path: Path | str, manifest: dict[str, Any]) -> None
             fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, out)
-    except Exception:
+        try:
+            # Atomic no-clobber link prevents concurrent first-open overwrites.
+            os.link(tmp_name, out)
+        except FileExistsError:
+            _verify_existing_manifest(out, manifest)
+    finally:
         try:
             os.unlink(tmp_name)
         except OSError:
             pass
-        raise
