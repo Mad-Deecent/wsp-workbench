@@ -33,9 +33,10 @@ os.environ.setdefault("MKL_NUM_THREADS", "4")
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
 
 HERE = Path(__file__).resolve().parent
-_WSP_EXP_DIR = os.environ.get("WSP_EXPERIMENTS_DIR", "")
-if _WSP_EXP_DIR and _WSP_EXP_DIR not in sys.path:
-    sys.path.insert(0, _WSP_EXP_DIR)
+_WSP_EXP_DIR = os.environ.get("WSP_EXPERIMENTS_DIR", str(HERE))
+for _p in (str(HERE), _WSP_EXP_DIR):
+    if _p and _p not in sys.path:
+        sys.path.insert(0, _p)
 
 try:
     import m3_harness as mh

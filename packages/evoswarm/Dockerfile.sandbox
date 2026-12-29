@@ -2,7 +2,7 @@
 # Build: docker compose build sandbox
 FROM node:24-slim
 
-LABEL org.opencontainers.image.source="https://github.com/Mad-Deecent/evoswarm" \
+LABEL org.opencontainers.image.source="https://github.com/Mad-Deecent/wsp-workbench" \
       org.opencontainers.image.description="Multi-arch sandbox image for evoswarm (Node 24 + Pi + Python 3)" \
       org.opencontainers.image.licenses="LicenseRef-MITNC-1.0"
 

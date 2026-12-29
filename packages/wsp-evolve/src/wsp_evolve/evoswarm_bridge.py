@@ -1,7 +1,7 @@
 """EvoSwarm & Hugging Face Legion multi-cartridge project scaffolder (Seam 4)."""
 from __future__ import annotations
 
-import json
+import pprint
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -22,7 +22,8 @@ def scaffold_evoswarm_project(
     save_recipe(recipe, root / "base_recipe.yaml")
 
     bases_map = dict(donor_bases) if donor_bases else {d.name: f"./work/bases/{d.name}_r64" for d in recipe.donors}
-    donors_py = json.dumps(
+    bases_py = pprint.pformat(bases_map, sort_dicts=False, width=100)
+    donors_py = pprint.pformat(
         [
             {
                 "name": d.name,
@@ -36,7 +37,8 @@ def scaffold_evoswarm_project(
             }
             for d in recipe.donors
         ],
-        indent=2,
+        sort_dicts=False,
+        width=100,
     )
 
     (root / "initial_program.py").write_text(
@@ -47,7 +49,7 @@ import json
 
 BASE_MODEL_ID = {recipe.base_model.model_id!r}
 NUM_LAYERS = {recipe.base_model.num_layers}
-DONOR_BASES = {json.dumps(bases_map, indent=2)}
+DONOR_BASES = {bases_py}
 
 
 # EVOLVE-BLOCK-START
