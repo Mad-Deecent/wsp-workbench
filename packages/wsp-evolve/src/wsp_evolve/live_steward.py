@@ -22,9 +22,9 @@ from typing import Any
 import numpy as np
 import yaml
 
+from wsp_evolve.cartridge_id import derive_cartridge_identity
 from wsp_evolve.core import compile_delta
 from wsp_evolve.exporters import get_exporter
-from wsp_evolve.proxy import _hash_cartridge_dir, _safe_slug
 from wsp_evolve.schema import LayerProfileSpec, RecipeSpec
 
 logger = logging.getLogger(__name__)
@@ -57,8 +57,7 @@ def _try_expected_lora_name(route_name: str, cartridge_dir: Path | None) -> str 
     if not ((cartridge_dir / "adapter_model.safetensors").is_file() and (cartridge_dir / "adapter_config.json").is_file()):
         return None
     try:
-        digest = _hash_cartridge_dir(cartridge_dir)
-        return f"{_safe_slug(route_name)}-{digest[:8]}"
+        return derive_cartridge_identity(route_name, cartridge_dir).lora_name
     except OSError:
         return None
 

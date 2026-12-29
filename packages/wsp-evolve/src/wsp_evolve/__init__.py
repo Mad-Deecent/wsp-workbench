@@ -1,5 +1,12 @@
 """wsp-evolve: Zero-training Weight-Space Programming (WSP) cartridge compiler & catalog."""
 from wsp_evolve.arch import ArchSpec, TensorInfo, classify_tensor, register_arch, resolve_arch
+from wsp_evolve.cartridge_id import (
+    CartridgeIdentity,
+    derive_cartridge_identity,
+    format_lora_name,
+    hash_cartridge_dir,
+    safe_slug,
+)
 from wsp_evolve.catalog import (
     CatalogEntry,
     CatalogSource,
@@ -90,8 +97,13 @@ __all__ = [
     "resolve_recipe_ref",
     "validate_recipe_bundle",
     "CartridgeExporter",
+    "CartridgeIdentity",
     "CartridgeProxyServer",
     "CartridgeResolver",
+    "derive_cartridge_identity",
+    "format_lora_name",
+    "hash_cartridge_dir",
+    "safe_slug",
     "GGUFLoRAExporter",
     "LoraSlotPool",
     "MergedCheckpointExporter",
