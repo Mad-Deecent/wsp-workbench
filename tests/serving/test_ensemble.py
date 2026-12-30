@@ -272,6 +272,8 @@ class TestEnsembleSpec(unittest.TestCase):
             "  HF://org/repo\t",
             "huggingface://org/repo\n",
             "hf://org/re po",
+            "\x01hf://org/repo",
+            "\x7fhf://org/repo",
         ):
             with self.assertRaises(ValidationError, msg=f"Ensemble accepted {bad_uri!r}"):
                 EnsembleRoleSpec(
@@ -283,6 +285,16 @@ class TestEnsembleSpec(unittest.TestCase):
                 )
             with self.assertRaises(CartridgeSecurityError, msg=f"routes.py accepted {bad_uri!r}"):
                 parse_hf_passthrough_repo_id(normalize_route_uri(bad_uri))
+
+        for bad_ref in ("\x01recipe", "recipe\x7fname", "recipe\nname"):
+            with self.assertRaises(ValidationError, msg=f"Ensemble accepted {bad_ref!r}"):
+                EnsembleRoleSpec(
+                    adapter_id=bad_ref,
+                    summary="Test role",
+                    use_for=["testing"],
+                    avoid_for=["none"],
+                    budget_share=1.0,
+                )
 
         # Valid hf:// URIs (including @revision for local download mode) remain accepted.
         role_rev = EnsembleRoleSpec(

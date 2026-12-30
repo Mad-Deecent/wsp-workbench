@@ -141,10 +141,10 @@ class EnsembleRoleSpec(BaseModel):
     @field_validator("adapter_id")
     @classmethod
     def _valid_adapter_id(cls, v: str) -> str:
-        if not v or not v.strip() or "\x00" in v:
+        if not v or not v.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in v):
             raise ValueError(f"Invalid adapter_id {v!r}.")
         if is_hf_uri(v.lstrip()):
-            if v != v.strip() or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in v):
+            if v != v.strip() or any(ch.isspace() for ch in v):
                 raise ValueError(
                     f"Invalid hf:// adapter_id {v!r}: contains whitespace or control chars."
                 )

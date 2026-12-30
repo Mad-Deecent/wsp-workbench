@@ -2,7 +2,7 @@
 
 `wsp-workbench` separates **who is on the team**, **how the team executes**, and **how interrupted runs recover**. A declarative **Swarm** (`wsp-swarm/v1`) owns one or more **Ensembles** (`wsp-ensemble/v1`) on a single frozen **Base Checkpoint**, while execution-strategy settings stay in runner configs and CLI flags, and evolutionary runs persist provenance-pinned **Run Sessions** (`wsp-run-session/v1`).
 
-> **Status note:** `wsp evolve` accepts both `--swarm` (`wsp-swarm/v1`) and `--ensemble` (`wsp-ensemble/v1`, wrapped internally as a 1-Ensemble Swarm). The `wsp swarm {validate,run,recommend}` subcommands still wrap 1:1 Legion `spec.yaml` while runner adapters converge behind `SwarmSpec` (see [ADR-0006](adr/0006-swarm-top-level-spec-and-execution-front-door.md)).
+> **Status note:** `wsp evolve` accepts both `--swarm` (`wsp-swarm/v1`) and `--ensemble` (`wsp-ensemble/v1`, wrapped internally as a 1-Ensemble Swarm). The `wsp swarm {validate,run}` subcommands still wrap 1:1 Legion `spec.yaml`, while `wsp swarm recommend` generates either Legion `spec.yaml` or OpenEvolve `config.yaml` (`--kind evolve`), as runner adapters converge behind `SwarmSpec` (see [ADR-0006](adr/0006-swarm-top-level-spec-and-execution-front-door.md)).
 
 ## Core Concepts
 
@@ -240,7 +240,9 @@ runs/dual-squad-01/
 Resume an interrupted session:
 
 ```bash
-# Default resume: enforces config_sha256 drift check + checkpoint/path validation
+# Default resume: enforces config_sha256 drift check + checkpoint/path validation.
+# Repeat the exact --role-count / --swarm-agents flags from launch because
+# config_sha256 hashes the explicit role_counts mapping (vs. None when omitted).
 wsp evolve ./my-task/initial_program.py ./my-task/evaluator.py \
   -c ./my-task/config.yaml \
   --mode swarm \
@@ -248,6 +250,11 @@ wsp evolve ./my-task/initial_program.py ./my-task/evaluator.py \
   --manage-proxy \
   --proxy-remote-hf-passthrough \
   --synthesizer-role refine-squad/solver \
+  --role-count explore-squad/solver=1 \
+  --role-count explore-squad/critic=1 \
+  --role-count refine-squad/solver=1 \
+  --role-count refine-squad/critic=1 \
+  --swarm-agents 4 \
   --base-url http://localhost:8000/v1 \
   --sandbox docker \
   --max-token-budget 200000 \
@@ -262,6 +269,7 @@ When `--out-dir` is also supplied alongside `--resume`, it must resolve to the s
 
 ### Durability & Recovery Guarantees
 
+- **Per-segment commit boundary (not live mid-run publishing):** `wsp evolve` currently calls `commit_segment()` only after execution finishes (or records a preserved zero-candidate outcome) and `service_stack.close()` exits. If a segment crashes or is hard-killed mid-run, checkpoints written during that segment remain on disk but are **not** referenced by `session.json`, and any tokens spent during the uncommitted segment escape cumulative `session.budget_spent_tokens`. In particular, a crashed first segment leaves `checkpoint_path: null`, so `--resume` refuses with `SessionCheckpointError`.
 - **Single-writer lock:** `SessionLock` acquires a non-blocking exclusive `fcntl.flock` (`LOCK_EX | LOCK_NB`, mode `0o600`, `O_CLOEXEC`) on `<session-dir>/.session.lock` for the full run — including post-shutdown trace summarization and `commit_segment`. Concurrent writers fail immediately with `SessionLockError`.
 - **Bottom-up checkpoint `fsync` before publish:** Before `session.json` advances `checkpoint_path`, `fsync_checkpoint_dir()` validates completeness (`metadata.json` with non-negative `int` `last_iteration`, `programs/` containing at least one parseable `*.json` object, and optional parseable `best_program_info.json`), rejects any escaping symlink inside the checkpoint tree, and calls `os.fsync` bottom-up on all regular files, subdirectories, the parent `checkpoints/` directory, and (for segment-scoped checkpoints) the enclosing segment directory.
 - **Atomic ledger replacement:** `write_ledger_atomic()` writes `session.json` via a same-directory temp file (`.session.json.<rand>.tmp`), flushes, calls `os.fsync` on the file descriptor, atomically swaps via `os.replace`, and calls `os.fsync` on `<session-dir>`. Temp files are unlinked if an error occurs before replace.
@@ -279,18 +287,20 @@ When `--out-dir` is also supplied alongside `--resume`, it must resolve to the s
 
 ### Shutdown Ordering & Fail-Closed Proxy Drain
 
-`wsp evolve` runs managed services (`ManagedCartridgeProxy`, `HostLLMProxy`, message board, sandboxes) inside an inner `contextlib.ExitStack` inside the outer `SessionLock` context so proxies stop and flush telemetry to `events.jsonl` **before** summarizing trace totals and calling `commit_segment()`.
+`wsp evolve` runs managed services (`ManagedCartridgeProxy`, `HostLLMProxy`, message board, sandboxes) inside an inner `contextlib.ExitStack` inside the outer `SessionLock` context so proxies stop and flush telemetry to `events.jsonl` **before** summarizing trace JSONL and calling `commit_segment()`.
 
-During shutdown, `HostLLMProxy.__exit__()` closes its listening socket, joins the server thread (timeout `5s`), and waits up to `drain_timeout_s` (default `10.0s`) for in-flight request handlers to finish. If handlers remain active when the deadline expires, it raises `TimeoutError` rather than silently abandoning in-flight requests.
+> **Known ordering limitation:** `proxy_obj.stats()` is currently snapshotted **before** `service_stack.close()` drains in-flight `HostLLMProxy` handlers (`src/wsp_workbench/evolution/runner.py`). Usage finalized by late handlers still draining during shutdown can therefore be absent from the committed `budget_spent_tokens` debit even when drain succeeds. Moving the snapshot after drain (with a delayed-handler regression test) is tracked as follow-up.
+
+During shutdown, `HostLLMProxy.__exit__()` closes its listening socket, joins its in-process server thread (timeout `5s`), and waits up to `drain_timeout_s` (default `10.0s`) for in-flight request handlers to finish. If handlers remain active when the deadline expires, it raises `TimeoutError` rather than silently abandoning in-flight requests.
 
 ## Explicit Boundaries & Current Limitations
 
 - **No execution-strategy fields in Swarm/Ensemble specs:** Fields like `synthesizer`, `synthesizer_role`, iteration limits, or Legion `until` conditions are rejected by `SwarmSpec` and `EnsembleSpec`.
 - **No implicit role cycling:** Roster sizing requires an exact match between declared roles and `--swarm-agents` unless explicit `--role-count` values are provided.
-- **No mid-turn recovery:** Resume restores through the last committed `checkpoints/checkpoint_*` archive. Uncheckpointed in-flight generations and ephemeral Sandbox actors are discarded, and managed `Cartridge Proxy` / `HostLLMProxy` subprocesses start fresh on each segment.
+- **No mid-turn or uncommitted-segment recovery:** Resume restores through the last committed `checkpoints/checkpoint_*` pointer in `session.json`. Because `wsp evolve` commits segments after execution returns and shutdown exits, an abrupt crash or kill leaves uncommitted checkpoints unlinked (on a crashed first segment, `checkpoint_path` stays `null` and `--resume` fails with `SessionCheckpointError`) and uncommitted token spend outside `session.budget_spent_tokens`. Uncheckpointed in-flight generations and ephemeral Sandbox actors are discarded; managed `Cartridge Proxy` subprocesses and `HostLLMProxy` server threads start fresh on each segment.
 - **Estimated token budgets are conservative, not exact:** Because `HostLLMProxy` admission control estimates prompt tokens (`~3 chars/token`) prior to completion, `budget_spent_tokens` debits estimated usage conservatively across restarts rather than guaranteeing an exact mathematical token ceiling (see [`docs/security-and-isolation.md`](security-and-isolation.md)).
-- **Controlled benchmarks remain stricter:** Developer A/B benchmarks in `experiments/` continue to layer `CampaignSession` and `experiments/manifest.py` provenance (`model_revision`, `image_digest`, `seed`, dirty-tree refusal) on top of Run Sessions per [ADR-0003](adr/0003-experiments-provenance-and-dogfooding.md).
-- **Legion CLI convergence pending:** `wsp swarm {validate,run,recommend}` still consumes 1:1 Legion `spec.yaml` directly while runner adapters converge behind `SwarmSpec`.
+- **Controlled benchmarks use separate manifests:** Developer A/B benchmarks in `experiments/run_ensemble_eval.py` enforce stricter `CampaignSession` / `experiments/manifest.py` provenance (`model_revision`, `image_digest`, `seed`, dirty-tree refusal) per [ADR-0003](adr/0003-experiments-provenance-and-dogfooding.md) and currently invoke `run_evolve()` without `session_dir` (so Run Sessions are not enabled there).
+- **Legion CLI convergence pending:** `wsp swarm {validate,run}` still consumes 1:1 Legion `spec.yaml` directly (and `wsp swarm recommend` generates either Legion `spec.yaml` or OpenEvolve `config.yaml` via `--kind evolve`) while runner adapters converge behind `SwarmSpec`.
 
 ## Related Documents
 

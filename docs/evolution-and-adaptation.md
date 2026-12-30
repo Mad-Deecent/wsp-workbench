@@ -43,7 +43,7 @@ Under a fixed token budget, a model or Cartridge can fail to produce executable 
 ### Current Status & Tracked Limitations
 
 - **Resumable run sessions:** `wsp evolve` persists durable `wsp-run-session/v1` ledgers (`session.json`) and supports `--resume` / `--strict-resume` through the last committed `checkpoints/checkpoint_*` directory (see [`swarms-and-ensembles.md`](swarms-and-ensembles.md)).
-- **Swarm runner convergence:** `wsp evolve` accepts both `--swarm` (`wsp-swarm/v1`) and `--ensemble` (`wsp-ensemble/v1`), documented in [`swarms-and-ensembles.md`](swarms-and-ensembles.md); `wsp swarm {validate,run,recommend}` still wraps 1:1 Legion `spec.yaml` while runner adapters converge behind `SwarmSpec`.
+- **Swarm runner convergence:** `wsp evolve` accepts both `--swarm` (`wsp-swarm/v1`) and `--ensemble` (`wsp-ensemble/v1`), documented in [`swarms-and-ensembles.md`](swarms-and-ensembles.md); `wsp swarm {validate,run}` still wraps 1:1 Legion `spec.yaml` (and `wsp swarm recommend` emits either Legion `spec.yaml` or OpenEvolve `config.yaml` via `--kind evolve`) while runner adapters converge behind `SwarmSpec`.
 
 ## Loop 2: Online Weight-Space Adaptation (`LiveRecipeSteward`)
 
