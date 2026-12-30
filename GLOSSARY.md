@@ -104,6 +104,10 @@ _Avoid_: Grader helper, judge LLM, test runner
 A pre-request generation limit derived from estimated remaining allowance and reconciled against reported usage after each response completes.
 _Avoid_: Hard cap, rate limit, timeout
 
+**Run Session**:
+A durable, provenance-pinned execution ledger tracking an evolutionary run across one or more resumed segments — linking configuration hashes, progress, cumulative budget accounting, isolated trace segments, and checkpoint pointers without losing completed work on interruption.
+_Avoid_: Campaign manifest (reserved for controlled benchmarks in `experiments/`), checkpoint file, log dump
+
 ### Developer Benchmarks & Evals
 
 Controlled A/B comparisons, placebo controls, preregistration manifests, and parity terminology belong exclusively to the separate evaluation context in [`experiments/GLOSSARY.md`](experiments/GLOSSARY.md).
