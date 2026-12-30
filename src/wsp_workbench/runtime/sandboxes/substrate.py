@@ -228,11 +228,15 @@ class SubstrateSandbox:
         self.board_port = int(board_port or 0)
         self.proxy_advertise_host = proxy_advertise_host.strip().lower().rstrip(".")
         self.proxy_port = int(proxy_port or 0)
-        self.extra_http_endpoints: tuple[tuple[str, int], ...] = tuple(
-            (h.strip().lower().rstrip("."), int(p))
-            for h, p in extra_http_endpoints
-            if h and h.strip() and int(p) > 0
-        )
+        normalized_extra: list[tuple[str, int]] = []
+        for raw_host, raw_port in extra_http_endpoints:
+            host = raw_host.strip().lower().rstrip(".") if isinstance(raw_host, str) else ""
+            if not host:
+                raise ValueError(f"Invalid extra_http_endpoints host: {raw_host!r}")
+            if isinstance(raw_port, bool) or not isinstance(raw_port, int) or not (1 <= raw_port <= 65535):
+                raise ValueError(f"Invalid extra_http_endpoints port: {raw_port!r} (expected 1..65535)")
+            normalized_extra.append((host, raw_port))
+        self.extra_http_endpoints: tuple[tuple[str, int], ...] = tuple(normalized_extra)
         self.supports_host_loopback = bool(self.board_advertise_host)
         self._ate_bin = ate_bin or _default_ate_bin()
         self._context = (
