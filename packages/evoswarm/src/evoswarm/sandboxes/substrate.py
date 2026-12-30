@@ -12,20 +12,22 @@ import hashlib
 import json
 import os
 import re
-import select
 import shlex
-import shutil
 import subprocess
-import tempfile
-import time
 import uuid
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
+from evoswarm.sandboxes.actor_session import (
+    ProcessRunner,
+    SubstrateActorConfig,
+    SubstrateActorSession,
+    ate_prefix,
+    default_ate_bin,
+)
 from evoswarm.sandboxes.base import SandboxExecResult
 
 DEFAULT_ATESPACE = os.environ.get("EVOSWARM_ATESPACE", "default")
@@ -34,15 +36,14 @@ DEFAULT_ACTOR_ROUTER_HOST = os.environ.get(
     "EVOSWARM_ACTOR_ROUTER_HOST", "llm-router.example.internal"
 )
 DEFAULT_JWT_EXPIRATION_SECONDS = 900
-_PROXY_READY_RE = re.compile(rb"Proxying 127\.0\.0\.1:(\d+) ->")
 
 
 def _default_ate_bin() -> str:
-    return os.environ.get("KUBECTL_ATE_BIN") or shutil.which("kubectl-ate") or "kubectl-ate"
+    return default_ate_bin()
 
 
 def _ate_prefix(ate_bin: str, context: str) -> list[str]:
-    return [ate_bin, f"--context={context}"] if context else [ate_bin]
+    return ate_prefix(ate_bin, context)
 
 
 def run_prefix(run_id: str) -> str:
@@ -213,6 +214,7 @@ class SubstrateSandbox:
         proxy_port: int = 0,
         ate_bin: str | None = None,
         context: str | None = None,
+        process_runner: ProcessRunner | None = None,
     ) -> None:
         self.session_id = session_id
         self.atespace = atespace or os.environ.get("EVOSWARM_ATESPACE", DEFAULT_ATESPACE)
@@ -230,10 +232,9 @@ class SubstrateSandbox:
         self._context = (
             os.environ.get("SUBSTRATE_KUBE_CONTEXT", "") if context is None else context
         )
+        self._process_runner = process_runner
         self._actor_name: str | None = None
-        self._actor_created = False
-        self._policy_created = False
-        self._proxy_proc: subprocess.Popen[bytes] | None = None
+        self._session: SubstrateActorSession | None = None
         self._port: int | None = None
         self._client: httpx.AsyncClient | None = None
         self._boot_ms: float | None = None
@@ -254,108 +255,6 @@ class SubstrateSandbox:
         netloc = f"{adv_host}:{parts.port}" if parts.port else adv_host
         return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
-    def _run_ate(
-        self, *args: str, check: bool = True, timeout: float = 180.0
-    ) -> subprocess.CompletedProcess[str]:
-        cmd = [*_ate_prefix(self._ate_bin, self._context), *args]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
-        if check and res.returncode != 0:
-            detail = (res.stderr or res.stdout).strip()
-            raise RuntimeError(
-                f"kubectl-ate {' '.join(args)} failed (rc={res.returncode}): {detail}"
-            )
-        return res
-
-    def _start_proxy_sync(self, actor_name: str) -> tuple[subprocess.Popen[bytes], int]:
-        proc = subprocess.Popen(
-            [
-                *_ate_prefix(self._ate_bin, self._context),
-                "proxy",
-                "actor",
-                actor_name,
-                "0:80",
-                "-a",
-                self.atespace,
-                "--address=127.0.0.1",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            bufsize=0,
-        )
-        deadline = time.monotonic() + 30.0
-        assert proc.stderr is not None
-        while time.monotonic() < deadline:
-            remaining = max(0.1, deadline - time.monotonic())
-            ready, _, _ = select.select([proc.stderr], [], [], remaining)
-            if not ready:
-                break
-            line = proc.stderr.readline()
-            if not line:
-                break
-            match = _PROXY_READY_RE.search(line)
-            if match:
-                return proc, int(match.group(1))
-        proc.terminate()
-        raise RuntimeError(f"Timed out starting kubectl-ate proxy for actor {actor_name}")
-
-    def _start_actor_sync(
-        self, actor_name: str, policy: dict[str, Any]
-    ) -> tuple[subprocess.Popen[bytes], int, float]:
-        t0 = time.monotonic()
-        create_args = ("create", "actor", actor_name, "-a", self.atespace, f"--template={self.template}")
-        res = self._run_ate(*create_args, check=False)
-        if res.returncode != 0:
-            detail = (res.stderr or res.stdout).strip()
-            if "already exists" in detail.lower():
-                # Idempotent recreate: clean up stale actor/policy from a crashed run and retry once.
-                self._run_ate("suspend", "actor", actor_name, "-a", self.atespace, "--mode=sync", check=False)
-                self._run_ate("delete", "egress-policy", actor_name, "-a", self.atespace, check=False)
-                self._run_ate("delete", "actor", actor_name, "-a", self.atespace, check=False)
-                self._run_ate(*create_args)
-            else:
-                raise RuntimeError(
-                    f"kubectl-ate {' '.join(create_args)} failed (rc={res.returncode}): {detail}"
-                )
-        self._actor_created = True
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
-            json.dump(policy, tf)
-            tf_path = tf.name
-        try:
-            self._run_ate("create", "egress-policy", actor_name, "-a", self.atespace, "-f", tf_path)
-            self._policy_created = True
-        finally:
-            Path(tf_path).unlink(missing_ok=True)
-        self._run_ate("resume", "actor", actor_name, "-a", self.atespace)
-        proc, port = self._start_proxy_sync(actor_name)
-        return proc, port, (time.monotonic() - t0) * 1000.0
-
-    def _teardown_actor_sync(self) -> None:
-        if self._proxy_proc is not None:
-            self._proxy_proc.terminate()
-            try:
-                self._proxy_proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self._proxy_proc.kill()
-            self._proxy_proc = None
-        self._port = None
-        if self._actor_name and self._actor_created:
-            self._run_ate(
-                "suspend",
-                "actor",
-                self._actor_name,
-                "-a",
-                self.atespace,
-                "--mode=sync",
-                check=False,
-            )
-            if self._policy_created:
-                self._run_ate(
-                    "delete", "egress-policy", self._actor_name, "-a", self.atespace, check=False
-                )
-                self._policy_created = False
-            self._run_ate("delete", "actor", self._actor_name, "-a", self.atespace, check=False)
-            self._actor_created = False
-
     async def start(self) -> None:
         actor_name = actor_name_for_session(
             self.session_id, run_id=self.run_id, deterministic=self.deterministic
@@ -372,13 +271,24 @@ class SubstrateSandbox:
             self.actor_router_host,
             extra_http_endpoints=tuple(extra),
         )
+        config = SubstrateActorConfig(
+            atespace=self.atespace,
+            template=self.template,
+            remote_port=80,
+            ate_bin=self._ate_bin,
+            context=self._context,
+            proxy_ready_timeout_s=30.0,
+            command_timeout_s=180.0,
+            teardown_timeout_s=60.0,
+        )
+        session = SubstrateActorSession(actor_name, config, runner=self._process_runner)
+        self._session = session
         try:
-            proc, port, boot_ms = await asyncio.to_thread(
-                self._start_actor_sync, actor_name, policy
+            port = await asyncio.to_thread(
+                session.start, egress_policy=policy, idempotent_recreate=True
             )
-            self._proxy_proc = proc
             self._port = port
-            self._boot_ms = boot_ms
+            self._boot_ms = session.boot_ms
             self._client = httpx.AsyncClient(
                 base_url=f"http://127.0.0.1:{port}",
                 timeout=httpx.Timeout(connect=15.0, read=None, write=120.0, pool=15.0),
@@ -395,7 +305,10 @@ class SubstrateSandbox:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
-        await asyncio.to_thread(self._teardown_actor_sync)
+        self._port = None
+        if self._session is not None:
+            await asyncio.to_thread(self._session.stop)
+            self._session = None
 
     async def exec(
         self,

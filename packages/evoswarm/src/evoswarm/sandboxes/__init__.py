@@ -4,6 +4,17 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from evoswarm.sandboxes.actor_session import (
+    PopenHandle,
+    ProcessRunner,
+    SubprocessProcessRunner,
+    SubstrateActorConfig,
+    SubstrateActorSession,
+    ate_prefix,
+    build_ate_cmd,
+    default_ate_bin,
+    is_not_found_error,
+)
 from evoswarm.sandboxes.base import SandboxBackend, SandboxExecResult, write_file_command
 from evoswarm.sandboxes.docker import DEFAULT_DOCKER_IMAGE, DockerSandbox
 from evoswarm.sandboxes.local import LocalSandbox
@@ -64,12 +75,21 @@ __all__ = [
     "DEFAULT_TEMPLATE",
     "DockerSandbox",
     "LocalSandbox",
+    "PopenHandle",
+    "ProcessRunner",
     "SandboxBackend",
     "SandboxExecResult",
     "SandboxKind",
+    "SubprocessProcessRunner",
+    "SubstrateActorConfig",
+    "SubstrateActorSession",
     "SubstrateSandbox",
     "actor_name_for_session",
+    "ate_prefix",
+    "build_ate_cmd",
     "build_router_egress_policy",
+    "default_ate_bin",
+    "is_not_found_error",
     "make_sandbox",
     "run_prefix",
     "sweep_substrate_actors",
