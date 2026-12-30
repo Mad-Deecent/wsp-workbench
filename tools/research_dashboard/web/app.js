@@ -25,6 +25,34 @@
     parked: "badge-slate",
   };
 
+  const CLASSIFICATION_LABELS = {
+    replication: "Replication",
+    engineering_validation: "Engineering Validation",
+    extension: "Extension",
+    potentially_novel: "Potentially Novel",
+    redundant: "Redundant",
+  };
+
+  const RECOMMENDATION_LABELS = {
+    continue: "Continue",
+    consolidate: "Consolidate",
+    defer: "Defer",
+    retire: "Retire",
+  };
+
+  const RECOMMENDATION_BADGE_CLASS = {
+    continue: "badge-emerald",
+    consolidate: "badge-cyan",
+    defer: "badge-amber",
+    retire: "badge-slate",
+  };
+
+  function isSafeHttpUrl(url) {
+    if (typeof url !== "string") return false;
+    const trimmed = url.trim();
+    return /^https?:\/\//i.test(trimmed);
+  }
+
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -550,6 +578,20 @@
       const statusStack = el("div", "question-status-stack");
       const evClass = EVIDENCE_BADGE_CLASS[q.evidence_state] || "badge-slate";
       statusStack.appendChild(el("span", "badge " + evClass, q.evidence_state));
+      if (q.research_classification && CLASSIFICATION_LABELS[q.research_classification]) {
+        statusStack.appendChild(
+          el("span", "badge badge-purple", CLASSIFICATION_LABELS[q.research_classification])
+        );
+      }
+      if (q.branch_recommendation && RECOMMENDATION_LABELS[q.branch_recommendation]) {
+        statusStack.appendChild(
+          el(
+            "span",
+            "badge " + (RECOMMENDATION_BADGE_CLASS[q.branch_recommendation] || "badge-slate"),
+            "Rec: " + RECOMMENDATION_LABELS[q.branch_recommendation]
+          )
+        );
+      }
       statusStack.appendChild(
         el(
           "span",
@@ -593,6 +635,53 @@
         card.appendChild(foot);
       }
 
+      if (
+        (Array.isArray(q.prior_art) && q.prior_art.length > 0) ||
+        q.differentiation ||
+        q.recommendation_rationale
+      ) {
+        const det = document.createElement("details");
+        det.className = "disclosure";
+        det.appendChild(el("summary", null, "Prior art, differentiation & branch recommendation"));
+        const body = el("div", "prior-art-body");
+        if (q.differentiation) {
+          const p = el("p", "prior-art-note");
+          p.appendChild(el("strong", null, "Differentiation / adaptation: "));
+          p.appendChild(document.createTextNode(q.differentiation));
+          body.appendChild(p);
+        }
+        if (q.recommendation_rationale) {
+          const p = el("p", "prior-art-note");
+          p.appendChild(el("strong", null, "Why this recommendation: "));
+          p.appendChild(document.createTextNode(q.recommendation_rationale));
+          body.appendChild(p);
+        }
+        if (Array.isArray(q.prior_art) && q.prior_art.length > 0) {
+          const ul = el("ul", "prior-art-list");
+          q.prior_art.forEach(function (pa) {
+            if (!pa || !pa.citation) return;
+            const li = el("li", "prior-art-item");
+            if (isSafeHttpUrl(pa.ref)) {
+              const link = document.createElement("a");
+              link.href = pa.ref.trim();
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+              link.textContent = pa.citation;
+              li.appendChild(link);
+            } else {
+              li.appendChild(el("strong", null, pa.citation));
+            }
+            if (pa.overlap) {
+              li.appendChild(document.createTextNode(" \u2014 " + pa.overlap));
+            }
+            ul.appendChild(li);
+          });
+          body.appendChild(ul);
+        }
+        det.appendChild(body);
+        card.appendChild(det);
+      }
+
       container.appendChild(card);
     });
   }
@@ -614,6 +703,20 @@
     badges.appendChild(el("span", "badge badge-slate", node.kind));
     if (node.variant_class) {
       badges.appendChild(el("span", "badge badge-purple", node.variant_class));
+    }
+    if (node.research_classification && CLASSIFICATION_LABELS[node.research_classification]) {
+      badges.appendChild(
+        el("span", "badge badge-purple", CLASSIFICATION_LABELS[node.research_classification])
+      );
+    }
+    if (node.branch_recommendation && RECOMMENDATION_LABELS[node.branch_recommendation]) {
+      badges.appendChild(
+        el(
+          "span",
+          "badge " + (RECOMMENDATION_BADGE_CLASS[node.branch_recommendation] || "badge-slate"),
+          "Rec: " + RECOMMENDATION_LABELS[node.branch_recommendation]
+        )
+      );
     }
     if (!node._isCluster) {
       const prov = node.reconstructed_context

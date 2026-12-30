@@ -2,12 +2,20 @@
 
 ## Mission
 
-Make small, inexpensive local language models behave like capable, self-improving specialist teams on modest hardware (such as a single consumer GPU or a small cluster) — without retraining base weights and without coupling the platform to any single domain.
+**Accessibility on modest consumer hardware (realistic single-GPU target, e.g., 12–24 GB VRAM) and private, self-hosted deployment under strict data governance are the primary product objectives. Original research is secondary.**
+
+`wsp-workbench` exists to make advanced weight-space adaptation, collaborative specialist agents, and evolutionary search practical for:
+
+1. **Independent researchers** operating on modest consumer hardware.
+2. **Organizations** operating privately controlled infrastructure with strict data governance requirements.
+3. **Users without access** to frontier proprietary models or large-scale training infrastructure.
+
+We prioritize local execution, portability, computational efficiency, reproducibility, isolation, usability, and independence from external services. Established research is an implementation opportunity: replication, simplification, and engineering validation are legitimate deliverables, and **if a simpler mechanism (such as frozen specialists paired with evolving external memory) delivers equivalent or superior practical utility relative to its compute cost and operational complexity, we favor it** over heavier weight-adaptation machinery.
 
 `wsp-workbench` builds this capability from the bottom up:
 
-1. **Latent / weight-space foundation (current focus):** Compile zero-training behavioral **Cartridges** from compatible donor checkpoints, compose them inside role-specialized **Ensembles** on one frozen **Base Checkpoint**, serve them through the **Cartridge Proxy**, and adapt mutable agents online without gradients (**Live Steward** + **Canary Gate**).
-2. **Task-agnostic harness seam:** Dispatch **Swarms** (one or more **Ensembles**) or single-agent loops into isolated **Sandboxes** against whatever environment, tools, or **Evaluator** a team brings, with evolutionary search when an **Evaluator** provides a feedback signal.
+1. **Latent / weight-space foundation (current focus):** Compile zero-training behavioral **Cartridges** from compatible donor checkpoints, compose them inside role-specialized **Ensembles** on one frozen **Base Checkpoint**, serve them through the **Cartridge Proxy**, and adapt mutable agents online without gradients (**Live Steward** + **Canary Gate**) where evidence justifies the cost over simpler alternatives.
+2. **Task-agnostic harness seam:** Dispatch **Swarms** (one or more **Ensembles**) or single-agent loops into isolated **Sandboxes** against whatever environment, tools, or **Evaluator** a team brings, with evolutionary search and optional evolving external memory when an **Evaluator** provides a feedback signal.
 3. **Retrieval & episodic memory (future layer, out of scope for now):** Connecting cross-run retrieval into the harness and weight layer once Layers 1 and 2 are proven.
 
 Even without any hosted demo, a user with a local GPU and a verifiable **Task** should be able to either pull a published **Recipe** / **Ensemble** or author and measure their own, run it through `wsp`, and inspect honest evidence of what worked, what did not, and what it cost.
@@ -35,7 +43,7 @@ An engineer or researcher wants to optimize a C99 data structure (or verify a Le
 - **NFR-01 — Brutal honesty & reproducibility:** Every published **Recipe** / **Ensemble** benchmark record (`scorecard.json`) and evaluation finding retains positive, negative, and null results, records immutable provenance (commit SHA, config hash, model revision, sandbox image digest, seed) with fail-closed resume drift checks ([ADR-0007](docs/adr/0007-run-session-ledger-and-checkpoint-resume.md)), preserves historical canonical hashes, and gates static artifacts against both the frozen base model and a spectrum-matched random control (while evaluating online Hypothesis A — adaptation vs. frozen **Ensemble** — and online Hypothesis B — telemetry-guided vs. matched-schedule placebo — independently under matched compute budgets including **Canary Gate** overhead; failure of B does not invalidate A). *Challengeable by:* re-running the recorded `experiments/` spec from the pinned commit and verifying provenance hashes and raw logs.
 - **NFR-02 — Lean core & clean optional boundaries:** Installing core `wsp-workbench` stays fast and free of heavy ML or orchestrator dependencies (`torch`, `numpy`, `openevolve`, `legion`), isolated behind explicit optional extras verified in non-editable wheel CI. *Challengeable by:* clean-venv wheel install and import boundary tests.
 - **NFR-03 — Fail-closed safety & process isolation:** Untrusted candidate code executes only inside isolating **Sandbox** backends (`docker` or cluster sandboxes) with strict timeouts — never on `local`, which is strictly trusted-code-only with neither filesystem nor network isolation; **Cartridge Proxy** and **Sandbox Auth Proxy** remain separate processes ([ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md)); static benchmark arms cannot invoke live weight swaps; failed proxy/steward operations roll back and never leak upstream credentials. *Challengeable by:* negative tests covering credential redaction, swap guards, timeouts, two-process `traceparent` propagation, and teardown on interrupt.
-- **NFR-04 — Platform portability:** Core package, **Recipes**, **Ensembles**, examples, and bundled skills contain zero private infrastructure, hostnames, or cluster-specific assumptions. *Challengeable by:* automated leak checks and running examples on stock Docker + any OpenAI-compatible/vLLM server.
+- **NFR-04 — Platform portability & verifiable private deployment:** Core package, **Recipes**, **Ensembles**, examples, and bundled skills contain zero private infrastructure, hostnames, or cluster-specific assumptions, and impose zero mandatory external APIs or telemetry egress. Defaults must point to local/loopback endpoints (never cloud APIs), and offline/air-gapped operation must be verifiable through actual dependency, network, and data-flow checks alongside a realistic single-GPU consumer deployment target (e.g., 12–24 GB VRAM). *Challengeable by:* automated leak checks, dependency/egress audits, offline execution tests, and running examples on stock Docker + any local OpenAI-compatible/vLLM server.
 
 ## Non-Goals and Boundaries
 
@@ -49,16 +57,17 @@ An engineer or researcher wants to optimize a C99 data structure (or verify a Le
 ## Success and Open Questions
 
 **Supporting evidence:**
-- On at least 2–3 concrete example domains, a small local base model equipped with a published **Cartridge** / **Ensemble** / **Swarm** configuration demonstrably outperforms the required controls under matched compute budgets (including **Canary Gate** overhead), running strictly through `wsp` with zero workaround scripts:
+- On at least 2–3 concrete example domains (including a realistic single-GPU deployment target), a small local base model equipped with a published **Cartridge** / **Ensemble** / **Swarm** configuration demonstrably outperforms the required controls under matched total compute (including inference, memory operations, proposal generation, weight composition, validation, **Canary Gate** overhead, rollback, and evaluation — allowing cheaper arms to reinvest saved compute into additional search), running strictly through `wsp` with zero workaround scripts:
   - *Static **Cartridge** / **Ensemble** claims:* outperform both the frozen **Base Checkpoint** and a spectrum-matched random control.
-  - *Online adaptation claims:* evaluate Online Hypothesis A (canary-gated adaptation vs. frozen **Ensemble**) and Online Hypothesis B (telemetry-guided vs. matched-schedule placebo) independently under matched compute budgets (including **Canary Gate** overhead); failure of B does not invalidate A.
+  - *Online adaptation claims (product engineering decision):* evaluate Online Hypothesis A (canary-gated adaptation vs. frozen **Ensemble**), Online Hypothesis B (telemetry-guided vs. matched-schedule randomized proposals, matching attempts never accepted swaps), and comparison against **frozen specialists + evolving external memory (Arm B)** independently under matched total compute; failure of B does not invalidate A.
 
 **Falsifying evidence:**
 - *Static **Cartridges** / **Ensembles**:* fail to beat the frozen **Base Checkpoint** or a spectrum-matched random control under matched budgets.
 - *Online Hypothesis A (adaptation vs. static):* canary-gated online weight-space adaptation fails to beat a frozen **Ensemble** under equal total compute (charging all adaptation and **Canary Gate** overhead).
 - *Online Hypothesis B (guided vs. placebo):* telemetry-guided proposals fail to beat a matched-schedule placebo under identical proposal opportunities, candidate constraints, **Canary Gate**, and budget (randomizing proposal choice only; matching attempts, never accepted swaps).
+- *Weight adaptation vs. evolving external memory (product default rule):* **frozen specialists (Arm A)** remain the default unless an adaptation strategy clears the preregistered practical gain threshold over Arm A under equal total compute. If **frozen specialists + evolving external memory (Arm B)** beats Arm A and online weight adaptation fails to beat Arm B meaningfully relative to compute cost, peak VRAM/RAM, wall-clock time, and operational complexity, we adopt Arm B as the default user workflow rather than forcing **Live Steward** where cost does not justify it.
 
-If Online Hypothesis B is null while Hypothesis A succeeds, we report B honestly and retain canary-gated exploration (or improve the proposer) rather than discarding online adaptation. Only if Hypothesis A itself fails under matched budgets do we lean on verified static **Ensembles** and Layer 2 harness improvements instead of forcing **Live Steward** where data does not earn it.
+If Online Hypothesis B is null while Hypothesis A succeeds, we report B honestly and retain canary-gated exploration (or improve the proposer) rather than discarding online adaptation. Only if Hypothesis A fails — or loses in practical utility to Arm A or Arm B — do we default to the stronger simpler workflow (Arm A or Arm B) plus Layer 2 harness improvements.
 
 **Open questions:**
 - Concrete execution-strategy adapter mappings from runner-agnostic `wsp-swarm/v1` and `wsp-ensemble/v1` role bindings ([ADR-0005](docs/adr/0005-ensemble-manifest-and-managed-proxy-lifecycle.md), [ADR-0006](docs/adr/0006-swarm-top-level-spec-and-execution-front-door.md)) to upstream runners (OpenEvolve, Legion).

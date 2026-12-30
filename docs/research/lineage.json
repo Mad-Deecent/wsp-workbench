@@ -1,13 +1,13 @@
 {
   "schema": "wsp-research-lineage/v1",
-  "updated_at": "2026-12-30T19:15:00Z",
+  "updated_at": "2026-12-30T20:20:00Z",
   "questions": [
     {
       "id": "Q1",
       "title": "Single-Skill Cartridge Gains",
       "plain_english_question": "Does a zero-training Cartridge improve a small model on a single skill?",
       "evidence_state": "Supported",
-      "summary": "Supported on pure-RL donors across math, physics, coding, formal proofs, and tool-calling (1.5B, 7B, and 8B models). Specialist Cartridges consistently outperform both the untouched base model and spectrum-matched random controls, whereas broad teacher-distillation / OPD updates fall outside the low-rank transfer regime.",
+      "summary": "Supported on pure-RL donors across math, physics, coding, formal proofs, and tool-calling (1.5B, 7B, and 8B models). Specialist Cartridges beat untouched base and 3-seed QR+SVD spectrum-matched random controls. OPD correction (2026-12-30): prior Nanbeige failures reflected off-policy KD / 512K continued-pretraining ABI drift (9.9%-45.1% embed_rel_fro), NOT pure pattern-aligned OPD, which Cai et al. (arXiv:2605.11739) showed is more low-rank and induces less embedding drift than pure RL. Reopened narrowly as Test O1.",
       "supporting_evidence": [
         "simplerl-band0-4: +14.2 pp vs base (p=5e-5, n=130).",
         "oe-tapered-safe-r16: +17.3 pp vs base (p=5e-5, n=179); holdout solve rate 63.3% vs 38.3% base and 40.4% random control on track1_py_eval_holdout.",
@@ -17,14 +17,43 @@
         "DeepSeek-Prover V1.5 archived proof work recovered 30/36 of full-RL gain (330 -> 360 vs 366 full RL)."
       ],
       "contradictory_evidence": [
-        "Broad teacher-distillation and on-policy distillation (OPD) updates failed to transfer cleanly in the low-rank SVD regime.",
+        "Historical Nanbeige4-3B 2510->2511 (off-policy KD + RL, 9.9% embed_rel_fro) and 4.2->4.3 (512K continued pretrain + 33B OPD + RL, 45.1% embed_rel_fro) failed low-rank grafting due to ABI shift; neither tested pure pattern-aligned OPD.",
         "qwen3-8b/gguk2on-math-r16 over-triggered tools on abstention cases (1/16 correct abstentions), showing single-skill specialization can trade off calibration on unrelated skills."
       ],
       "unresolved_questions": [
-        "Only extract new Cartridges when adding a new base model family or target domain; verify donor checkpoint release dates before temporal generalization claims."
+        "Does a clean pure-OPD donor (shared base, no continued pretraining, pattern-aligned teacher, <1% embed_rel_fro) transfer as cleanly as or better than a pure-RL donor? (Test O1)",
+        "Verify donor checkpoint release dates before temporal generalization claims."
       ],
-      "open_tests": [],
-      "updated_at": "2026-12-30T17:48:04Z"
+      "open_tests": [
+        "Test O1 (pure-OPD transfer)"
+      ],
+      "updated_at": "2026-12-30T20:20:00Z",
+      "research_classification": "replication",
+      "branch_recommendation": "consolidate",
+      "prior_art": [
+        {
+          "citation": "Cai et al. (ICLR 2026, AlphaRL)",
+          "ref": "https://arxiv.org/abs/2510.00553",
+          "overlap": "Rank-1 dominance (99.17%) and low embedding drift in full-parameter RL updates across 13 LLMs."
+        },
+        {
+          "citation": "Cai et al. (May 2026, Learning to Foresee / EffOPD)",
+          "ref": "https://arxiv.org/abs/2605.11739",
+          "overlap": "Pure pattern-aligned OPD is lower effective rank and less embedding drift than RL (0.9752 vs 0.9421 cosine sim on 8B)."
+        },
+        {
+          "citation": "Li et al. (2026, Rethinking OPD)",
+          "ref": "https://arxiv.org/abs/2604.13016",
+          "overlap": "Defines donor preconditions: compatible thinking patterns + novel teacher capability."
+        },
+        {
+          "citation": "Akiba et al. (2024, Evolutionary Model Merge)",
+          "ref": "https://arxiv.org/abs/2403.13187",
+          "overlap": "Gradient-free evolutionary search over multi-donor layer-wise merging."
+        }
+      ],
+      "differentiation": "Single-donor RL SVD extraction replicates established science as a practical zero-training Cartridge recipe; incremental engineering value is 3-seed QR+SVD spectrum-matched random controls, bf16 ULP snapping fixes, opposing depth-ramp multi-donor LoRA compilation, and abstention checks.",
+      "recommendation_rationale": "Consolidate verified RL Cartridges as product recipes and reopen OPD narrowly (Test O1, ~1.5-2 GPU-hr) because our earlier closure conflated ABI-shifted off-policy KD / continued pretraining with pure OPD."
     },
     {
       "id": "Q2",
@@ -49,7 +78,33 @@
         "Test A",
         "Test E"
       ],
-      "updated_at": "2026-12-30T17:48:03Z"
+      "updated_at": "2026-12-30T20:20:00Z",
+      "research_classification": "extension",
+      "branch_recommendation": "consolidate",
+      "prior_art": [
+        {
+          "citation": "Kim et al. (2025/2026, Science of Scaling Agent Systems)",
+          "ref": "https://arxiv.org/abs/2512.08296",
+          "overlap": "260 controlled runs: +80.8% on decomposable tasks under centralized verification; -39% to -70% on sequential planning."
+        },
+        {
+          "citation": "Arrow (Ostapenko et al., 2024)",
+          "ref": "https://arxiv.org/abs/2405.11157",
+          "overlap": "Zero-shot SVD right-singular-vector routing over a library of LoRAs on one model."
+        },
+        {
+          "citation": "Transformer^2 / SVF (Sun et al., ICLR 2025)",
+          "ref": "https://arxiv.org/abs/2501.06252",
+          "overlap": "Dynamic per-query mixture of singular-value experts on one model."
+        },
+        {
+          "citation": "PACEvolve++ (Yan et al., 2026)",
+          "ref": "https://arxiv.org/abs/2605.07039",
+          "overlap": "Role separation between strategic advisor and executor model."
+        }
+      ],
+      "differentiation": "Static math-voting runs replicate prior ensembling findings and showed null collaboration gains. The genuinely open piece is testing distinct zero-training Cartridges per collaborating role against BOTH role-shuffled C' and a single-model merged/routed baseline on a decomposable task.",
+      "recommendation_rationale": "Retire static non-decomposable math-voting sweeps and consolidate multi-role Cartridge evaluation into Test E with a single-model merged/routed comparator."
     },
     {
       "id": "Q3",
@@ -71,27 +126,94 @@
       "open_tests": [
         "Q3 unchoked thinking-ON"
       ],
-      "updated_at": "2026-12-30T19:53:41Z"
+      "updated_at": "2026-12-30T20:20:00Z",
+      "research_classification": "engineering_validation",
+      "branch_recommendation": "retire",
+      "prior_art": [
+        {
+          "citation": "ShinkaEvolve (Lange et al., 2025)",
+          "ref": "https://arxiv.org/abs/2509.19349",
+          "overlap": "Solves circle_packing_n26 in 150 samples using UCB1 LLM ensemble selection and novelty rejection."
+        },
+        {
+          "citation": "HarnessTTT (Ma et al., Oct 2026)",
+          "ref": "https://arxiv.org/abs/2610.17370",
+          "overlap": "Lifted frozen Qwen3.5-9B on circle_packing_n26 from 1.17 to 2.64 via evolved harnesses."
+        },
+        {
+          "citation": "Steering Out of the Loop (2026)",
+          "ref": "https://arxiv.org/abs/2611.38097",
+          "overlap": "Shows weight-editing gains under tight token budgets often reflect termination/looping relief."
+        }
+      ],
+      "differentiation": "Strictly a completion-truncation confound audit checking whether the earlier 6K 6/6 win was an artifact of 72/72 control truncations; circle_packing_n26 itself is saturated in published work.",
+      "recommendation_rationale": "Let active seed_3001_base finish cleanly, then retire circle_packing_n26 instead of spending an 18-run 6-seed campaign on a noisy, saturated geometry task."
     },
     {
       "id": "Q4",
-      "title": "Online Cartridge Adaptation vs Frozen Ensembles",
-      "plain_english_question": "Does adapting Cartridges online during a run beat keeping them frozen?",
+      "title": "Product Adaptation Strategy: Frozen vs External Memory vs Weight Adaptation",
+      "plain_english_question": "Which adaptation strategy delivers the greatest practical benefit on modest, privately controlled infrastructure relative to its computational cost and operational complexity?",
       "evidence_state": "Untested",
-      "summary": "Not yet confirmed inside wsp-workbench. Pre-unification notes record an earlier N=6 guided-vs-placebo run failing its preregistered 6/6 gate, but raw summary JSONs and canary diagnostics were not checked into this repository and are treated as unverified pending a clean wsp-workbench rerun (Test B / Test E).",
+      "summary": "Reframed (2026-12-30) as a preregistered 4-arm product engineering decision under equal total compute (including inference, memory ops, proposals, composition, validation, canaries, rollback, and evaluation, with savings reinvested into search): Arm A (frozen specialist ensemble), Arm B (frozen specialists + TTME-style evolving external memory), Arm C (randomized weight proposals + Canary Gate), and Arm D (telemetry-guided weight proposals + Canary Gate). Preserves Charter Hypotheses A and B independently.",
       "supporting_evidence": [],
       "contradictory_evidence": [
         "Pre-unification notes (unverified in-repo) report an N=6 guided-vs-placebo run failing its preregistered 6/6 gate; kept separate from later exploratory extensions."
       ],
       "unresolved_questions": [
-        "Does canary-gated online exploration beat a frozen Ensemble under matched total compute including Canary Gate overhead? (Hypothesis A / Test B)",
-        "Does telemetry-guided proposal selection beat a matched-schedule placebo under identical attempt opportunities? (Hypothesis B / Test B)"
+        "Does Arm B (zero-backprop TTME-style evolving external memory) match or outperform Arms C and D at lower VRAM and operational complexity under equal total compute?",
+        "Does canary-gated online weight adaptation (C or D) beat frozen specialists (A) under matched total compute? (Charter Hypothesis A)",
+        "Do telemetry-guided weight proposals (D) beat matched-opportunity randomized proposals (C)? (Charter Hypothesis B, independent of A)"
       ],
       "open_tests": [
-        "Test B",
-        "Test E"
+        "Q4 4-arm (A/B/C/D) on Test E"
       ],
-      "updated_at": "2026-12-30T17:48:02Z"
+      "updated_at": "2026-12-30T20:20:00Z",
+      "research_classification": "potentially_novel",
+      "branch_recommendation": "continue",
+      "prior_art": [
+        {
+          "citation": "TTME (Liu et al., Oct 2026)",
+          "ref": "https://arxiv.org/abs/2610.32046",
+          "overlap": "Frozen-weight Guideline + Strategy Memory beat TTT-Discover/ThetaEvolve on all 5 math tasks with -82.8-84.6% FLOPs and -47.7-58.4% runtime."
+        },
+        {
+          "citation": "TTT-Discover (Yuksekgonul et al., Feb 2026)",
+          "ref": "https://arxiv.org/abs/2601.16175",
+          "overlap": "Cloud 120B test-time RL with entropic objective + PUCT max-value reuse (~$500/problem)."
+        },
+        {
+          "citation": "PACEvolve++ (Yan et al., Oct 2026)",
+          "ref": "https://arxiv.org/abs/2605.07039",
+          "overlap": "Phase-adaptive advisor RL decoupled from frozen frontier implementation model."
+        },
+        {
+          "citation": "Guidance-TTT (Jiang, Qu et al., Oct 2026)",
+          "ref": "https://arxiv.org/abs/2610.06269",
+          "overlap": "Trains compact 8B/14B guidance LoRA in thought space (~58% cheaper than adapting 120B)."
+        },
+        {
+          "citation": "HarnessTTT (Ma et al., Oct 2026)",
+          "ref": "https://arxiv.org/abs/2610.17370",
+          "overlap": "Trains proposer to emit inspectable executable harnesses/tools for a frozen executor."
+        },
+        {
+          "citation": "Model Swarms (Feng et al., ICML 2025)",
+          "ref": "https://arxiv.org/abs/2410.11163",
+          "overlap": "Gradient-free PSO search across LoRA experts on ~200 validation examples."
+        },
+        {
+          "citation": "ESRL (Hao et al., Oct 2026)",
+          "ref": "https://arxiv.org/abs/2610.24137",
+          "overlap": "Seed-reproducible ES perturbations around block-wise anchor for continual test-time learning."
+        },
+        {
+          "citation": "TTT-Consolidate (Wu et al., NeurIPS 2026)",
+          "ref": "https://arxiv.org/abs/2611.02104",
+          "overlap": "Bi-level meta-learned LoRA aggregator consolidating multi-agent traces via test-time gradients."
+        }
+      ],
+      "differentiation": "Most published TTT systems rely on gradient updates, cloud 120B models, or frontier executors. Adding TTME-style external memory (Arm B) alongside frozen specialists (A) and gradient-free Canary-Gated weight adaptation (C/D) directly determines which strategy earns its cost on modest, private single-GPU hardware.",
+      "recommendation_rationale": "Top product decision priority: if simpler Arm B matches or beats C/D on equal compute and VRAM, adopt B as the default user workflow rather than forcing Live Steward machinery."
     },
     {
       "id": "Q5",
@@ -115,7 +237,23 @@
         "Test C2",
         "Test E"
       ],
-      "updated_at": "2026-12-30T19:35:00Z"
+      "updated_at": "2026-12-30T20:20:00Z",
+      "research_classification": "engineering_validation",
+      "branch_recommendation": "defer",
+      "prior_art": [
+        {
+          "citation": "Kim et al. (2025/2026, Science of Scaling Agent Systems)",
+          "ref": "https://arxiv.org/abs/2512.08296",
+          "overlap": "Predicts large MAS gains on decomposable tasks and warns of capability ceilings and tool-coordination overhead."
+        },
+        {
+          "citation": "ShinkaEvolve (Lange et al., 2025)",
+          "ref": "https://arxiv.org/abs/2509.19349",
+          "overlap": "Uses continuous algorithmic optimization benchmarks including AtCoder heuristic contests."
+        }
+      ],
+      "differentiation": "Test D verified decomposable division-of-labor scaling on local 3B/30B models (caveat: 30-min wall-clock matched, not token-matched \u2014 swarm_12 used 13.6x more tokens than solo_1). Test E hosts Q4/Q2 on post-cutoff AHC071/AHC073; C99/Lean4 validate private portability rather than novel ML claims.",
+      "recommendation_rationale": "Continue Test E as the Q4 testbed after PR #41 parity/isolation blockers close; defer C99 (Test C1), Lean4 (Test C2), and LWE Cartridge follow-ups until P0-P2 pick the default adaptation workflow."
     },
     {
       "id": "CHARTER_A",
@@ -132,7 +270,23 @@
         "Test B",
         "Test E"
       ],
-      "updated_at": "2026-12-30T17:48:02Z"
+      "updated_at": "2026-12-30T20:20:00Z",
+      "research_classification": "engineering_validation",
+      "branch_recommendation": "continue",
+      "prior_art": [
+        {
+          "citation": "TTME (Liu et al., Oct 2026)",
+          "ref": "https://arxiv.org/abs/2610.32046",
+          "overlap": "Shows non-parametric external memory can beat online weight updates at 83% lower FLOPs."
+        },
+        {
+          "citation": "Model Swarms (Feng et al., ICML 2025)",
+          "ref": "https://arxiv.org/abs/2410.11163",
+          "overlap": "Gradient-free weight-space expert search without backprop."
+        }
+      ],
+      "differentiation": "Tests canary-gated gradient-free weight adaptation (Arms C/D) against frozen specialists (Arm A) and external memory (Arm B) under equal total compute including Canary Gate overhead.",
+      "recommendation_rationale": "Preserved as an independent core hypothesis evaluated directly inside the reframed 4-arm Q4 comparison."
     },
     {
       "id": "CHARTER_B",
@@ -149,7 +303,23 @@
         "Test B",
         "Test E"
       ],
-      "updated_at": "2026-12-30T17:48:02Z"
+      "updated_at": "2026-12-30T20:20:00Z",
+      "research_classification": "potentially_novel",
+      "branch_recommendation": "continue",
+      "prior_art": [
+        {
+          "citation": "LLM-OpBench (Kovalchyk et al., Dec 2026)",
+          "ref": "https://arxiv.org/abs/2612.11438",
+          "overlap": "Adaptive operator selection (SW-UCB-L) beats uniform random selection across fitness stages."
+        },
+        {
+          "citation": "ESRL (Hao et al., Oct 2026)",
+          "ref": "https://arxiv.org/abs/2610.24137",
+          "overlap": "Shows parameter-space exploration benefits even from isotropic random perturbations."
+        }
+      ],
+      "differentiation": "Matches proposal opportunities and MutationBounds strictly between Arms C and D (never accepted swaps) to isolate whether telemetry guidance adds value over randomized weight proposals.",
+      "recommendation_rationale": "Preserved independently of Hypothesis A inside the 4-arm Q4 comparison."
     }
   ],
   "nodes": [
@@ -339,7 +509,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:04Z",
       "unexplored": false,
-      "provenance_status": "reconstructed"
+      "provenance_status": "reconstructed",
+      "research_classification": "replication",
+      "branch_recommendation": "consolidate"
     },
     {
       "id": "hyp-q2-swarm-synergy",
@@ -745,7 +917,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:03Z",
       "unexplored": false,
-      "provenance_status": "reconstructed"
+      "provenance_status": "reconstructed",
+      "research_classification": "replication",
+      "branch_recommendation": "retire"
     },
     {
       "id": "hyp-q3-static-evolution",
@@ -971,7 +1145,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
       "unexplored": false,
-      "provenance_status": "reconstructed"
+      "provenance_status": "reconstructed",
+      "research_classification": "engineering_validation",
+      "branch_recommendation": "retire"
     },
     {
       "id": "retired-cp-think6k-confound",
@@ -1490,7 +1666,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:35:00Z",
       "unexplored": false,
-      "provenance_status": "preregistered"
+      "provenance_status": "preregistered",
+      "research_classification": "engineering_validation",
+      "branch_recommendation": "consolidate"
     },
     {
       "id": "retired-nanbeige-lwe-floor",
@@ -1563,7 +1741,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
       "unexplored": true,
-      "provenance_status": "preregistered"
+      "provenance_status": "preregistered",
+      "research_classification": "extension",
+      "branch_recommendation": "consolidate"
     },
     {
       "id": "open-test-b-online-adaptation",
@@ -1601,7 +1781,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
       "unexplored": true,
-      "provenance_status": "preregistered"
+      "provenance_status": "preregistered",
+      "research_classification": "potentially_novel",
+      "branch_recommendation": "consolidate"
     },
     {
       "id": "open-test-c1-c99-binary-fuse",
@@ -1637,7 +1819,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
       "unexplored": true,
-      "provenance_status": "preregistered"
+      "provenance_status": "preregistered",
+      "research_classification": "engineering_validation",
+      "branch_recommendation": "defer"
     },
     {
       "id": "open-test-c2-lean4-prover",
@@ -1673,7 +1857,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
       "unexplored": true,
-      "provenance_status": "preregistered"
+      "provenance_status": "preregistered",
+      "research_classification": "engineering_validation",
+      "branch_recommendation": "defer"
     },
     {
       "id": "open-test-e-ahc-ladder",
@@ -1709,7 +1895,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:10:00Z",
       "unexplored": true,
-      "provenance_status": "preregistered"
+      "provenance_status": "preregistered",
+      "research_classification": "extension",
+      "branch_recommendation": "continue"
     },
     {
       "id": "open-unchoked-cp-thinking",
@@ -1745,7 +1933,9 @@
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
       "unexplored": true,
-      "provenance_status": "inferred"
+      "provenance_status": "inferred",
+      "research_classification": "engineering_validation",
+      "branch_recommendation": "retire"
     },
     {
       "id": "open-lwe-cartridges-tools",
@@ -1782,6 +1972,85 @@
       "updated_at": "2026-12-30T19:05:00Z",
       "unexplored": true,
       "provenance_status": "inferred"
+    },
+    {
+      "id": "open-q1-opd-reopened",
+      "kind": "open_question",
+      "status": "proposed",
+      "question_id": "Q1",
+      "variant_class": "new_hypothesis",
+      "research_classification": "extension",
+      "branch_recommendation": "continue",
+      "title": "Test O1: Pure-OPD Donor Spectral & Cartridge Check (Reopened)",
+      "plain_english_summary": "Low-compute (1.5-2 GPU-hr) test of a clean pure-OPD donor checkpoint (no continued pretraining, pattern-aligned teacher, <1% embed_rel_fro) after Cai et al. (arXiv:2605.11739) refuted our prior over-generalization from ABI-shifted Nanbeige runs.",
+      "hypothesis": "Pure pattern-aligned OPD updates exhibit equal or stronger low-rank transfer and lower embedding drift than matched pure-RL donors.",
+      "prior_evidence": "Cai et al. (2605.11739) reported 8B pure OPD has 94.7% Top-1% norm vs 88.5% RL and 0.9752 vs 0.9421 embedding cosine sim.",
+      "remaining_uncertainty": "Whether a public pure-OPD donor satisfying Li et al. (2604.13016) preconditions converts cleanly into a zero-training LoRA Cartridge.",
+      "why_running": "Correct a prematurely closed branch and check if pure-OPD expands Cartridge donor supply for modest local hardware.",
+      "what_changed_plain": "Reopened OPD narrowly on pure-OPD donors rather than mixed off-policy KD / continued-pretraining checkpoints.",
+      "expected_learning": "Spectral census (stable_rank, embed_rel_fro, Top-1% energy) and paired accuracy/token efficiency vs base, random control, and RL Cartridge.",
+      "decision_criteria": {
+        "continue": "embed_rel_fro < 1% and pure-OPD Cartridge beats base and 3-seed random control.",
+        "reconsider": "Low drift but ties random control on task score.",
+        "stop": "Pure-OPD donors fail compatibility preconditions or lose to matched RL donor."
+      },
+      "results": null,
+      "interpretation": null,
+      "limitations": "Pending public pure-OPD donor release-date and compatibility screen.",
+      "next_action": "Run streaming spectral census after P0 private-deployment and PR #41 fixes.",
+      "termination_reason": null,
+      "reconstructed_context": false,
+      "reconstructed_from": [
+        "docs/research/literature_audit.md"
+      ],
+      "artifact_links": [
+        "docs/research/literature_audit.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "doe_run_id": null,
+      "updated_at": "2026-12-30T20:20:00Z",
+      "unexplored": true,
+      "provenance_status": "preregistered"
+    },
+    {
+      "id": "open-q4-four-arm-memory-vs-weights",
+      "kind": "open_question",
+      "status": "proposed",
+      "question_id": "Q4",
+      "variant_class": "new_hypothesis",
+      "research_classification": "potentially_novel",
+      "branch_recommendation": "continue",
+      "title": "Q4 Prereg (4-Arm): Frozen vs TTME Memory vs Weight Adaptation",
+      "plain_english_summary": "Equal-total-compute product engineering comparison (N=6 paired seeds, ~22.5 GPU-hr incl. Phase 0, pilot, and single-GPU consumer target): Arm A frozen specialists, Arm B frozen specialists + TTME-style evolving external memory, Arm C randomized weight proposals + Canary Gate, Arm D telemetry-guided weight proposals + Canary Gate.",
+      "hypothesis": "Evaluates whether Arm B (zero-backprop memory), Arm C (random + Canary Gate), or Arm D (telemetry-guided + Canary Gate) delivers the best utility per compute, VRAM, and operational complexity.",
+      "prior_evidence": "TTME (arXiv:2610.32046) beat TTT-Discover/ThetaEvolve on all 5 math tasks at 82.8-84.6% lower FLOPs and 47.7-58.4% lower runtime.",
+      "remaining_uncertainty": "Whether gradient-free role-specific weight adaptation (C/D) justifies its complexity and overhead over frozen specialists (A) and evolving external memory (B) on modest private hardware.",
+      "why_running": "Choose the default user adaptation workflow using honest equal-compute evidence (allowing cheaper arms to reinvest savings into extra search).",
+      "what_changed_plain": "Added Arm B (TTME-style evolving external memory) and full resource/complexity telemetry alongside Charter Hypotheses A and B.",
+      "expected_learning": "Best verified held-out score at fixed total compute, score-vs-compute AUC, time to first valid, validity, variance, peak VRAM/RAM, adaptation overhead, and operational complexity.",
+      "decision_criteria": {
+        "continue": "Among tier-eligible arms (<=24 GB / unverified <=12 GB), W* (best eligible in {C,D}, C on ties) becomes default iff W*!=None AND gt(W*,A,0.03) AND (B ineligible OR gt(W*,B,0.05)).",
+        "reconsider": "Otherwise, if B is eligible and gt(B,A,0.03) (including when both C and D are ineligible), adopt M*=B (TTME-style external memory) as default.",
+        "stop": "Otherwise (including A=B=C=D=0 or ineligible B/C/D), retain M*=A (frozen specialists) as default."
+      },
+      "results": null,
+      "interpretation": null,
+      "limitations": "Pending P0 private-deployment audit fixes, PR #41 harness sign-off, and owner confirmation before launching GPU compute.",
+      "next_action": "Implement minimal TTME-style memory + equal-compute reinvestment controller + matched Arm C proposer after owner review.",
+      "termination_reason": null,
+      "reconstructed_context": false,
+      "reconstructed_from": [
+        "docs/research/literature_audit.md"
+      ],
+      "artifact_links": [
+        "docs/research/literature_audit.md",
+        "docs/EXPERIMENT_TRACKER.md",
+        "CHARTER.md"
+      ],
+      "doe_run_id": null,
+      "updated_at": "2026-12-30T20:20:00Z",
+      "unexplored": true,
+      "provenance_status": "preregistered"
     }
   ],
   "edges": [
@@ -2590,6 +2859,38 @@
       "reconstructed_context": false,
       "reconstructed_from": [
         "docs/benchmarks/lwe_collab_swarm_test_d.json"
+      ],
+      "provenance_status": "preregistered"
+    },
+    {
+      "id": "edge-q1-finding-to-opd-reopened",
+      "source": "find-q1-pure-rl-transfer",
+      "target": "open-q1-opd-reopened",
+      "branch_type": "alternative_explanation",
+      "label": "Reopen OPD (correct Nanbeige confound)",
+      "preceding_evidence": "Historical Nanbeige failures mixed off-policy KD / 512K continued pretraining + RL with 9.9%-45.1% embed_rel_fro; Cai et al. (2605.11739) showed pure OPD is more low-rank than RL.",
+      "remaining_uncertainty": "Whether a clean pure-OPD donor transfers cleanly as a zero-training Cartridge.",
+      "experimental_delta": "Low-compute Test O1 screen on pure-OPD donor (shared base, no continued pretraining, <1% embed_rel_fro) vs matched RL donor and random control.",
+      "expected_learning": "Determine whether pure-OPD expands Cartridge donor supply.",
+      "reconstructed_context": false,
+      "reconstructed_from": [
+        "docs/research/literature_audit.md"
+      ],
+      "provenance_status": "preregistered"
+    },
+    {
+      "id": "edge-test-b-to-q4-four-arm",
+      "source": "open-test-b-online-adaptation",
+      "target": "open-q4-four-arm-memory-vs-weights",
+      "branch_type": "alternative_explanation",
+      "label": "Add TTME external memory arm (Arm B)",
+      "preceding_evidence": "TTME (2610.32046) beat TTT-Discover/ThetaEvolve on 5/5 tasks while cutting FLOPs 82.8-84.6% and runtime 47.7-58.4%.",
+      "remaining_uncertainty": "Whether online weight adaptation outperforms zero-backprop evolving external memory at equal total compute on modest private hardware.",
+      "experimental_delta": "Expanded 3-arm Test B into 4-arm Q4 preregistration (A frozen / B TTME memory / C random + Canary / D telemetry + Canary) with reinvestment and single-GPU check.",
+      "expected_learning": "Select the default adaptation strategy that maximizes practical utility per compute and complexity.",
+      "reconstructed_context": false,
+      "reconstructed_from": [
+        "docs/research/literature_audit.md"
       ],
       "provenance_status": "preregistered"
     }
