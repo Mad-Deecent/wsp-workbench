@@ -740,6 +740,10 @@ def verify_control_equivalence(
                 missing.append(f"arm[{idx}].{key}(non-empty)")
         if cfg.get("arm_kind") not in ("base_model", "ensemble"):
             missing.append(f"arm[{idx}].config.arm_kind(invalid={cfg.get('arm_kind')!r})")
+        elif cfg.get("arm_kind") == "base_model":
+            bm = cfg.get("base_model")
+            if not isinstance(bm, str) or not bm.strip():
+                missing.append(f"arm[{idx}].config.base_model(non-empty)")
         if require_same_seed and m.get("seed") is None:
             missing.append(f"arm[{idx}].seed")
     if missing:
@@ -758,6 +762,13 @@ def verify_control_equivalence(
         vals = [m.get("seed") for m in manifests]
         if len({json.dumps(v, sort_keys=True) for v in vals}) > 1:
             mismatches["seed"] = vals
+    base_models = [
+        str((m.get("config") or {}).get("base_model") or "").strip()
+        for m in manifests
+        if (m.get("config") or {}).get("arm_kind") == "base_model"
+    ]
+    if len(set(base_models)) > 1:
+        mismatches["config.base_model"] = base_models
     if ensemble_specs is None:
         if any((m.get("config") or {}).get("arm_kind") == "ensemble" for m in manifests):
             raise ValueError(
@@ -785,6 +796,13 @@ def verify_control_equivalence(
                     raise ValueError(
                         f"arm[{idx}] base_model prompt_template_ensemble_sha256 mismatch: "
                         f"spec={spec_sha[:12]} vs manifest={recorded_sha[:12]!r}."
+                    )
+                recorded_base = str(cfg.get("base_model") or "").strip()
+                expected_base = str(spec.base_model.model_id or "").strip()
+                if recorded_base != expected_base:
+                    raise ValueError(
+                        f"arm[{idx}] base_model mismatch: manifest config.base_model={recorded_base!r} "
+                        f"vs ensemble_specs base_model.model_id={expected_base!r}."
                     )
         prompts = [e.compile_role_prompts() for e in ensemble_specs]
         if len({json.dumps(p, sort_keys=True) for p in prompts}) > 1:

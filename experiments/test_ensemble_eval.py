@@ -1351,6 +1351,7 @@ def test_verify_control_equivalence_enforces_matched_parameters(tmp_path: Path) 
             "role_counts": None,
             "adaptation_arm": "static",
             "arm_kind": "base_model",
+            "base_model": "Qwen/Qwen3-8B",
         },
     }
     arm2 = {**base_manifest, "config": {**base_manifest["config"], "arm_kind": "ensemble"}}
@@ -1394,6 +1395,16 @@ def test_verify_control_equivalence_enforces_matched_parameters(tmp_path: Path) 
     # Unbound ensemble_specs SHA fails closed.
     with pytest.raises(ValueError, match="SHA mismatch"):
         ree.verify_control_equivalence([base_manifest, arm2], ensemble_specs=[spec_a, spec_a])
+
+    # Base arm serving a different model ID than the matched template fails closed.
+    wrong_base = {**base_manifest, "config": {**base_manifest["config"], "base_model": "Other/Model-8B"}}
+    with pytest.raises(ValueError, match="base_model mismatch"):
+        ree.verify_control_equivalence([wrong_base, arm2], ensemble_specs=[spec_a, spec_b])
+
+    # Base arm missing config.base_model fails closed.
+    missing_base = {**base_manifest, "config": {k: v for k, v in base_manifest["config"].items() if k != "base_model"}}
+    with pytest.raises(ValueError, match="config.base_model"):
+        ree.verify_control_equivalence([missing_base, arm2], ensemble_specs=[spec_a, spec_b])
 
     # Mismatched decoding flag fails closed.
     arm_bad = {**base_manifest, "config": {**base_manifest["config"], "enable_thinking": False}}
@@ -1512,3 +1523,24 @@ def test_recover_zero_candidate_eval_result_verifies_and_fails_closed(tmp_path: 
     (extra_tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="ambiguous recovery"):
         ree.recover_zero_candidate_eval_result(out_dir)
+
+
+def test_validate_zero_candidate_log_accepts_openevolve_diff_and_rewrite_messages() -> None:
+    from wsp_workbench.evolution.runner import _validate_zero_candidate_log
+
+    diff_log = (
+        "WARNING - Iteration 1 error [diff]: No valid diffs found in response | tokens: 502\n"
+        "WARNING - Iteration 2 error [diff]: Diff did not change the parent program | tokens: 410\n"
+        "WARNING - Iteration 3 error [full_rewrite]: Rewrite is identical to the parent program | tokens: 390\n"
+        "WARNING - Iteration 4 error [full_rewrite]: All edits were outside the EVOLVE-BLOCK regions | tokens: 350\n"
+        "WARNING - Iteration 5 error [diff]: None of the 2 SEARCH block(s) matched the parent code | tokens: 420\n"
+        "WARNING - Iteration 6 error [full_rewrite]: Generated code exceeds maximum length (99999 > 65536) | tokens: 1200\n"
+        "ERROR - None of the 6 iterations produced a candidate program. Last error: Generated code exceeds maximum length (99999 > 65536)\n"
+    )
+    assert _validate_zero_candidate_log(diff_log, 6) is None
+
+    errno_log = (
+        "WARNING - Iteration 1 error [full_rewrite]: [Errno 28] No space left on device | tokens: 300\n"
+        "ERROR - None of the 1 iterations produced a candidate program. Last error: [Errno 28] No space left on device\n"
+    )
+    assert _validate_zero_candidate_log(errno_log, 1) is not None
