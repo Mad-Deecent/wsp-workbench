@@ -1511,18 +1511,83 @@ def test_recover_zero_candidate_eval_result_verifies_and_fails_closed(tmp_path: 
     with pytest.raises(RuntimeError, match="timeout line in log|disallowed"):
         ree.recover_zero_candidate_eval_result(out_dir)
 
-    # Restore clean log, add second trace dir -> ambiguous recovery MUST fail closed.
+    # Restore clean log, test conflicting base_model override, then add second trace dir -> ambiguous recovery.
     (ldir / "openevolve_1.log").write_text(
         "WARNING - Iteration 1 error [full_rewrite]: No valid code found in response | tokens: 6244\n"
         "WARNING - Iteration 2 error [full_rewrite]: No valid code found in response | tokens: 6244\n"
         "ERROR - None of the 2 iterations produced a candidate program. Last error: No valid code found in response\n",
         encoding="utf-8",
     )
+    with pytest.raises(ValueError, match="Conflicting base_model override"):
+        ree.recover_zero_candidate_eval_result(out_dir, base_model="Other/Model-8B")
+
     extra_tdir = out_dir / "traces" / "run2-zzz"
     extra_tdir.mkdir(parents=True)
     (extra_tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="ambiguous recovery"):
         ree.recover_zero_candidate_eval_result(out_dir)
+
+    # Ensemble SHA substitution during recovery MUST fail closed.
+    import yaml
+
+    ens_dir = tmp_path / "rec_ens"
+    ens_tdir = ens_dir / "traces" / "r2-abc"
+    ens_ldir = ens_dir / "run" / "logs"
+    ens_tdir.mkdir(parents=True)
+    ens_ldir.mkdir(parents=True)
+    ens_path = tmp_path / "rec_ens.yaml"
+    ens_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "wsp-ensemble/v1",
+                "name": "rec-a",
+                "description": "A",
+                "base_model": {"model_id": "Qwen/Qwen3-8B", "arch_family": "qwen2", "model_type": "qwen3"},
+                "roles": {
+                    "coding": {
+                        "adapter_id": "hf://org/a",
+                        "summary": "Coder.",
+                        "use_for": ["solve"],
+                        "avoid_for": ["break"],
+                        "budget_share": 1.0,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (ens_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "dirty": False,
+                "seed": 202,
+                "git_sha": "f00a4ff",
+                "config": {
+                    "arm_kind": "ensemble",
+                    "ensemble_sha256": "0" * 64,
+                    "iterations": 2,
+                    "manage_proxy": True,
+                    "proxy_remote_hf_passthrough": True,
+                    "mode": "vllm",
+                    "sandbox": "local",
+                    "eval_sandbox": "substrate",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (ens_dir / "parity_report.json").write_text(
+        json.dumps({"passed": True, "valid": {"delta": 0.0}}), encoding="utf-8"
+    )
+    (ens_tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
+    (ens_ldir / "openevolve_1.log").write_text(
+        "WARNING - Iteration 1 error [full_rewrite]: No valid code found in response | tokens: 6244\n"
+        "WARNING - Iteration 2 error [full_rewrite]: No valid code found in response | tokens: 6244\n"
+        "ERROR - None of the 2 iterations produced a candidate program. Last error: No valid code found in response\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Ensemble SHA mismatch during recovery"):
+        ree.recover_zero_candidate_eval_result(ens_dir, ensemble_path=ens_path)
 
 
 def test_validate_zero_candidate_log_accepts_openevolve_diff_and_rewrite_messages() -> None:
@@ -1535,9 +1600,12 @@ def test_validate_zero_candidate_log_accepts_openevolve_diff_and_rewrite_message
         "WARNING - Iteration 4 error [full_rewrite]: All edits were outside the EVOLVE-BLOCK regions | tokens: 350\n"
         "WARNING - Iteration 5 error [diff]: None of the 2 SEARCH block(s) matched the parent code | tokens: 420\n"
         "WARNING - Iteration 6 error [full_rewrite]: Generated code exceeds maximum length (99999 > 65536) | tokens: 1200\n"
-        "ERROR - None of the 6 iterations produced a candidate program. Last error: Generated code exceeds maximum length (99999 > 65536)\n"
+        "WARNING - Iteration 7 error [full_rewrite]: EVOLVE-BLOCK markers were changed or removed; expected 1 evolve block(s) | tokens: 800\n"
+        "WARNING - Iteration 8 error [diff]: Malformed SEARCH/REPLACE delimiter sequence | tokens: 450\n"
+        "WARNING - Iteration 9 error [diff]: Unmatched SEARCH/REPLACE delimiter outside a diff block | tokens: 460\n"
+        "ERROR - None of the 9 iterations produced a candidate program. Last error: Unmatched SEARCH/REPLACE delimiter outside a diff block\n"
     )
-    assert _validate_zero_candidate_log(diff_log, 6) is None
+    assert _validate_zero_candidate_log(diff_log, 9) is None
 
     errno_log = (
         "WARNING - Iteration 1 error [full_rewrite]: [Errno 28] No space left on device | tokens: 300\n"

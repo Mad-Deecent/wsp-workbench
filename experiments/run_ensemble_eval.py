@@ -936,16 +936,37 @@ def recover_zero_candidate_eval_result(
     expected_routes: set[str] | None = None
     exact_carts: dict[str, str] = {}
     prefix_carts: dict[str, str] = {}
-    expected_base = (base_model or cfg.get("base_model") or "").strip() or None
-    if arm_kind == "ensemble":
+    expected_base: str | None = None
+    if arm_kind == "base_model":
+        manifest_base = str(cfg.get("base_model") or "").strip()
+        if not manifest_base:
+            raise RuntimeError(f"Missing config.base_model in base_model manifest {manifest_path}")
+        if base_model is not None and base_model.strip() and base_model.strip() != manifest_base:
+            raise ValueError(
+                f"Conflicting base_model override: caller passed {base_model.strip()!r}, "
+                f"manifest recorded {manifest_base!r}."
+            )
+        expected_base = manifest_base
+    elif arm_kind == "ensemble":
         if ensemble_path is None:
             raise ValueError("ensemble_path is required to recover an ensemble arm.")
+        manifest_ens_sha = str(cfg.get("ensemble_sha256") or "").strip()
+        if not manifest_ens_sha:
+            raise RuntimeError(f"Missing config.ensemble_sha256 in ensemble manifest {manifest_path}")
         ens = load_ensemble(ensemble_path)
+        actual_ens_sha = ens.canonical_sha256()
+        if actual_ens_sha != manifest_ens_sha:
+            raise ValueError(
+                f"Ensemble SHA mismatch during recovery: loaded={actual_ens_sha[:12]} "
+                f"vs manifest ensemble_sha256={manifest_ens_sha[:12]}."
+            )
         expected_routes = set(ens.role_route_map().values())
         if manage_proxy:
             exact_carts, prefix_carts = expected_cartridge_names(
                 ens, remote_hf_passthrough=remote_hf
             )
+    else:
+        raise RuntimeError(f"Unsupported arm_kind={arm_kind!r} in {manifest_path}")
 
     trace_assertion = verify_trace_model_ids(
         arm_kind=arm_kind,
