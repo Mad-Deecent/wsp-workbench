@@ -1,5 +1,10 @@
 # wsp-workbench
 
+[![CI](https://github.com/Mad-Deecent/wsp-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/Mad-Deecent/wsp-workbench/actions/workflows/ci.yml)
+[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](pyproject.toml)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-green.svg)](LICENSE)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mad-Deecent/wsp-workbench/blob/main/notebooks/01_colab_t4_quickstart.ipynb)
+
 Turn small, inexpensive open-weight language models into specialized multi-agent teams on modest hardware — without retraining base weights or coupling your workflow to one domain.
 
 `wsp-workbench` is a Python package (`>=3.12`) and CLI (`wsp`) that combines:
@@ -49,6 +54,13 @@ flowchart LR
 - **Not magic without feedback:** open-ended tasks can run standalone collaborative Swarms, but evolutionary search and online adaptation require a measurable Evaluator signal.
 
 ## Quickstart
+
+### Try in Google Colab
+
+| Notebook | What it covers | Launch |
+| --- | --- | --- |
+| [`01_colab_t4_quickstart.ipynb`](notebooks/01_colab_t4_quickstart.ipynb) | Zero-training Cartridge compilation and in-process hot-swap on a free T4 GPU | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mad-Deecent/wsp-workbench/blob/main/notebooks/01_colab_t4_quickstart.ipynb) |
+| [`02_custom_recipe_and_evolution.ipynb`](notebooks/02_custom_recipe_and_evolution.ipynb) | Author a custom `recipe.yaml`, spectrum-matched random control, and scaffolded workspace | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mad-Deecent/wsp-workbench/blob/main/notebooks/02_custom_recipe_and_evolution.ipynb) |
 
 ### 1. Install
 
