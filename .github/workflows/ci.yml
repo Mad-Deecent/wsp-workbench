@@ -6,79 +6,147 @@ on:
   pull_request:
 
 jobs:
-  wsp-evolve-standalone:
-    name: wsp-evolve wheel (Py ${{ matrix.python-version }}, CPU torch)
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.11", "3.12"]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Build and install wsp-evolve wheel independently with explicit CPU PyTorch
-        run: |
-          uv venv --clear
-          uv pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
-          uv build --wheel --out-dir dist/wsp-evolve packages/wsp-evolve
-          WHEEL=$(ls dist/wsp-evolve/wsp_evolve-*.whl)
-          uv pip install "${WHEEL}[dev]" pytest ruff
-      - name: Lint with ruff
-        run: .venv/bin/ruff check --select E,F,I --ignore E501 packages/wsp-evolve/src packages/wsp-evolve/tests
-      - name: Run unit tests
-        run: .venv/bin/pytest -v packages/wsp-evolve/tests
-      - name: Validate bundled recipe catalog
-        run: |
-          .venv/bin/wsp list-recipes
-          .venv/bin/wsp validate-recipe r1-distill-qwen-1.5b/oe-tapered-safe-r16 --require-scorecard-gates
-          .venv/bin/wsp validate-recipe qwen2.5-1.5b/simplerl-band0-4 --require-scorecard-gates
-          .venv/bin/wsp validate-recipe r1-distill-qwen-1.5b/balanced-seed-r4
-
-  evoswarm-standalone:
-    name: evoswarm wheel (Py 3.12, no torch)
+  core-wheel:
+    name: core wheel (Py 3.12, no torch/numpy/openevolve)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - name: Build and install evoswarm wheel independently without PyTorch
+      - name: Build and install bare core wheel
         run: |
           uv venv --clear
-          uv build --wheel --out-dir dist/evoswarm packages/evoswarm
-          WHEEL=$(ls dist/evoswarm/evoswarm-*.whl)
-          uv pip install "${WHEEL}[dev]" pytest ruff
+          uv build --wheel --out-dir dist
+          WHEEL=$(ls dist/wsp_workbench-*.whl)
+          uv pip install "${WHEEL}" pytest pytest-asyncio ruff
+      - name: Verify torch, numpy, and openevolve are NOT installed
+        run: |
+          .venv/bin/python -c '
+          import importlib.util
+          for pkg in ("torch", "numpy", "openevolve"):
+              if importlib.util.find_spec(pkg) is not None:
+                  raise SystemExit(f"ERROR: {pkg} leaked into core wheel env")
+          print("CORE_CLEAN_OK")
+          '
+      - name: Verify CLI, bundled recipes, and core imports from outside checkout
+        run: |
+          VENV="$(pwd)/.venv"
+          (
+            cd /tmp
+            "$VENV/bin/wsp" --help > /dev/null
+            "$VENV/bin/wsp" weights --help > /dev/null
+            "$VENV/bin/wsp" serve --help > /dev/null
+            "$VENV/bin/wsp" evolve --help > /dev/null
+            "$VENV/bin/wsp" scaffold --help > /dev/null
+            "$VENV/bin/wsp" swarm --help > /dev/null
+            "$VENV/bin/wsp" sandbox --help > /dev/null
+            "$VENV/bin/wsp" weights list-recipes
+            "$VENV/bin/wsp" weights validate-recipe r1-distill-qwen-1.5b/oe-tapered-safe-r16 --require-scorecard-gates
+            "$VENV/bin/python" -c '
+          import wsp_workbench
+          import wsp_workbench.serving.proxy
+          import wsp_workbench.serving.steward
+          import wsp_workbench.serving.admin_client
+          import wsp_workbench.evolution.auth_proxy
+          import wsp_workbench.runtime.sandboxes
+          print("OUTSIDE_CHECKOUT_IMPORTS_OK")
+          '
+          )
+      - name: Run core boundary and core unit tests
+        run: |
+          .venv/bin/pytest -v \
+            tests/test_core_wheel_boundaries.py \
+            tests/runtime/ \
+            tests/serving/test_cartridge_id.py \
+            tests/serving/test_admin_client.py
+
+  compile-wheel:
+    name: compile wheel (Py 3.12, CPU torch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Build and install wheel with [compile,peft,drift,dev]
+        run: |
+          uv venv --clear
+          uv pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
+          uv build --wheel --out-dir dist
+          WHEEL=$(ls dist/wsp_workbench-*.whl)
+          uv pip install "${WHEEL}[compile,peft,drift,dev]"
+      - name: Run weights and serving tests
+        run: .venv/bin/pytest -v tests/weights/ tests/serving/
+      - name: Validate bundled recipe catalog gates
+        run: |
+          .venv/bin/wsp weights list-recipes
+          .venv/bin/wsp weights validate-recipe r1-distill-qwen-1.5b/oe-tapered-safe-r16 --require-scorecard-gates
+          .venv/bin/wsp weights validate-recipe qwen2.5-1.5b/simplerl-band0-4 --require-scorecard-gates
+          .venv/bin/wsp weights validate-recipe r1-distill-qwen-1.5b/balanced-seed-r4
+
+  evolve-wheel:
+    name: evolve wheel (Py 3.12, no torch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Build and install wheel with [evolve,dev]
+        run: |
+          uv venv --clear
+          uv build --wheel --out-dir dist
+          WHEEL=$(ls dist/wsp_workbench-*.whl)
+          uv pip install "${WHEEL}[evolve,dev]"
       - name: Verify torch is NOT installed
         run: |
           .venv/bin/python -c '
-          try:
-              import torch
-              raise SystemExit(f"ERROR: torch leaked into evoswarm env: {torch}")
-          except ModuleNotFoundError:
-              print("NO_TORCH_OK")
+          import importlib.util
+          if importlib.util.find_spec("torch") is not None:
+              raise SystemExit("ERROR: torch leaked into evolve wheel env")
+          print("NO_TORCH_OK")
           '
-      - name: Lint with ruff
-        run: .venv/bin/ruff check packages/evoswarm/src packages/evoswarm/tests
-      - name: Run offline unit tests
-        run: .venv/bin/pytest -m "not live" -v packages/evoswarm/tests
+      - name: Run offline evolution and runtime tests
+        run: .venv/bin/pytest -m "not live" -v tests/evolution/ tests/runtime/
 
-  integration-and-experiments:
-    name: Cross-package integration & experiments (Py 3.12)
+  combined-and-experiments:
+    name: combined wheel, lint, integration & experiments (Py 3.12)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - name: Install both packages (explicit CPU PyTorch)
+      - name: Build and install wheel with [compile,peft,drift,evolve,dev]
         run: |
           uv venv --clear
           uv pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
-          uv pip install -e "packages/wsp-evolve[dev]" -e "packages/evoswarm[dev]"
-      - name: Lint integration & experiments
+          uv build --wheel --out-dir dist
+          WHEEL=$(ls dist/wsp_workbench-*.whl)
+          uv pip install "${WHEEL}[compile,peft,drift,evolve,dev]"
+      - name: Lint with ruff
+        run: .venv/bin/ruff check --select E,F,I --ignore E501 src tests experiments
+      - name: Run integration and offline experiment tests
+        run: .venv/bin/pytest -v tests/integration/ experiments/test_*.py
+      - name: Validate notebooks JSON and generated scaffold imports
         run: |
-          .venv/bin/ruff check --select E,F,I --ignore E501 tests/integration experiments
-      - name: Run integration & offline experiment tests
-        run: |
-          .venv/bin/pytest -v tests/integration experiments/test_*.py
+          .venv/bin/python -c '
+          import json, pathlib, tempfile
+          from wsp_workbench.evolution.scaffold import scaffold_project
+          from wsp_workbench.weights.catalog import resolve_recipe_ref
+
+          for nb in sorted(pathlib.Path("notebooks").glob("*.ipynb")):
+              json.loads(nb.read_text(encoding="utf-8"))
+          print("NOTEBOOKS_JSON_OK")
+
+          entry = resolve_recipe_ref("r1-distill-qwen-1.5b/oe-tapered-safe-r16")
+          with tempfile.TemporaryDirectory() as tmp:
+              out = scaffold_project(tmp, entry.recipe)
+              for p in out.iterdir():
+                  if p.suffix in {".py", ".yaml", ".yml"}:
+                      txt = p.read_text(encoding="utf-8")
+                      assert "wsp_evolve" not in txt, p
+                      assert "evoswarm" not in txt, p
+          print("SCAFFOLD_IMPORTS_OK")
+          '

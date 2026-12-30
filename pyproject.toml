@@ -1,12 +1,101 @@
-[tool.uv.workspace]
-members = [
-  "packages/wsp-evolve",
-  "packages/evoswarm",
+[project]
+name = "wsp-workbench"
+version = "0.4.0"
+description = "Unified toolkit for zero-training weight-space LoRA cartridges, multi-LoRA serving, and sandboxed evolutionary swarms"
+readme = "README.md"
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Mad-Deecent" }]
+keywords = [
+  "weight-space-programming",
+  "svd",
+  "lora",
+  "vllm",
+  "peft",
+  "openevolve",
+  "legion",
+  "mcp",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+requires-python = ">=3.12"
+dependencies = [
+  "httpx>=0.27",
+  "pydantic>=2.7",
+  "pyyaml>=6.0",
+  "typer>=0.12",
+]
+
+[project.optional-dependencies]
+drift = [
+  "numpy>=1.26",
+]
+compile = [
+  "torch>=2.2",
+  "numpy>=1.26",
+  "safetensors>=0.4",
+]
+peft = [
+  "transformers>=4.44",
+  "peft>=0.12",
+  "accelerate>=0.33",
+]
+evolve = [
+  "openevolve @ git+https://github.com/algorithmicsuperintelligence/openevolve.git@d306198106d450d1c334c87ac303eb7751d65835",
+]
+legion = [
+  "legion @ git+https://github.com/huggingface/legion.git@0a195b7c72e176e56b66aad9544192f91da046db",
+]
+mcp = [
+  "mcp>=1.0",
+]
+hub = [
+  "huggingface_hub>=0.24",
+]
+s3 = [
+  "boto3>=1.34",
+]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.23",
+  "ruff>=0.6",
+  "respx>=0.21",
+]
+
+[project.urls]
+Homepage = "https://github.com/Mad-Deecent/wsp-workbench"
+Repository = "https://github.com/Mad-Deecent/wsp-workbench"
+Issues = "https://github.com/Mad-Deecent/wsp-workbench/issues"
+
+[project.scripts]
+wsp = "wsp_workbench.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wsp_workbench"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"recipes" = "wsp_workbench/recipes"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests", "experiments"]
+markers = [
+  "live: requires live external sandbox or model endpoint access",
 ]
 
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-
-[tool.pytest.ini_options]
-testpaths = ["tests/integration", "experiments"]

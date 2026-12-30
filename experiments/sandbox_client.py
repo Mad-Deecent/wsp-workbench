@@ -9,7 +9,7 @@ import urllib.request
 import uuid
 from dataclasses import dataclass, field
 
-from evoswarm.sandboxes.actor_session import (
+from wsp_workbench.runtime.sandboxes.actor_session import (
     ProcessRunner,
     SubstrateActorConfig,
     SubstrateActorSession,

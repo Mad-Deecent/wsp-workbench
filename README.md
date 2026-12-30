@@ -1,58 +1,111 @@
 # `wsp-workbench`
 
-Unified workspace for **zero-training weight-space LoRA cartridges** (`packages/wsp-evolve`), **sandboxed evolutionary swarm orchestration** (`packages/evoswarm`), and **versioned, reproducible experiments** (`experiments/`).
+A single Python package (`wsp_workbench`, Python `>=3.12`) and CLI (`wsp`) for **zero-training weight-space LoRA cartridges**, **multi-LoRA serving with canary-gated swaps**, and **sandboxed evolutionary swarm orchestration**.
 
 ## In Plain English
 
-- **`packages/wsp-evolve` (`wsp` CLI):** Compiles, validates, hot-swaps, and canary-gates lightweight LoRA "cartridges" from donor checkpoints on top of a frozen base model (PyTorch CPU/GPU, Python `>=3.11`).
-- **`packages/evoswarm` (`evoswarm` CLI):** Runs isolated, verifier-guided evolutionary search loops over programs and multi-agent specs using OpenEvolve, Pi, Legion, and sandboxed containers — **zero PyTorch dependency** (Python `>=3.12`).
-- **`experiments/`:** Versioned experimental drivers, shared helpers, and campaign manifest hashing (`git_sha`, dirty flag, config hash, model revision, image digest, seed) that compose both packages transparently.
-- **`tests/integration/`:** Cross-package contract tests (scaffolding execution, W3C `traceparent` wire interoperability).
-- **[`META_NOTES.md`](META_NOTES.md):** Candid field notes covering Wave 1 methodology drift, bugs caught in adversarial review, negative results, and Wave 2 guardrails.
+- **Weight-Space Cartridges (`wsp weights`):** Compile compact, hot-swappable LoRA patches from open donor checkpoints onto a frozen base model using declarative YAML recipes and verified scorecards.
+- **Serving & Adaptation (`wsp serve`, `LiveRecipeSteward`):** Serve role-routed cartridges with zero-drop hot swaps in front of vLLM, detect drift from live telemetry, and gate recipe mutations through isolated canaries.
+- **Sandboxed Evolution & Swarms (`wsp evolve`, `wsp swarm`, `wsp scaffold`):** Run isolated, verifier-guided evolutionary search loops and role-specialized agent swarms with host-side secret injection, budget caps, and zero PyTorch dependency.
+- **Reproducible Experiments (`experiments/`):** Versioned campaign drivers and fail-closed manifest hashing (`git_sha`, dirty flag, config hash, model revision, image digest, seed).
 
-> Both packages remain **independently wheel-installable** with unchanged import names (`wsp_evolve`, `evoswarm`) and CLIs (`wsp`, `evoswarm`).
+See [`GLOSSARY.md`](GLOSSARY.md) for domain terminology and [`docs/adr/`](docs/adr/) for architecture decision records (including optional-extra boundaries in [ADR-0004](docs/adr/0004-unified-single-package-optional-extras.md) and separate proxy trust boundaries in [ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md)).
 
 ## Repository Layout
 
 ```text
 wsp-workbench/
-├── pyproject.toml                  # uv workspace root (two independent packages)
+├── pyproject.toml                  # Single Hatchling wheel package with optional extras
+├── GLOSSARY.md                     # Single bounded-context domain glossary
 ├── README.md                       # This overview
-├── META_NOTES.md                   # Single canonical field-notes & Wave 1 validity log
-├── MIGRATION.md                    # Frozen Wave 1 repo SHAs & lockfile hashes
-├── .github/workflows/
-│   ├── ci.yml                      # 3 independent jobs (wsp-evolve 3.11/3.12, evoswarm no-torch, integration)
-│   └── sandbox-image.yml           # Builds ghcr.io/mad-deecent/evoswarm-sandbox
-├── packages/
-│   ├── wsp-evolve/                 # Cartridge compiler, recipes, hot-swap proxy, live steward
-│   └── evoswarm/                   # OpenEvolve/Legion orchestration, evaluators, sandboxes, auth proxy
-├── experiments/                    # Versioned campaign harnesses & manifest helper
-└── tests/integration/              # Cross-package contract tests
+├── Dockerfile.sandbox              # Sandboxed coding-agent container image
+├── compose.yaml                    # Optional local sandbox + proxy compose file
+├── recipes/                        # Bundled YAML recipes & verified scorecards
+├── notebooks/                      # Quickstart & custom recipe walkthrough notebooks
+├── examples/                       # Starter configs (quickstart, Legion spec)
+├── scripts/                        # Benchmark battery helpers
+├── docs/
+│   ├── adr/                        # Architecture Decision Records
+│   ├── assets/                     # Architecture & benchmark SVG visuals
+│   ├── benchmarks/                 # Recorded benchmark summaries
+│   └── findings/                   # Structured experiment finding JSON records
+├── src/wsp_workbench/
+│   ├── __init__.py                 # Lightweight version metadata only
+│   ├── cli.py                      # Thin Typer `wsp` CLI (lazy command imports)
+│   ├── telemetry.py                # Shared stdlib-only W3C traceparent + OTLP/JSONL
+│   ├── weights/                    # Schema, catalog, arch + optional [compile] core/exporters/scoring/publishers
+│   ├── serving/                    # Cartridge ID, backends, admin client, Cartridge Proxy, Live Steward
+│   ├── evolution/                  # Auth proxy, board, Legion, MCP, scaffold + optional [evolve] runner/generators/evaluators
+│   └── runtime/sandboxes/          # Local, Docker, and Substrate sandbox primitives
+├── experiments/                    # Versioned campaign harnesses & fail-closed manifest helper
+└── tests/                          # weights/, serving/, evolution/, runtime/, integration/, boundary checks
 ```
 
 ## Quick Install
 
+Core installs stay intentionally lightweight (zero `torch`, zero `numpy`, zero `openevolve`):
+
 ```bash
-# Install wsp-evolve standalone (CPU PyTorch)
+# Core CLI, recipe catalog, proxies, sandboxes, scaffolding (no torch/numpy/openevolve)
+uv pip install -e .
+
+# Add optional drift GMM outlier detection (NumPy only)
+uv pip install -e ".[drift]"
+
+# Add weight-space compilation (CPU PyTorch example)
 uv pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
-uv pip install -e "packages/wsp-evolve[dev]"
+uv pip install -e ".[compile,peft,drift]"
 
-# Install evoswarm standalone (no PyTorch required)
-uv pip install -e "packages/evoswarm[dev]"
+# Add evolutionary search runner (OpenEvolve, no PyTorch required)
+uv pip install -e ".[evolve]"
 
-# Full workspace tests (root integration + experiments)
-pytest tests/integration experiments/
+# Add Legion spec runner / MCP server / publishers
+uv pip install -e ".[legion,mcp,hub,s3]"
 ```
 
-## Wave 1 Summary (Frozen Snapshots)
+## Common CLI Commands
 
-See [`MIGRATION.md`](MIGRATION.md) for the immutable Wave 1 repository SHAs (`Mad-Deecent/wsp-evolve` and `Mad-Deecent/evoswarm`, tagged `wave1-frozen`) and [`META_NOTES.md`](META_NOTES.md) for the full exceptions and threats-to-validity audit log.
+```bash
+# Inspect and validate bundled recipes (works in core install, offline)
+wsp weights list-recipes
+wsp weights validate-recipe r1-distill-qwen-1.5b/oe-tapered-safe-r16 --require-scorecard-gates
 
-- **Verified `Qwen/Qwen3-8B` cartridges** ([Hugging Face collection](https://huggingface.co/collections/btdeviant/wsp-evolve-cartridges)): `gguk2on-math-r16` (coding/math) and `nemotron-orch-r16` (tool calling & safe abstention).
-- **Verified `binary_fuse_filter` C99 search (35B MoE):** `40.42 → 43.90` median (`+3.48`, `3/3` interleaved `train` pairs; `final` split stayed locked).
-- **Frozen `M4.2` (`circle_packing`, `N=6`, aligned vs. non-B placebo):** Inconclusive (`4/6` B wins, `mean +0.054`, `exact_p = 0.500`; order difference `PB − BP = +0.219`). Separate `M4.2b` (`N=4`): inconclusive (`2/4`, `exact_p = 0.875`). Exploratory `+300s` mechanism signal: canary-accepted swaps beat rejected swaps in both arms (`B: +0.073 vs +0.011`, `P: +0.046 vs +0.004`).
-- **Terse "Caveman" CoT A/B (`N=3`, un-rerolled `SV/SV/SV`):** `−55%` to `−59%` median completion tokens and `2.2–2.5×` faster calls, with `+4.8 pp` truncations and mixed peak score (`1/3` win, `mean −0.044`).
+# Build a LoRA cartridge (requires [compile])
+wsp weights build r1-distill-qwen-1.5b/oe-tapered-safe-r16 --bases-dir ./bases --out ./out/oe-r16
+
+# Run the decoupled Cartridge Proxy in front of vLLM
+wsp serve proxy --config ./routes.yaml --cache-dir ./lora-cache
+
+# Scaffold a starter project (quickstart, Legion, or recipe-based workspace)
+wsp scaffold ./my-proj --template evolve-quickstart
+wsp scaffold ./my-cartridge-proj --recipe r1-distill-qwen-1.5b/oe-tapered-safe-r16
+
+# Run evolutionary search (requires [evolve])
+wsp evolve ./my-proj/initial_program.py ./my-proj/evaluator.py -c ./my-proj/config.yaml
+
+# Validate or run a Legion spec (requires [legion])
+wsp swarm validate ./examples/legion-starter/spec.yaml
+wsp swarm recommend "solve optimization tasks" --kind evolve
+
+# Manage sandboxes & check parity
+wsp sandbox gc --dry-run
+wsp check-parity ./program.py ./evaluator.py --sandbox docker
+```
+
+## Testing
+
+```bash
+# Run core & unit test suites matching installed extras
+pytest tests/test_core_wheel_boundaries.py tests/runtime/ tests/serving/test_cartridge_id.py tests/serving/test_admin_client.py
+pytest tests/weights/ tests/serving/
+pytest -m "not live" tests/evolution/ tests/runtime/
+pytest tests/integration/ experiments/test_*.py
+```
+
+## Field Notes & Recorded Results
+
+See [`META_NOTES.md`](META_NOTES.md) for candid experiment notes, methodology checks, and negative results, and [`docs/benchmarks/`](docs/benchmarks/) for recorded JSON summaries.
 
 ## License
 
-Parent workspace code is licensed under `MITNC-1.0` (see [`LICENSE`](LICENSE)). Third-party vendored skills under `.agents/skills/` (when present) retain their upstream MIT license and notice.
+Licensed under `MITNC-1.0` (see [`LICENSE`](LICENSE)). Third-party vendored skills under `.agents/skills/` (when present) retain their upstream MIT license and notice.

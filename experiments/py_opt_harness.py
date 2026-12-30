@@ -51,14 +51,6 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from evoswarm.evaluators.sandboxed import (  # noqa: E402
-    DEFAULT_ATESPACE,
-    FanoutRunner,
-    FanoutTask,
-    _build_substrate_eval_code,
-    extract_stdout_diagnostic,
-    run_substrate_fanout_batch,
-)
 from m3_harness import (  # noqa: E402
     THREE_ARM_LATIN_SQUARE,
     BudgetLedger,
@@ -87,6 +79,15 @@ from py_canary_bank import (  # noqa: E402
     evaluate_canary_promotion,
     get_panel_tasks,
     grade_canary_batch_in_substrate,
+)
+
+from wsp_workbench.evolution.evaluators.sandboxed import (  # noqa: E402
+    DEFAULT_ATESPACE,
+    FanoutRunner,
+    FanoutTask,
+    _build_substrate_eval_code,
+    extract_stdout_diagnostic,
+    run_substrate_fanout_batch,
 )
 
 BASE_MODEL_ID = "Qwen/Qwen3-8B"
@@ -426,9 +427,10 @@ def compile_and_upload_recipe(
 ) -> tuple[float, float, str]:
     """Compile fp16 PEFT delta on CPU (OMP=4), inject base_model_name_or_path, upload private HF repo."""
     from huggingface_hub import HfApi
-    from wsp_evolve.core import compile_delta
-    from wsp_evolve.exporters import get_exporter
-    from wsp_evolve.schema import RecipeSpec
+
+    from wsp_workbench.weights.core import compile_delta
+    from wsp_workbench.weights.exporters import get_exporter
+    from wsp_workbench.weights.schema import RecipeSpec
 
     recipe = RecipeSpec.model_validate(recipe_dict)
     donor_bases = {

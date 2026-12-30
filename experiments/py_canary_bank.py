@@ -22,7 +22,7 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from evoswarm.evaluators.sandboxed import (
+from wsp_workbench.evolution.evaluators.sandboxed import (
     DEFAULT_ATESPACE,
     FanoutRunner,
     FanoutTask,

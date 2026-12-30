@@ -10,7 +10,7 @@ import statistics
 import time
 from pathlib import Path
 
-from evoswarm.evaluators.binary_fuse import BinaryFuseEvaluator
+from wsp_workbench.evolution.evaluators.binary_fuse import BinaryFuseEvaluator
 
 
 def _run_split(
