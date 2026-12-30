@@ -53,7 +53,7 @@ The domain problem supplied by the user: a goal, optional starting artifact and 
 _Avoid_: Benchmark (reserved for developer validation in `experiments/`), campaign
 
 **Sandbox**:
-An isolated execution environment where agents and **Evaluators** run user-supplied toolchains and untrusted candidate artifacts.
+An execution environment where agents and **Evaluators** run user-supplied toolchains and candidate artifacts. Isolating backends (`docker`, cluster sandboxes) confine untrusted candidates; the `local` backend is strictly trusted-code-only (no filesystem or network isolation).
 _Avoid_: Container (implementation choice), worker node
 
 ### Serving & Adaptation
