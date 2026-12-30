@@ -12,6 +12,7 @@ Operating instructions for coding agents working in `wsp-workbench`. Keep this f
 2. [`GLOSSARY.md`](GLOSSARY.md) — canonical domain terminology (and [`experiments/GLOSSARY.md`](experiments/GLOSSARY.md) for benchmark/evaluation terms, when present).
 3. [`docs/adr/`](docs/adr/) — settled architectural constraints (proxy boundaries, optional extras, ensemble manifests).
 4. [`META_NOTES.md`](META_NOTES.md) — documented methodology lessons and candid experiment notes.
+5. [`docs/EXPERIMENT_TRACKER.md`](docs/EXPERIMENT_TRACKER.md) — living benchmark ledger organized by research question (what is answered, parked, or open, with exact variants).
 
 Do not rely on chat summaries alone when modifying schemas, CLI contracts, serving boundaries, or evaluation logic — re-read the relevant source files and ADRs.
 
@@ -22,6 +23,7 @@ Do not rely on chat summaries alone when modifying schemas, CLI contracts, servi
 - **Separate proxy trust boundaries ([ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md), [ADR-0005](docs/adr/0005-ensemble-manifest-and-managed-proxy-lifecycle.md)):** never run `CartridgeProxyServer` in-process with `HostLLMProxy`. Managed `wsp serve proxy` subprocesses must bind to loopback with ephemeral ports, token-authenticated admin routes passed via environment (never argv or sandbox configs), and parent-death monitoring.
 - **Sandbox safety:** untrusted candidate code and evaluators must execute only in isolating backends (`docker` or cluster sandboxes) with explicit timeouts. `local` is strictly trusted-code-only (no filesystem or network isolation).
 - **No shadow runners:** developer benchmarks in `experiments/` must exercise the real `wsp_workbench` primitives rather than duplicating or bypassing them.
+- **Experiment tracking & reasoning-budget hygiene:** before launching benchmark compute, map the run to an open row in [`docs/EXPERIMENT_TRACKER.md`](docs/EXPERIMENT_TRACKER.md) and update that row when done; do not repeat settled or parked benchmarks without owner agreement. On reasoning benchmarks, measure token consumption as an observed metric near native context instead of imposing arbitrary low generation caps or disabling thinking solely for speed (unless explicitly testing a fixed-budget constraint).
 - **Scientific honesty & provenance:** preserve negative, null, and completed zero-candidate outcomes distinctly from infrastructure failures. Record immutable provenance (`git_sha`, dirty flag, config hash, model revision, image digest, seed) and never silently alter preregistered parameters mid-experiment.
 - **Docs hygiene:** `README.md` is strictly for human users. Put contributor setup in `CONTRIBUTING.md`, agent instructions here in `AGENTS.md`, and design rationale in `docs/adr/`. Do not treat `README.md` as a scratchpad.
 - **Privacy & zero-leak hygiene:** never commit secrets, tokens, personal/employer details, local absolute paths, internal hostnames, or private cluster/node identifiers.
@@ -42,6 +44,7 @@ examples/                  # Starter task & spec configs
 notebooks/                 # Walkthrough notebooks
 experiments/               # Versioned benchmark harnesses & manifest helpers
 docs/adr/                  # Architecture Decision Records
+docs/EXPERIMENT_TRACKER.md # Living benchmark ledger by research question & open variants
 docs/benchmarks/           # Recorded benchmark summaries
 docs/findings/             # Structured experiment finding JSON records
 tests/                     # weights/, serving/, evolution/, runtime/, integration/, boundary checks
