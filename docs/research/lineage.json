@@ -110,9 +110,10 @@
       "id": "Q3",
       "title": "Static Cartridges on Evolutionary Search",
       "plain_english_question": "Does a static Cartridge improve evolutionary search on a fixed optimizer?",
-      "evidence_state": "In Progress",
-      "summary": "Reopened with owner approval to run an unchoked native-context (>=32K) thinking-ON cohort in parallel with Test E. Previously mixed and incomplete: under a 6,144-token thinking-enabled cap, the Cartridge won 6/6 seeds, but both controls truncated on 72/72 iterations (completion-budget confound). With thinking disabled (0/72 truncations), the Cartridge won 5/6 seeds with 4.6x-5.5x lower variance and higher full geometric validity (51/72 vs 31/72 base and 23/72 random control), but primary best_score was not significant at alpha=0.05 (p_2s=0.2500 vs base; p_2s=0.1875 vs random control).",
+      "evidence_state": "Parked",
+      "summary": "Confound audit complete (32K unchoked seed_3001_base finished with 0/12 truncations, combined_score=0.6464, sum_radii=1.7034, ~10.8K completion tokens/iter, definitively confirming the old 6K 72/72 control-truncation confound); Q3 is now retired. Historical runs preserved: under a 6,144-token thinking-enabled cap, the Cartridge won 6/6 seeds, but both controls truncated on 72/72 iterations. With thinking disabled (0/72 truncations), the Cartridge won 5/6 seeds with 4.6x-5.5x lower variance and higher full geometric validity (51/72 vs 31/72 base and 23/72 random control), but primary best_score was not significant at alpha=0.05 (p_2s=0.2500 vs base; p_2s=0.1875 vs random control).",
       "supporting_evidence": [
+        "Thinking-enabled unchoked 32K base audit (seed 3001, run-q3-cp-think32k-e21de6a3): 0/12 truncations, combined_score=0.6464 (+0.2746 over 0.3718 baseline), sum_radii=1.7034, confirming 6K truncation confound.",
         "Thinking-enabled exploratory pooled N=6: Cartridge produced 64/72 valid candidates and won 6/6 seeds (0.6417 vs 0.3718 baseline, p_2s=0.0462).",
         "Thinking-disabled preregistered N=6: Cartridge recorded 0/72 truncations, won 5/6 seeds, achieved 4.6x-5.5x lower sample SD (0.0242 vs 0.1121 base and 0.1338 random control), and reached 70.8% full geometric validity (51/72 vs 31/72 base and 23/72 random control)."
       ],
@@ -147,12 +148,12 @@
         }
       ],
       "differentiation": "Strictly a completion-truncation confound audit checking whether the earlier 6K 6/6 win was an artifact of 72/72 control truncations; circle_packing_n26 itself is saturated in published work.",
-      "recommendation_rationale": "Let active seed_3001_base finish cleanly, then retire circle_packing_n26 instead of spending an 18-run 6-seed campaign on a noisy, saturated geometry task."
+      "recommendation_rationale": "Unchoked seed_3001_base audit completed cleanly (0/12 truncations, combined_score=0.6464); circle_packing_n26 is now retired instead of spending an 18-run 6-seed campaign on a noisy, saturated geometry task."
     },
     {
       "id": "Q4",
       "title": "Product Adaptation Strategy: Frozen vs External Memory vs Weight Adaptation",
-      "plain_english_question": "Which adaptation strategy delivers the greatest practical benefit on modest, privately controlled infrastructure relative to its computational cost and operational complexity?",
+      "plain_english_question": "Which adaptation strategy delivers the greatest practical benefit on privately controlled infrastructure relative to its computational cost and operational complexity?",
       "evidence_state": "Untested",
       "summary": "Reframed (2026-12-30) as a preregistered 4-arm product engineering decision under equal total compute (including inference, memory ops, proposals, composition, validation, canaries, rollback, and evaluation, with savings reinvested into search): Arm A (frozen specialist ensemble), Arm B (frozen specialists + TTME-style evolving external memory), Arm C (randomized weight proposals + Canary Gate), and Arm D (telemetry-guided weight proposals + Canary Gate). Preserves Charter Hypotheses A and B independently.",
       "supporting_evidence": [],
@@ -160,7 +161,7 @@
         "Pre-unification notes (unverified in-repo) report an N=6 guided-vs-placebo run failing its preregistered 6/6 gate; kept separate from later exploratory extensions."
       ],
       "unresolved_questions": [
-        "Does Arm B (zero-backprop TTME-style evolving external memory) match or outperform Arms C and D at lower VRAM and operational complexity under equal total compute?",
+        "Does Arm B (zero-backprop TTME-style evolving external memory) match or outperform Arms C and D at lower compute and operational complexity under equal total compute?",
         "Does canary-gated online weight adaptation (C or D) beat frozen specialists (A) under matched total compute? (Charter Hypothesis A)",
         "Do telemetry-guided weight proposals (D) beat matched-opportunity randomized proposals (C)? (Charter Hypothesis B, independent of A)"
       ],
@@ -212,8 +213,8 @@
           "overlap": "Bi-level meta-learned LoRA aggregator consolidating multi-agent traces via test-time gradients."
         }
       ],
-      "differentiation": "Most published TTT systems rely on gradient updates, cloud 120B models, or frontier executors. Adding TTME-style external memory (Arm B) alongside frozen specialists (A) and gradient-free Canary-Gated weight adaptation (C/D) directly determines which strategy earns its cost on modest, private single-GPU hardware.",
-      "recommendation_rationale": "Top product decision priority: if simpler Arm B matches or beats C/D on equal compute and VRAM, adopt B as the default user workflow rather than forcing Live Steward machinery."
+      "differentiation": "Most published TTT systems rely on gradient updates, cloud 120B models, or frontier executors. Adding TTME-style external memory (Arm B) alongside frozen specialists (A) and gradient-free Canary-Gated weight adaptation (C/D) directly determines which strategy earns its cost on privately controlled, hardware-agnostic infrastructure.",
+      "recommendation_rationale": "Top product decision priority: if simpler Arm B matches or beats C/D on equal compute and complexity, adopt B as the default user workflow rather than forcing Live Steward machinery."
     },
     {
       "id": "Q5",
@@ -1902,38 +1903,39 @@
     {
       "id": "open-unchoked-cp-thinking",
       "kind": "open_question",
-      "status": "parked",
+      "status": "completed",
       "question_id": "Q3",
       "variant_class": "confound_elimination",
-      "title": "Parked Branch: Unchoked Native-Context Thinking Circle Packing",
-      "plain_english_summary": "Untested option to re-run circle_packing_n26 with thinking enabled and a full native-context cap (>=32K) to resolve Q3 without the 6K truncation confound. Currently parked pending human decision.",
-      "hypothesis": "Removing the 6K completion cap resolves whether static math Cartridges improve thinking-enabled circle packing.",
+      "title": "Completed Base Audit: Unchoked 32K Thinking Circle Packing (Q3 Retired)",
+      "plain_english_summary": "Completed single-seed unchoked 32K thinking-ON base audit (seed 3001, run-q3-cp-think32k-e21de6a3): 0/12 truncations (vs 72/72 under 6K), combined_score=0.6464 (+0.2746 over 0.3718 baseline), sum_radii=1.7034. Confirms the old 6K truncation confound; comparative Cartridge vs control cohort remains unrun because Q3 is retired.",
+      "hypothesis": "Removing the 6K completion cap eliminates the truncation confound on thinking-enabled circle packing.",
       "prior_evidence": "Thinking-on 6K truncated 72/72 control attempts; thinking-off 6K had 0/72 truncations but non-significant p_2s=0.2500.",
-      "remaining_uncertainty": "True thinking-enabled unchoked effect size on circle_packing_n26.",
-      "why_running": "Explicitly tracked as parked unexplored branch so it is visible without auto-launching.",
-      "what_changed_plain": "Parked by default unless owner approves reopening Q3.",
-      "expected_learning": "Would cleanly close Q3 on circle packing, at the opportunity cost of Test A/E GPU hours.",
+      "remaining_uncertainty": "Comparative Cartridge vs random-control effect size under unchoked 32K thinking-ON remains unmeasured (not pursuing because circle_packing_n26 is saturated and retired).",
+      "why_running": "Isolate whether the old 6K thinking-ON failure was a completion-budget confound before retiring Q3.",
+      "what_changed_plain": "Raised context_window=32768 and max_tokens=24576 with thinking ON on seed 3001 base model only.",
+      "expected_learning": "Determine whether unchoked thinking-ON eliminates truncations; does not establish Cartridge efficacy.",
       "decision_criteria": {
-        "continue": "Only launch if human explicitly chooses to reopen Q3.",
-        "reconsider": "Prefer Test E (AHC071/073) for cleaner continuous optimization signal.",
-        "stop": "Keep parked."
+        "continue": "Only launch comparative cohort if owner explicitly prioritizes circle_packing_n26 over Test E / Q4.",
+        "reconsider": "Prefer Test E (AHC071) and Q4 4-arm comparison for cleaner product-relevant signal.",
+        "stop": "Retire Q3 after confirming truncation elimination on base audit."
       },
-      "results": "Not run (parked).",
-      "interpretation": "Lower priority than non-geometry domains.",
-      "limitations": "Toy geometry domain with known seed-spike variance.",
-      "next_action": "Await human decision (dec-reopen-cp-unchoked).",
-      "termination_reason": "Parked unless explicitly reopened by owner.",
+      "results": "Base audit completed (run-q3-cp-think32k-e21de6a3): 0/12 truncations, combined_score=0.6464, sum_radii=1.7034, ~10.8K completion tokens/iter, 156,399 total tokens, 2,791.48s wall time. Comparative Cartridge/control cohort not run.",
+      "interpretation": "Definitively confirms the prior 6K thinking-ON failure (72/72 truncations) was caused by an artificial token cap; does NOT establish Cartridge efficacy.",
+      "limitations": "Single base-model audit seed (seed 3001); no Cartridge or random-control arms run.",
+      "next_action": "Retired — no further Q3 runs scheduled.",
+      "termination_reason": "Audit complete (truncation confound confirmed); Q3 retired in favor of P0-P2.",
       "reconstructed_context": false,
       "reconstructed_from": [
         "docs/EXPERIMENT_TRACKER.md"
       ],
       "artifact_links": [
-        "docs/EXPERIMENT_TRACKER.md"
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/research/literature_audit.md"
       ],
-      "doe_run_id": null,
-      "updated_at": "2026-12-30T19:00:00Z",
-      "unexplored": true,
-      "provenance_status": "inferred",
+      "doe_run_id": "run-q3-cp-think32k-e21de6a3",
+      "updated_at": "2026-12-30T21:20:00Z",
+      "unexplored": false,
+      "provenance_status": "preregistered",
       "research_classification": "engineering_validation",
       "branch_recommendation": "retire"
     },
@@ -1986,7 +1988,7 @@
       "hypothesis": "Pure pattern-aligned OPD updates exhibit equal or stronger low-rank transfer and lower embedding drift than matched pure-RL donors.",
       "prior_evidence": "Cai et al. (2605.11739) reported 8B pure OPD has 94.7% Top-1% norm vs 88.5% RL and 0.9752 vs 0.9421 embedding cosine sim.",
       "remaining_uncertainty": "Whether a public pure-OPD donor satisfying Li et al. (2604.13016) preconditions converts cleanly into a zero-training LoRA Cartridge.",
-      "why_running": "Correct a prematurely closed branch and check if pure-OPD expands Cartridge donor supply for modest local hardware.",
+      "why_running": "Correct a prematurely closed branch and check if pure-OPD expands Cartridge donor supply on privately controlled infrastructure.",
       "what_changed_plain": "Reopened OPD narrowly on pure-OPD donors rather than mixed off-policy KD / continued-pretraining checkpoints.",
       "expected_learning": "Spectral census (stable_rank, embed_rel_fro, Top-1% energy) and paired accuracy/token efficiency vs base, random control, and RL Cartridge.",
       "decision_criteria": {
@@ -2021,17 +2023,17 @@
       "research_classification": "potentially_novel",
       "branch_recommendation": "continue",
       "title": "Q4 Prereg (4-Arm): Frozen vs TTME Memory vs Weight Adaptation",
-      "plain_english_summary": "Equal-total-compute product engineering comparison (N=6 paired seeds, ~22.5 GPU-hr incl. Phase 0, pilot, and single-GPU consumer target): Arm A frozen specialists, Arm B frozen specialists + TTME-style evolving external memory, Arm C randomized weight proposals + Canary Gate, Arm D telemetry-guided weight proposals + Canary Gate.",
-      "hypothesis": "Evaluates whether Arm B (zero-backprop memory), Arm C (random + Canary Gate), or Arm D (telemetry-guided + Canary Gate) delivers the best utility per compute, VRAM, and operational complexity.",
+      "plain_english_summary": "Equal-total-compute product engineering comparison (N=6 paired seeds, ~21.5-22 GPU-hr incl. Phase 0 and pilot): Arm A frozen specialists, Arm B frozen specialists + TTME-style evolving external memory, Arm C randomized weight proposals + Canary Gate, Arm D telemetry-guided weight proposals + Canary Gate. Hardware-agnostic default rule with VRAM/throughput/latency reported as non-gating diagnostics.",
+      "hypothesis": "Evaluates whether Arm B (zero-backprop memory), Arm C (random + Canary Gate), or Arm D (telemetry-guided + Canary Gate) delivers the best utility per compute and operational complexity.",
       "prior_evidence": "TTME (arXiv:2610.32046) beat TTT-Discover/ThetaEvolve on all 5 math tasks at 82.8-84.6% lower FLOPs and 47.7-58.4% lower runtime.",
-      "remaining_uncertainty": "Whether gradient-free role-specific weight adaptation (C/D) justifies its complexity and overhead over frozen specialists (A) and evolving external memory (B) on modest private hardware.",
+      "remaining_uncertainty": "Whether gradient-free role-specific weight adaptation (C/D) justifies its complexity and overhead over frozen specialists (A) and evolving external memory (B) on privately controlled infrastructure.",
       "why_running": "Choose the default user adaptation workflow using honest equal-compute evidence (allowing cheaper arms to reinvest savings into extra search).",
-      "what_changed_plain": "Added Arm B (TTME-style evolving external memory) and full resource/complexity telemetry alongside Charter Hypotheses A and B.",
-      "expected_learning": "Best verified held-out score at fixed total compute, score-vs-compute AUC, time to first valid, validity, variance, peak VRAM/RAM, adaptation overhead, and operational complexity.",
+      "what_changed_plain": "Added Arm B (TTME-style evolving external memory) and non-gating deployment-profile diagnostics alongside Charter Hypotheses A and B.",
+      "expected_learning": "Best verified held-out score at fixed total compute, score-vs-compute AUC, time to first valid, validity, variance, peak VRAM/RAM, throughput, adaptation overhead, and operational complexity.",
       "decision_criteria": {
-        "continue": "Among tier-eligible arms (<=24 GB / unverified <=12 GB), W* (best eligible in {C,D}, C on ties) becomes default iff W*!=None AND gt(W*,A,0.03) AND (B ineligible OR gt(W*,B,0.05)).",
-        "reconsider": "Otherwise, if B is eligible and gt(B,A,0.03) (including when both C and D are ineligible), adopt M*=B (TTME-style external memory) as default.",
-        "stop": "Otherwise (including A=B=C=D=0 or ineligible B/C/D), retain M*=A (frozen specialists) as default."
+        "continue": "Using paired arithmetic mean across N=6 seeds of each arm-seed's single frozen winner mean held-out score (invalid=0.0), adopt W* (D if D > C else C) iff gt(W*, A, 0.03) AND gt(W*, B, 0.05), where gt(x,y,m) = (x > y AND x >= (1+m)*y).",
+        "reconsider": "Otherwise, if gt(B, A, 0.03), adopt M*=B (TTME-style external memory) as default.",
+        "stop": "Otherwise (including A=B=C=D=0), retain M*=A (frozen specialists) as default."
       },
       "results": null,
       "interpretation": null,
@@ -2040,10 +2042,12 @@
       "termination_reason": null,
       "reconstructed_context": false,
       "reconstructed_from": [
-        "docs/research/literature_audit.md"
+        "docs/research/literature_audit.md",
+        "docs/research/architecture_review.md"
       ],
       "artifact_links": [
         "docs/research/literature_audit.md",
+        "docs/research/architecture_review.md",
         "docs/EXPERIMENT_TRACKER.md",
         "CHARTER.md"
       ],
@@ -2513,16 +2517,16 @@
       "source": "find-q3-cp-parked",
       "target": "open-unchoked-cp-thinking",
       "branch_type": "follow_up",
-      "label": "Optional unchoked revisit (parked)",
-      "preceding_evidence": "Neither cohort tested thinking-ON with native context ceiling.",
-      "remaining_uncertainty": "True thinking-enabled unchoked effect size on circle packing.",
-      "experimental_delta": "Kept explicitly parked pending human decision.",
-      "expected_learning": "Only run if owner prioritizes closing Q3 over new domains.",
+      "label": "Unchoked 32K base audit (complete)",
+      "preceding_evidence": "Thinking-ON 6K truncated 72/72 controls; thinking-OFF 6K was non-significant (p_2s=0.2500).",
+      "remaining_uncertainty": "Whether the 6K failure was purely a truncation confound (comparative Cartridge vs control cohort remains unrun).",
+      "experimental_delta": "Ran seed 3001 base model at 32K ctx / max_tokens=24576 thinking-ON (0/12 truncations, 0.6464).",
+      "expected_learning": "Confirmed truncation elimination on base model; Q3 retired without launching an 18-run campaign.",
       "reconstructed_context": false,
       "reconstructed_from": [
         "docs/EXPERIMENT_TRACKER.md"
       ],
-      "provenance_status": "inferred"
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-hyp-q3-to-retired-rect",
@@ -2885,8 +2889,8 @@
       "branch_type": "alternative_explanation",
       "label": "Add TTME external memory arm (Arm B)",
       "preceding_evidence": "TTME (2610.32046) beat TTT-Discover/ThetaEvolve on 5/5 tasks while cutting FLOPs 82.8-84.6% and runtime 47.7-58.4%.",
-      "remaining_uncertainty": "Whether online weight adaptation outperforms zero-backprop evolving external memory at equal total compute on modest private hardware.",
-      "experimental_delta": "Expanded 3-arm Test B into 4-arm Q4 preregistration (A frozen / B TTME memory / C random + Canary / D telemetry + Canary) with reinvestment and single-GPU check.",
+      "remaining_uncertainty": "Whether online weight adaptation outperforms zero-backprop evolving external memory at equal total compute on privately controlled infrastructure.",
+      "experimental_delta": "Expanded 3-arm Test B into 4-arm Q4 preregistration (A frozen / B TTME memory / C random + Canary / D telemetry + Canary) with reinvestment and non-gating deployment-profile diagnostics.",
       "expected_learning": "Select the default adaptation strategy that maximizes practical utility per compute and complexity.",
       "reconstructed_context": false,
       "reconstructed_from": [

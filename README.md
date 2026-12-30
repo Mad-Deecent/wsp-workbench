@@ -5,7 +5,7 @@
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-green.svg)](LICENSE)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Mad-Deecent/wsp-workbench/blob/main/notebooks/01_colab_t4_quickstart.ipynb)
 
-Turn small, inexpensive open-weight language models into specialized multi-agent teams on modest hardware — without retraining base weights or coupling your workflow to one domain.
+A hardware-agnostic, privately deployable platform for zero-training weight-space programming, collaborative agent teams, and adaptive optimization — minimizing the infrastructure required to get started without constraining the infrastructure available to scale.
 
 `wsp-workbench` is a Python package (`>=3.12`) and CLI (`wsp`) that combines:
 
@@ -17,7 +17,8 @@ Turn small, inexpensive open-weight language models into specialized multi-agent
 
 ## Who It Is For
 
-- **Engineers and researchers with modest GPU budgets** (for example, a single 12–24 GB consumer GPU or a small cluster) who want stronger task-specific behavior from small local models without full fine-tuning.
+- **Individual engineers and researchers** running local workstations who want stronger task-specific behavior from open-weight models without full fine-tuning.
+- **Multi-GPU research teams and enterprises** operating privately controlled infrastructure with strict data governance requirements who want reproducible, auditable optimization at scale.
 - **Teams with verifiable tasks** (numerical optimization, C/systems kernels, formal proofs, simulations) who already have — or can write — a script that scores candidate outputs inside a container.
 - **Builders experimenting with weight-space methods** who want declarative YAML Recipes, published Scorecards, and honest comparisons against untouched base models and random controls.
 
