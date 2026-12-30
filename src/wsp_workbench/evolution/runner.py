@@ -54,6 +54,9 @@ from wsp_workbench.runtime.sandboxes import (
     sweep_substrate_actors,
 )
 from wsp_workbench.runtime.sandboxes.docker import DEFAULT_DOCKER_IMAGE
+from wsp_workbench.serving.ensemble import EnsembleSpec, load_ensemble
+from wsp_workbench.serving.managed_proxy import ManagedCartridgeProxy
+from wsp_workbench.serving.proxy import BackendConfig
 from wsp_workbench.telemetry import TelemetryExporter
 
 logger = logging.getLogger(__name__)
@@ -172,6 +175,16 @@ class GeneratorSpec:
     verify_cmd: str = ""
     msgboard: bool = False
     max_token_budget: int | None = None
+    ensemble_path: Path | str | None = None
+    manage_proxy: bool = False
+    synthesizer_role: str = ""
+    preflight_evaluator: bool = True
+    proxy_cache_dir: Path | str | None = None
+    proxy_bases_dir: Path | str | None = None
+    proxy_catalog: str = ""
+    proxy_remote_hf_passthrough: bool = False
+    proxy_max_loras: int = 8
+    proxy_startup_timeout_s: float = 15.0
 
 
 @dataclass(frozen=True)
@@ -193,6 +206,7 @@ class RunSpec:
     config_path: Path | str | None = None
     iterations: int | None = None
     parallel_evaluations: int | None = None
+    seed: int | None = None
     out_dir: Path | str = "runs/evolve"
     sandbox: SandboxSpec = field(default_factory=SandboxSpec)
     generator: GeneratorSpec = field(default_factory=GeneratorSpec)
@@ -496,6 +510,138 @@ class OpenEvolveClientFactory:
         )
 
 
+def run_baseline_preflight(
+    evaluator: Any,
+    program_path: Path,
+) -> dict[str, Any]:
+    """Evaluate untouched `initial_program` once through the effective backend.
+
+    Rejects execution crashes, `eval_failed=true`, malformed results, and
+    missing or non-finite `combined_score`. Legitimate low finite scores pass.
+    """
+    t0 = time.monotonic()
+    try:
+        if isinstance(evaluator, (str, Path)):
+            res = run_evaluator_local(Path(evaluator), program_path, timeout_s=120.0)
+        else:
+            res = evaluator(str(program_path))
+    except Exception as exc:  # noqa: BLE001 - fail fast with diagnostic before LLM spend
+        raise RuntimeError(
+            f"Baseline evaluator preflight crashed on {program_path}: {exc}"
+        ) from exc
+    elapsed_s = round(time.monotonic() - t0, 3)
+
+    if hasattr(res, "metrics"):
+        metrics = getattr(res, "metrics", None)
+        artifacts = getattr(res, "artifacts", None) or {}
+    elif isinstance(res, dict):
+        if "metrics" in res and isinstance(res["metrics"], dict):
+            metrics = res["metrics"]
+            artifacts = res.get("artifacts") or {}
+        else:
+            metrics = res
+            artifacts = {}
+    else:
+        raise RuntimeError(
+            f"Baseline evaluator preflight returned malformed result type {type(res).__name__}."
+        )
+
+    if not isinstance(metrics, dict):
+        raise RuntimeError(
+            f"Baseline evaluator preflight returned non-dict metrics: {type(metrics).__name__}."
+        )
+    if str(artifacts.get("eval_failed", "")).lower() == "true":
+        detail = artifacts.get("error") or artifacts.get("stderr") or "eval_failed=true"
+        raise RuntimeError(
+            f"Baseline evaluator preflight failed on {program_path}: {detail}"
+        )
+    if "combined_score" not in metrics:
+        raise RuntimeError(
+            f"Baseline evaluator preflight missing 'combined_score' in metrics: {sorted(metrics.keys())}."
+        )
+    raw_score = metrics["combined_score"]
+    if isinstance(raw_score, bool) or not isinstance(raw_score, (int, float)):
+        raise RuntimeError(
+            f"Baseline evaluator preflight returned non-numeric combined_score: {raw_score!r}."
+        )
+    score = float(raw_score)
+    if not math.isfinite(score):
+        raise RuntimeError(
+            f"Baseline evaluator preflight returned non-finite combined_score: {raw_score!r}."
+        )
+    return {
+        "passed": True,
+        "score": score,
+        "wall_seconds": elapsed_s,
+    }
+
+
+def _resolve_ensemble_overrides(
+    gen: GeneratorSpec,
+) -> tuple[EnsembleSpec | None, dict[str, str], str, str]:
+    """Resolve optional `wsp-ensemble/v1` role routes and validated OpenEvolve synthesizer."""
+    if gen.ensemble_path is None:
+        if gen.synthesizer_role.strip():
+            raise ValueError(
+                "synthesizer_role requires ensemble_path to validate against declared roles."
+            )
+        return None, _normalize_role_models(gen.role_models), gen.synthesizer_model, ""
+    ens = load_ensemble(gen.ensemble_path)
+    route_map = ens.role_route_map()
+    if gen.role_models:
+        explicit = _normalize_role_models(gen.role_models)
+        unknown = sorted(r for r in explicit if r not in ens.roles)
+        if unknown:
+            raise ValueError(
+                f"role_models keys {unknown} not declared in ensemble {ens.name!r} "
+                f"({sorted(ens.roles)})."
+            )
+        route_map.update(explicit)
+    synth_role = gen.synthesizer_role.strip()
+    synth_model = gen.synthesizer_model
+    if synth_role:
+        if synth_role not in ens.roles:
+            raise ValueError(
+                f"synthesizer_role {synth_role!r} is not declared in ensemble {ens.name!r}; "
+                f"declared roles={sorted(ens.roles)}."
+            )
+        synth_model = synth_model or route_map[synth_role]
+    return ens, route_map, synth_model, synth_role
+
+
+def _extract_parent_lineage(out_path: Path) -> list[dict[str, Any]]:
+    """Extract ordered program parent IDs and scores from OpenEvolve checkpoints if present."""
+    programs_dir = out_path / "checkpoints"
+    if not programs_dir.is_dir():
+        return []
+    ckpts = sorted(programs_dir.glob("checkpoint_*"))
+    if not ckpts:
+        return []
+    prog_dir = ckpts[-1] / "programs"
+    if not prog_dir.is_dir():
+        return []
+    entries: list[dict[str, Any]] = []
+    for p in sorted(prog_dir.glob("*.json")):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        metrics = doc.get("metrics") or {}
+        entries.append(
+            {
+                "id": doc.get("id", p.stem),
+                "parent_id": doc.get("parent_id"),
+                "iteration_found": doc.get("iteration_found"),
+                "timestamp": doc.get("timestamp"),
+                "score": metrics.get("combined_score"),
+            }
+        )
+    entries.sort(key=lambda e: (e.get("timestamp") or 0, str(e.get("id") or "")))
+    return entries
+
+
 def build_openevolve_config(
     spec: RunSpec,
     *,
@@ -529,6 +675,8 @@ def build_openevolve_config(
         oe.max_iterations = int(spec.iterations)
     if spec.parallel_evaluations is not None:
         oe.evaluator.parallel_evaluations = int(spec.parallel_evaluations)
+    if spec.seed is not None:
+        oe.random_seed = int(spec.seed)
 
     resolved_base = (
         gen.base_url
@@ -539,10 +687,34 @@ def build_openevolve_config(
     oe.llm.api_base = resolved_base
     oe.llm.api_key = resolved_key
 
+    resolved_ensemble, resolved_role_models, resolved_synth_model, _resolved_synth_role = (
+        _resolve_ensemble_overrides(gen)
+    )
+    if resolved_ensemble is not None:
+        eff_role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = resolved_role_models
+        eff_roles: list[tuple[str, str]] | None = resolved_ensemble.compile_role_prompts()
+        default_model_name = gen.model or (
+            resolved_synth_model or next(iter(resolved_role_models.values()))
+        )
+        eff_swarm_agents = (
+            sum(int(v) for v in (gen.role_counts.values() if isinstance(gen.role_counts, dict) else (c for _, c in gen.role_counts)))
+            if gen.role_counts is not None
+            else (
+                int(gen.swarm_agents)
+                if gen.swarm_agents != len(eff_roles) and gen.swarm_agents != 3
+                else len(eff_roles)
+            )
+        )
+    else:
+        eff_role_models = gen.role_models
+        eff_roles = None
+        default_model_name = gen.model or os.environ.get("EVOSWARM_MODEL", "gpt-4o-mini")
+        eff_swarm_agents = int(gen.swarm_agents)
+
     if not oe.llm.models:
         oe.llm.models = [
             LLMModelConfig(
-                name=gen.model or os.environ.get("EVOSWARM_MODEL", "gpt-4o-mini"),
+                name=default_model_name,
                 api_base=resolved_base,
                 api_key=resolved_key,
                 weight=1.0,
@@ -562,11 +734,13 @@ def build_openevolve_config(
     for m_cfg in oe.llm.models:
         if gen.model:
             m_cfg.name = gen.model
+        elif resolved_ensemble is not None and not gen.model:
+            m_cfg.name = default_model_name
         if gen.base_url or not m_cfg.api_base:
             m_cfg.api_base = resolved_base
         if gen.api_key or not m_cfg.api_key:
             m_cfg.api_key = resolved_key
-        if sandbox_llm_base_url and gen.mode == "vllm":
+        if sandbox_llm_base_url and (gen.mode == "vllm" or gen.manage_proxy):
             m_cfg.api_base = sandbox_llm_base_url
             m_cfg.api_key = "EMPTY"
         m_cfg.init_client = OpenEvolveClientFactory(  # type: ignore[assignment]
@@ -584,12 +758,13 @@ def build_openevolve_config(
             timeout=120.0,
             max_turns=max_turns,
             slot_timeout_s=gen.pi_slot_timeout,
-            swarm_agents=gen.swarm_agents,
-            synthesizer_model=gen.synthesizer_model,
+            swarm_agents=eff_swarm_agents,
+            synthesizer_model=resolved_synth_model,
             synthesizer_base_url=gen.synthesizer_base_url,
             synthesizer_api_key=gen.synthesizer_api_key,
-            role_models=gen.role_models,
+            role_models=eff_role_models,
             role_counts=gen.role_counts,
+            roles=eff_roles,
             select_best=gen.select_best,
             resolved_eval_sandbox=eff_eval_sandbox,
             eval_image=sb.eval_image,
@@ -606,8 +781,8 @@ def build_openevolve_config(
             synthesis_s = synthesizer_timeout_budget_s() if gen.mode == "swarm" else 0.0
             selection_s = (
                 swarm_selection_budget_s(
-                    swarm_agents=gen.swarm_agents,
-                    role_models=gen.role_models,
+                    swarm_agents=eff_swarm_agents,
+                    role_models=eff_role_models,
                     eval_timeout_s=eval_timeout_s,
                     select_best=gen.select_best,
                 )
@@ -724,10 +899,17 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             cleanup=False,
         )
 
+    resolved_ensemble, resolved_role_models, resolved_synth_model, resolved_synth_role = (
+        _resolve_ensemble_overrides(gen)
+    )
+    if gen.manage_proxy and resolved_ensemble is None:
+        raise ValueError("manage_proxy=True requires ensemble_path (wsp-ensemble/v1).")
+
     clean_board_host = sb.board_advertise_host.strip().lower().rstrip(".")
     clean_proxy_host = sb.proxy_advertise_host.strip().lower().rstrip(".")
     use_proxy = (
-        (gen.mode in ("pi", "swarm") and sb.backend in ("local", "docker"))
+        bool(gen.manage_proxy)
+        or (gen.mode in ("pi", "swarm") and sb.backend in ("local", "docker"))
         or (sb.backend == "substrate" and bool(clean_proxy_host))
         or (gen.max_token_budget is not None)
     )
@@ -744,21 +926,59 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
     if gen.msgboard and sb.backend == "substrate" and clean_board_host and desired_board_port == 0:
         desired_board_port = _pick_free_port(exclude=used_ports)
         used_ports.add(desired_board_port)
-    proxy_upstream = (
+    backend_upstream = (
         gen.base_url
         or probe_cfg.llm.api_base
         or os.environ.get("OPENAI_BASE_URL", "http://localhost:8000/v1")
     )
-    proxy_key = gen.api_key or probe_cfg.llm.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
+    backend_key = gen.api_key or probe_cfg.llm.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
     clean_synth_url = gen.synthesizer_base_url.strip()
     effective_synth_key = (
-        gen.synthesizer_api_key or os.environ.get("EVOSWARM_SYNTHESIZER_API_KEY", "") or proxy_key
+        gen.synthesizer_api_key or os.environ.get("EVOSWARM_SYNTHESIZER_API_KEY", "") or backend_key
     )
 
     board_stats: dict[str, int] | None = None
     proxy_stats: dict[str, int] | None = None
+    baseline_preflight: dict[str, Any] | None = None
+    managed_proxy_pid: int | None = None
     t0 = time.monotonic()
     with contextlib.ExitStack() as stack:
+        # Enter ManagedCartridgeProxy FIRST so LIFO ExitStack stops dependents
+        # (HostLLMProxy, board, sandboxes) BEFORE shutting down the cartridge proxy.
+        proxy_upstream = backend_upstream
+        proxy_key = backend_key
+        if gen.manage_proxy:
+            assert resolved_ensemble is not None
+            compiled_proxy_cfg = resolved_ensemble.compile_proxy_config(
+                backends=[
+                    BackendConfig(
+                        url=backend_upstream,
+                        api_key="" if backend_key == "EMPTY" else backend_key,
+                        max_loras=int(gen.proxy_max_loras),
+                        remote_hf_passthrough=bool(gen.proxy_remote_hf_passthrough),
+                    )
+                ],
+                max_loras_per_backend=int(gen.proxy_max_loras),
+                served_base_model=gen.model or resolved_ensemble.base_model.model_id,
+            )
+            managed_proxy = stack.enter_context(
+                ManagedCartridgeProxy(
+                    compiled_proxy_cfg,
+                    cache_dir=gen.proxy_cache_dir,
+                    bases_dir=gen.proxy_bases_dir,
+                    catalog=gen.proxy_catalog,
+                    events_jsonl=str(Path(resolved_events).with_name("cartridge_proxy_events.jsonl"))
+                    if resolved_events
+                    else None,
+                    otel_endpoint=resolved_otlp or None,
+                    startup_timeout_s=float(gen.proxy_startup_timeout_s),
+                )
+            )
+            managed_proxy_pid = managed_proxy.pid
+            # Chain HostLLMProxy -> ManagedCartridgeProxy -> backend; never expose admin creds.
+            proxy_upstream = managed_proxy.proxy_url
+            proxy_key = "EMPTY"
+
         if sb.backend == "substrate":
 
             def _sweep_run() -> None:
@@ -824,6 +1044,35 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             if clean_synth_url:
                 eff_synth_base_url = proxy_obj.url_for("synthesizer")
                 eff_synth_api_key = "EMPTY"
+        if gen.preflight_evaluator:
+            pf_eval: Any = str(eval_path)
+            if effective_eval_sandbox in ("docker", "substrate"):
+                pf_eval = SandboxedEvaluator(
+                    evaluator_path=str(eval_path),
+                    backend=effective_eval_sandbox,
+                    program_filename=prog_path.name,
+                    image=sb.eval_image,
+                    atespace=sb.atespace,
+                    timeout_s=eval_timeout_s,
+                    feature_dimensions=tuple(probe_cfg.database.feature_dimensions or ()),
+                    run_id=resolved_run_id,
+                    events_jsonl=resolved_events,
+                    otlp_endpoint=resolved_otlp,
+                    service_name=resolved_service,
+                    eval_phase="preflight",
+                )
+            elif resolved_events or resolved_otlp:
+                pf_eval = _LocalTelemetryEvaluator(
+                    evaluator_path=str(eval_path),
+                    timeout_s=eval_timeout_s,
+                    run_id=resolved_run_id,
+                    events_jsonl=resolved_events,
+                    otlp_endpoint=resolved_otlp,
+                    service_name=resolved_service,
+                    program_filename=prog_path.name,
+                    eval_phase="preflight",
+                )
+            baseline_preflight = run_baseline_preflight(pf_eval, prog_path)
         oe_cfg, result = _run_with_services(
             endpoint, proxy_url, eff_synth_base_url, eff_synth_api_key
         )
@@ -880,35 +1129,52 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
         "openevolve_tokens": openevolve_tokens,
     }
 
-    norm_role_models = _normalize_role_models(gen.role_models)
+    norm_role_models = resolved_role_models
+    parent_lineage = _extract_parent_lineage(out_path)
     summary: dict[str, Any] = {
         "program": str(prog_path),
         "evaluator": str(eval_path),
+        "run_id": resolved_run_id,
         "mode": gen.mode,
         "sandbox": sb.backend,
         "eval_sandbox": effective_eval_sandbox,
         "model": oe_cfg.llm.models[0].name if oe_cfg.llm.models else "",
         "iterations": oe_cfg.max_iterations,
         "msgboard": bool(gen.msgboard),
+        "managed_proxy": bool(gen.manage_proxy),
         "best_score": float(result.best_score),
         "best_metrics": dict(result.metrics or {}),
         "best_artifacts": _decode_artifacts(result.best_program),
         "wall_seconds": wall_s,
         "out_dir": str(out_path),
         "token_accounting": token_accounting,
+        "parent_lineage": parent_lineage,
         **totals,
     }
+    if managed_proxy_pid is not None:
+        summary["managed_proxy_pid"] = managed_proxy_pid
+    if baseline_preflight is not None:
+        summary["baseline_preflight"] = baseline_preflight
+    if resolved_ensemble is not None:
+        summary["ensemble_name"] = resolved_ensemble.name
+        summary["ensemble_sha256"] = resolved_ensemble.canonical_sha256()
+        summary["ensemble_frozen_roles"] = resolved_ensemble.frozen_roles()
+        summary["ensemble_mutable_roles"] = resolved_ensemble.mutable_roles()
+    if spec.seed is not None:
+        summary["seed"] = int(spec.seed)
+    if resolved_synth_role:
+        summary["synthesizer_role"] = resolved_synth_role
     if board_stats is not None:
         summary["msgboard_stats"] = board_stats
     if proxy_stats is not None:
         summary["proxy_stats"] = proxy_stats
     if norm_role_models:
         summary["role_models"] = norm_role_models
-    if gen.synthesizer_model:
-        summary["synthesizer_model"] = gen.synthesizer_model
-    (out_path / "summary.json").write_text(
-        json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
-    )
+    if resolved_synth_model:
+        summary["synthesizer_model"] = resolved_synth_model
+    summary_json = json.dumps(summary, indent=2, sort_keys=True)
+    (out_path / "summary.json").write_text(summary_json, encoding="utf-8")
+    (out_path / "run_summary.json").write_text(summary_json, encoding="utf-8")
     return summary
 
 
@@ -923,6 +1189,7 @@ __all__ = [
     "build_openevolve_config",
     "extract_usage_totals",
     "resolve_eval_sandbox",
+    "run_baseline_preflight",
     "run_evolve",
     "swarm_selection_budget_s",
     "synthesizer_timeout_budget_s",

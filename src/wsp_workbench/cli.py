@@ -504,6 +504,27 @@ def serve_proxy_cmd(
             help="Allow non-loopback --admin-host inside isolated networks (requires --admin-token).",
         ),
     ] = False,
+    require_admin_token: Annotated[
+        bool,
+        typer.Option(
+            "--require-admin-token",
+            help="Require a non-empty admin bearer token even when bound to loopback.",
+        ),
+    ] = False,
+    ready_file: Annotated[
+        str,
+        typer.Option(
+            "--ready-file",
+            help="Optional path to atomically write bound listener URLs JSON once serving.",
+        ),
+    ] = "",
+    parent_pid: Annotated[
+        int,
+        typer.Option(
+            "--parent-pid",
+            help="Optional parent PID to monitor; exits cleanly if parent dies or stdin closes.",
+        ),
+    ] = 0,
     allow_local_root: Annotated[
         list[str] | None,
         typer.Option(
@@ -560,6 +581,44 @@ def serve_proxy_cmd(
         signal.signal(signal.SIGINT, _handle_stop)
         signal.signal(signal.SIGTERM, _handle_stop)
 
+        def _start_parent_watchdog(expected_pid: int) -> None:
+            def _pid_alive(pid: int) -> bool:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return False
+                except PermissionError:
+                    return True
+                return True
+
+            def _watch_pid() -> None:
+                while not stop_event.is_set():
+                    if os.getppid() != expected_pid or not _pid_alive(expected_pid):
+                        stop_event.set()
+                        return
+                    stop_event.wait(0.2)
+
+            def _watch_stdin() -> None:
+                try:
+                    while not stop_event.is_set():
+                        chunk = sys.stdin.buffer.read(1)
+                        if not chunk:
+                            stop_event.set()
+                            return
+                except (OSError, ValueError):
+                    stop_event.set()
+
+            threading.Thread(
+                target=_watch_pid, name="wsp-proxy-parent-watchdog", daemon=True
+            ).start()
+            if not sys.stdin.closed and not sys.stdin.isatty():
+                threading.Thread(
+                    target=_watch_stdin, name="wsp-proxy-stdin-watchdog", daemon=True
+                ).start()
+
+        if parent_pid > 0:
+            _start_parent_watchdog(int(parent_pid))
+
         with CartridgeProxyServer(
             cfg,
             resolver,
@@ -569,9 +628,26 @@ def serve_proxy_cmd(
             admin_port=admin_port,
             admin_token=token,
             allow_remote_admin=allow_remote_admin,
+            require_admin_token=require_admin_token,
             events_jsonl=events_jsonl.strip() or None,
             otel_endpoint=otel_endpoint.strip() or None,
         ) as srv:
+            if ready_file.strip():
+                rf = Path(ready_file.strip())
+                rf.parent.mkdir(parents=True, exist_ok=True)
+                tmp_rf = rf.with_name(f".{rf.name}.{os.getpid()}.tmp")
+                tmp_rf.write_text(
+                    json.dumps(
+                        {
+                            "proxy_url": srv.url,
+                            "admin_url": srv.admin_url,
+                            "pid": os.getpid(),
+                        }
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                os.replace(tmp_rf, rf)
             typer.echo(f"wsp serve proxy listening on {srv.url} (admin: {srv.admin_url})")
             stop_event.wait()
     except Exception as exc:
@@ -650,6 +726,41 @@ def evolve_cmd(
             help="Explicit role replication `role=count` (repeatable; total must equal --swarm-agents).",
         ),
     ] = None,
+    ensemble: Annotated[
+        Path | None,
+        typer.Option(
+            "--ensemble",
+            help="Optional wsp-ensemble/v1 YAML/JSON squad manifest.",
+        ),
+    ] = None,
+    manage_proxy: Annotated[
+        bool,
+        typer.Option(
+            "--manage-proxy/--no-manage-proxy",
+            help="Spawn a managed separate wsp serve proxy child subprocess (ADR-0002).",
+        ),
+    ] = False,
+    proxy_remote_hf_passthrough: Annotated[
+        bool,
+        typer.Option(
+            "--proxy-remote-hf-passthrough/--no-proxy-remote-hf-passthrough",
+            help="Pass hf:// adapter URIs directly to remote vLLM backends in managed proxy mode.",
+        ),
+    ] = False,
+    synthesizer_role: Annotated[
+        str,
+        typer.Option(
+            "--synthesizer-role",
+            help="Optional Ensemble role name designated as OpenEvolve synthesizer.",
+        ),
+    ] = "",
+    preflight_evaluator: Annotated[
+        bool,
+        typer.Option(
+            "--preflight-evaluator/--no-preflight-evaluator",
+            help="Run untouched initial_program once on target backend before evolution.",
+        ),
+    ] = True,
     select_best: Annotated[
         bool,
         typer.Option(
@@ -747,6 +858,11 @@ def evolve_cmd(
                 verify_cmd=verify_cmd,
                 msgboard=msgboard,
                 max_token_budget=max_token_budget,
+                ensemble_path=ensemble,
+                manage_proxy=manage_proxy,
+                proxy_remote_hf_passthrough=proxy_remote_hf_passthrough,
+                synthesizer_role=synthesizer_role,
+                preflight_evaluator=preflight_evaluator,
             ),
             telemetry=TelemetrySpec(run_id=run_id),
         )

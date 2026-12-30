@@ -1,0 +1,306 @@
+"""Offline unit tests for `experiments/run_ensemble_eval.py`."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import run_ensemble_eval as ree  # noqa: E402
+
+
+def test_verify_parity_fixtures_enforces_invalid_agreement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ev = tmp_path / "evaluator.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+    valid = tmp_path / "valid.py"
+    valid.write_text("x = 1\n", encoding="utf-8")
+    invalid = tmp_path / "invalid.py"
+    invalid.write_text("def bad(:\n", encoding="utf-8")
+
+    # 1. Both pass valid + both fail invalid with equal penalty -> PASS
+    def _agree(program_path: Path, evaluator_path: Path, **kw: Any) -> dict[str, Any]:
+        del evaluator_path, kw
+        if "invalid" in program_path.name:
+            return {
+                "local_score": -1e9,
+                "remote_score": -1e9,
+                "local_failed": True,
+                "remote_failed": True,
+                "delta": 0.0,
+                "passed": False,
+            }
+        return {
+            "local_score": 1.0,
+            "remote_score": 1.0,
+            "local_failed": False,
+            "remote_failed": False,
+            "delta": 0.0,
+            "passed": True,
+        }
+
+    monkeypatch.setattr("wsp_workbench.evolution.evaluators.sandboxed.check_evaluator_parity", _agree)
+    res_ok = ree.verify_parity_fixtures(
+        evaluator_path=ev, valid_program=valid, invalid_program=invalid, backend="docker"
+    )
+    assert res_ok["passed"] is True
+    assert res_ok["invalid"]["agreement_ok"] is True
+
+    # 2. Invalid disagrees (local failed, remote did NOT fail) -> FAIL
+    def _disagree_flag(program_path: Path, evaluator_path: Path, **kw: Any) -> dict[str, Any]:
+        del evaluator_path, kw
+        if "invalid" in program_path.name:
+            return {
+                "local_score": 0.0,
+                "remote_score": 0.0,
+                "local_failed": True,
+                "remote_failed": False,
+                "delta": 0.0,
+                "passed": False,
+            }
+        return {
+            "local_score": 1.0,
+            "remote_score": 1.0,
+            "local_failed": False,
+            "remote_failed": False,
+            "delta": 0.0,
+            "passed": True,
+        }
+
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.evaluators.sandboxed.check_evaluator_parity", _disagree_flag
+    )
+    res_bad = ree.verify_parity_fixtures(
+        evaluator_path=ev, valid_program=valid, invalid_program=invalid, backend="docker"
+    )
+    assert res_bad["passed"] is False
+    assert res_bad["invalid"]["agreement_ok"] is False
+
+    # 3. Invalid both fail but score delta exceeds tolerance -> FAIL
+    def _disagree_score(program_path: Path, evaluator_path: Path, **kw: Any) -> dict[str, Any]:
+        del evaluator_path, kw
+        if "invalid" in program_path.name:
+            return {
+                "local_score": -1e9,
+                "remote_score": 0.0,
+                "local_failed": True,
+                "remote_failed": True,
+                "delta": 1e9,
+                "passed": False,
+            }
+        return {
+            "local_score": 1.0,
+            "remote_score": 1.0,
+            "local_failed": False,
+            "remote_failed": False,
+            "delta": 0.0,
+            "passed": True,
+        }
+
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.evaluators.sandboxed.check_evaluator_parity", _disagree_score
+    )
+    res_bad2 = ree.verify_parity_fixtures(
+        evaluator_path=ev, valid_program=valid, invalid_program=invalid, backend="docker"
+    )
+    assert res_bad2["passed"] is False
+    assert res_bad2["invalid"]["agreement_ok"] is False
+
+
+def test_run_ensemble_eval_rejects_local_backend_when_remote_parity_required(
+    tmp_path: Path,
+) -> None:
+    from wsp_workbench.serving.ensemble import EnsembleRoleSpec, EnsembleSpec, save_ensemble
+    from wsp_workbench.weights.schema import BaseModelSpec
+
+    ens_path = tmp_path / "ensemble.yaml"
+    save_ensemble(
+        EnsembleSpec(
+            name="tiny",
+            base_model=BaseModelSpec(model_id="base-m", arch="qwen3", num_layers=2),
+            roles={
+                "orch": EnsembleRoleSpec(
+                    adapter_id="hf://org/orch",
+                    summary="o",
+                    use_for=["plan"],
+                    avoid_for=["code"],
+                    budget_share=1.0,
+                )
+            },
+        ),
+        ens_path,
+    )
+    prog = tmp_path / "p.py"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="require_remote_parity=True"):
+        ree.run_ensemble_eval(
+            ensemble_path=ens_path,
+            initial_program=prog,
+            evaluator=ev,
+            out_dir=tmp_path / "out",
+            model_revision="rev-1",
+            image_digest="sha256:x",
+            sandbox="local",
+            eval_sandbox="none",
+            require_remote_parity=True,
+            allow_dirty=True,
+        )
+
+
+def test_remote_benchmark_auto_runs_valid_parity_and_tracks_provenance_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+
+    from wsp_workbench.serving.ensemble import EnsembleRoleSpec, EnsembleSpec, save_ensemble
+    from wsp_workbench.weights.schema import BaseModelSpec
+
+    ens_path = tmp_path / "ensemble.yaml"
+    save_ensemble(
+        EnsembleSpec(
+            name="tiny",
+            base_model=BaseModelSpec(model_id="base-m", arch="qwen3", num_layers=2),
+            roles={
+                "orch": EnsembleRoleSpec(
+                    adapter_id="hf://org/orch",
+                    summary="o",
+                    use_for=["plan"],
+                    avoid_for=["code"],
+                    budget_share=1.0,
+                )
+            },
+        ),
+        ens_path,
+    )
+    prog = tmp_path / "p.py"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(yaml.safe_dump({"max_iterations": 1}), encoding="utf-8")
+
+    # 1. Remote eval_sandbox="docker" MUST automatically run valid-fixture parity (even without flag).
+    parity_calls: list[str] = []
+
+    def _fail_parity(program_path: Path, evaluator_path: Path, **kw: Any) -> dict[str, Any]:
+        del evaluator_path, kw
+        parity_calls.append(program_path.name)
+        return {
+            "local_score": 1.0,
+            "remote_score": 0.0,
+            "local_failed": False,
+            "remote_failed": False,
+            "delta": 1.0,
+            "passed": False,
+        }
+
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.evaluators.sandboxed.check_evaluator_parity", _fail_parity
+    )
+    with pytest.raises(RuntimeError, match="Remote evaluator parity check failed"):
+        ree.run_ensemble_eval(
+            ensemble_path=ens_path,
+            initial_program=prog,
+            evaluator=ev,
+            config_path=cfg,
+            out_dir=tmp_path / "remote_out",
+            model_revision="rev-1",
+            image_digest="sha256:x",
+            sandbox="docker",
+            eval_sandbox="docker",
+            allow_dirty=True,
+        )
+    assert parity_calls == ["p.py"]
+
+    # 2. Seed is forwarded into run_evolve and EVERY material config drift fails resume.
+    seen_seeds: list[int | None] = []
+
+    def _fake_run_evolve(spec: Any) -> dict[str, Any]:
+        seen_seeds.append(spec.seed)
+        return {"best_score": 1.0, "seed": spec.seed}
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolve", _fake_run_evolve)
+    out_dir = tmp_path / "drift_out"
+    base_kwargs: dict[str, Any] = {
+        "ensemble_path": ens_path,
+        "initial_program": prog,
+        "evaluator": ev,
+        "config_path": cfg,
+        "out_dir": out_dir,
+        "model_revision": "rev-1",
+        "image_digest": "sha256:x",
+        "seed": 77,
+        "sandbox": "local",
+        "eval_sandbox": "none",
+        "msgboard": False,
+        "proxy_remote_hf_passthrough": False,
+        "eval_image": "python:3.12-slim",
+        "allow_dirty": True,
+    }
+    res = ree.run_ensemble_eval(**base_kwargs)
+    assert seen_seeds == [77]
+    assert res["run_summary"]["seed"] == 77
+
+    # Resume rejection for msgboard, proxy_remote_hf_passthrough, eval_image, seed, base_url, and config file content.
+    for key, val in (
+        ("msgboard", True),
+        ("proxy_remote_hf_passthrough", True),
+        ("eval_image", "python:3.13-slim"),
+        ("seed", 88),
+        ("base_url", "http://other-backend.local:8000/v1"),
+    ):
+        with pytest.raises((RuntimeError, ValueError)):
+            ree.run_ensemble_eval(**{**base_kwargs, key: val})
+
+    # Malformed or non-HTTP(S) endpoints MUST fail closed before creating manifest.json (no echo or traceback leak).
+    import traceback
+
+    with pytest.raises(ValueError, match="Invalid backend URL"):
+        ree._sanitize_backend_endpoint("")
+    for idx, bad_url in enumerate(
+        (
+            "//user:dummy@example.invalid/v1",
+            "user:dummy@example.invalid/v1",
+            "ftp://user:dummy@example.invalid/v1",
+            "http://user:dummy@example.invalid:badport/v1",
+            "https://user:dummy@example.invalid\uff1a443/v1",
+        )
+    ):
+        bad_out = tmp_path / f"bad_url_{idx}"
+        with pytest.raises(ValueError, match="Invalid backend URL") as exc_info:
+            ree.run_ensemble_eval(**{**base_kwargs, "out_dir": bad_out, "base_url": bad_url})
+        formatted_tb = "".join(
+            traceback.format_exception(exc_info.type, exc_info.value, exc_info.tb)
+        )
+        assert "dummy" not in str(exc_info.value)
+        assert "dummy" not in formatted_tb
+        assert not (bad_out / "manifest.json").exists()
+
+    # Sanitized backend endpoint strips credentials/query/fragment before recording in manifest.
+    cred_out = tmp_path / "cred_out"
+    cred_res = ree.run_ensemble_eval(
+        **{
+            **base_kwargs,
+            "out_dir": cred_out,
+            "base_url": "https://user:supersecret@api.example.com:8443/v1?token=leak#frag",
+        }
+    )
+    manifest_text = (cred_out / "manifest.json").read_text(encoding="utf-8")
+    assert "supersecret" not in manifest_text
+    assert "token=leak" not in manifest_text
+    assert "frag" not in manifest_text
+    assert cred_res["manifest"]["config"]["backend_endpoint"] == "https://api.example.com:8443/v1"
+
+    cfg.write_text(yaml.safe_dump({"max_iterations": 2}), encoding="utf-8")
+    with pytest.raises((RuntimeError, ValueError)):
+        ree.run_ensemble_eval(**base_kwargs)

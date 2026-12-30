@@ -453,7 +453,12 @@ def test_run_evolve_propagates_bound_evaluator_into_swarm_llm(
             evaluator=ev,
             out_dir=tmp_path / "out-docker",
             sandbox=SandboxSpec(backend="docker", eval_sandbox="docker"),
-            generator=GeneratorSpec(mode="swarm", model="m-test", base_url="http://127.0.0.1:9/v1"),
+            generator=GeneratorSpec(
+                mode="swarm",
+                model="m-test",
+                base_url="http://127.0.0.1:9/v1",
+                preflight_evaluator=False,
+            ),
             telemetry=TelemetrySpec(
                 run_id="r-docker-tel",
                 events_jsonl=events_path,
@@ -483,7 +488,12 @@ def test_run_evolve_propagates_bound_evaluator_into_swarm_llm(
             evaluator=ev,
             out_dir=tmp_path / "out-local",
             sandbox=SandboxSpec(backend="local", eval_sandbox="none"),
-            generator=GeneratorSpec(mode="swarm", model="m-test", base_url="http://127.0.0.1:9/v1"),
+            generator=GeneratorSpec(
+                mode="swarm",
+                model="m-test",
+                base_url="http://127.0.0.1:9/v1",
+                preflight_evaluator=False,
+            ),
             telemetry=TelemetrySpec(
                 run_id="r-local-tel",
                 events_jsonl=events_path,

@@ -197,7 +197,10 @@ class SwarmLLM(LLMInterface):
         self.eval_image = eval_image
         self.atespace = atespace
         self.select_best = bool(select_best)
-        self.swarm_agents = max(2, int(swarm_agents))
+        raw_agents = int(swarm_agents)
+        if raw_agents < 1:
+            raise ValueError(f"swarm_agents must be >= 1, got {raw_agents}.")
+        self.swarm_agents = raw_agents if roles else max(2, raw_agents)
         self.roles = resolve_swarm_roles(roles, self.role_models)
         self.role_counts = (
             {k.strip(): int(v) for k, v in role_counts.items()}
