@@ -1469,3 +1469,293 @@ def test_checkpoint_missing_or_invalid_last_iteration_rejected_before_promotion(
     assert reloaded.checkpoint_path == ckpt2
     assert reloaded.iterations_completed == 2
     assert len(reloaded.segments) == 1
+
+
+def test_post_drain_proxy_stats_captures_delayed_in_flight_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Usage finalized during `HostLLMProxy.__exit__` drain must be committed to `RunSession`."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import httpx
+
+    from wsp_workbench.evolution import runner as runner_mod
+    from wsp_workbench.evolution.auth_proxy import HostLLMProxy
+
+    prog, ev, cfg = _make_task_files(tmp_path)
+    session_dir = tmp_path / "post_drain_sess"
+    upstream_entered = threading.Event()
+    release_upstream = threading.Event()
+    client_errors: list[BaseException] = []
+    client_statuses: list[int] = []
+    client_thread_box: list[threading.Thread] = []
+    pre_drain_totals: list[int] = []
+
+    class _DelayedUpstream(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            upstream_entered.set()
+            assert release_upstream.wait(timeout=5.0), "test gate was never released"
+            body = json.dumps(
+                {
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 40, "completion_tokens": 25, "total_tokens": 65},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    class _ReleaseOnDrainProxy(HostLLMProxy):
+        def __exit__(self, *exc: object) -> None:
+            # Capture pre-drain stats before shutting down the server thread.
+            pre_drain_totals.append(self.stats()["total_tokens"])
+            real_thread = self._thread
+            if real_thread is not None:
+
+                class _ThreadJoinHook:
+                    def join(self, timeout: float | None = None) -> None:
+                        real_thread.join(timeout=timeout)
+                        assert not real_thread.is_alive(), "serve_forever thread did not stop"
+                        # Release the blocked upstream ONLY after serve_forever has exited
+                        # so completion strictly happens during the in-flight drain phase.
+                        release_upstream.set()
+
+                self._thread = _ThreadJoinHook()  # type: ignore[assignment]
+            super().__exit__(*exc)
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _DelayedUpstream)
+    u_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    u_thread.start()
+
+    def _fake_run(**kwargs: Any) -> SimpleNamespace:
+        api_base = str(kwargs["config"].llm.models[0].api_base).rstrip("/")
+
+        def _send_request() -> None:
+            try:
+                resp = httpx.post(
+                    f"{api_base}/chat/completions",
+                    json={"model": "stub-model", "messages": [{"role": "user", "content": "hi"}]},
+                    timeout=10.0,
+                )
+                client_statuses.append(resp.status_code)
+            except BaseException as exc:  # pragma: no cover - asserted empty below
+                client_errors.append(exc)
+
+        t = threading.Thread(target=_send_request, daemon=True)
+        client_thread_box.append(t)
+        t.start()
+        assert upstream_entered.wait(timeout=5.0), "in-flight request never reached upstream"
+        # Write a checkpoint with zero reported usage so committed tokens must come from proxy_stats.
+        _write_valid_checkpoint(
+            Path(kwargs["output_dir"]), 2, prompt_tokens=0, completion_tokens=0
+        )
+        return SimpleNamespace(
+            best_score=1.0,
+            metrics={"combined_score": 1.0},
+            best_program=SimpleNamespace(artifacts_json="{}"),
+        )
+
+    monkeypatch.setattr(runner_mod, "HostLLMProxy", _ReleaseOnDrainProxy)
+    monkeypatch.setattr(runner_mod, "run_evolution", _fake_run)
+    monkeypatch.setattr(
+        runner_mod,
+        "git_provenance",
+        lambda _dir=None: GitProvenance(git_sha=_DUMMY_GIT_1, dirty=False),
+    )
+
+    try:
+        summary = run_evolve(
+            RunSpec(
+                initial_program=prog,
+                evaluator=ev,
+                config_path=cfg,
+                iterations=2,
+                seed=7,
+                session_dir=session_dir,
+                generator=GeneratorSpec(
+                    mode="vllm",
+                    model="stub-model",
+                    base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+                    api_key="EMPTY",
+                    max_token_budget=500,
+                ),
+            )
+        )
+        for t in client_thread_box:
+            t.join(timeout=5.0)
+            assert not t.is_alive()
+    finally:
+        release_upstream.set()
+        for t in client_thread_box:
+            t.join(timeout=5.0)
+        upstream.shutdown()
+        upstream.server_close()
+        u_thread.join(timeout=5.0)
+
+    assert not client_errors
+    assert client_statuses == [200]
+    assert pre_drain_totals == [0]
+    assert summary["proxy_stats"]["requests"] == 1
+    assert summary["proxy_stats"]["prompt_tokens"] == 40
+    assert summary["proxy_stats"]["completion_tokens"] == 25
+    assert summary["proxy_stats"]["total_tokens"] == 65
+    assert summary["total_tokens"] == 65
+    assert summary["token_accounting"]["source"] == TOKEN_SOURCE_PROXY
+    assert summary["segment_usage_delta"] == {
+        "prompt_tokens": 40,
+        "completion_tokens": 25,
+        "total_tokens": 65,
+    }
+    assert summary["budget_spent_tokens"] == 65
+
+    reloaded = RunSession.load(session_dir)
+    assert reloaded.budget_spent_tokens == 65
+    assert reloaded.usage_totals == {
+        "prompt_tokens": 40,
+        "completion_tokens": 25,
+        "total_tokens": 65,
+    }
+    assert reloaded.segments[0]["usage_delta"] == {
+        "prompt_tokens": 40,
+        "completion_tokens": 25,
+        "total_tokens": 65,
+    }
+    assert reloaded.segments[0]["budget_spent_tokens"] == 65
+
+
+def test_drain_timeout_fails_closed_without_committing_session_segment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A handler stalled past `drain_timeout_s` must raise `TimeoutError` and skip commit."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import httpx
+
+    from wsp_workbench.evolution import runner as runner_mod
+    from wsp_workbench.evolution.auth_proxy import HostLLMProxy
+
+    prog, ev, cfg = _make_task_files(tmp_path)
+    session_dir = tmp_path / "drain_timeout_sess"
+    upstream_entered = threading.Event()
+    release_upstream = threading.Event()
+    client_thread_box: list[threading.Thread] = []
+    proxy_box: list[HostLLMProxy] = []
+
+    class _StalledUpstream(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            upstream_entered.set()
+            assert release_upstream.wait(timeout=5.0), "test gate was never released"
+            body = json.dumps(
+                {
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    class _ShortDrainProxy(HostLLMProxy):
+        def __init__(self, **kwargs: Any) -> None:
+            kwargs["drain_timeout_s"] = 0.15
+            super().__init__(**kwargs)
+            proxy_box.append(self)
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _StalledUpstream)
+    u_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    u_thread.start()
+
+    def _fake_run(**kwargs: Any) -> SimpleNamespace:
+        api_base = str(kwargs["config"].llm.models[0].api_base).rstrip("/")
+
+        def _send_request() -> None:
+            try:
+                httpx.post(
+                    f"{api_base}/chat/completions",
+                    json={"model": "stub-model", "messages": [{"role": "user", "content": "hi"}]},
+                    timeout=10.0,
+                )
+            except httpx.HTTPError:
+                return
+
+        t = threading.Thread(target=_send_request, daemon=True)
+        client_thread_box.append(t)
+        t.start()
+        assert upstream_entered.wait(timeout=5.0), "in-flight request never reached upstream"
+        # Write a valid checkpoint on disk; drain timeout must prevent committing it.
+        _write_valid_checkpoint(
+            Path(kwargs["output_dir"]), 2, prompt_tokens=10, completion_tokens=5
+        )
+        return SimpleNamespace(
+            best_score=1.0,
+            metrics={"combined_score": 1.0},
+            best_program=SimpleNamespace(artifacts_json="{}"),
+        )
+
+    monkeypatch.setattr(runner_mod, "HostLLMProxy", _ShortDrainProxy)
+    monkeypatch.setattr(runner_mod, "run_evolution", _fake_run)
+    monkeypatch.setattr(
+        runner_mod,
+        "git_provenance",
+        lambda _dir=None: GitProvenance(git_sha=_DUMMY_GIT_1, dirty=False),
+    )
+
+    try:
+        with pytest.raises(TimeoutError, match=r"timed out with 1 in-flight"):
+            run_evolve(
+                RunSpec(
+                    initial_program=prog,
+                    evaluator=ev,
+                    config_path=cfg,
+                    iterations=2,
+                    seed=7,
+                    session_dir=session_dir,
+                    generator=GeneratorSpec(
+                        mode="vllm",
+                        model="stub-model",
+                        base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+                        api_key="EMPTY",
+                        max_token_budget=500,
+                    ),
+                )
+            )
+    finally:
+        release_upstream.set()
+        for t in client_thread_box:
+            t.join(timeout=5.0)
+        for p in proxy_box:
+            with p._in_flight_cond:
+                p._in_flight_cond.wait_for(lambda p=p: p._in_flight == 0, timeout=5.0)
+        upstream.shutdown()
+        upstream.server_close()
+        u_thread.join(timeout=5.0)
+
+    # No segment or summary should have been committed, and SessionLock must be released.
+    reloaded = RunSession.load(session_dir)
+    assert reloaded.segments == []
+    assert reloaded.checkpoint_path is None
+    assert reloaded.iterations_completed == 0
+    assert reloaded.budget_spent_tokens == 0
+    assert reloaded.usage_totals == {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+    }
+    assert not (session_dir / "summary.json").exists()
+    assert not (session_dir / "run_summary.json").exists()
+    with SessionLock(session_dir):
+        pass

@@ -287,9 +287,7 @@ When `--out-dir` is also supplied alongside `--resume`, it must resolve to the s
 
 ### Shutdown Ordering & Fail-Closed Proxy Drain
 
-`wsp evolve` runs managed services (`ManagedCartridgeProxy`, `HostLLMProxy`, message board, sandboxes) inside an inner `contextlib.ExitStack` inside the outer `SessionLock` context so proxies stop and flush telemetry to `events.jsonl` **before** summarizing trace JSONL and calling `commit_segment()`.
-
-> **Known ordering limitation:** `proxy_obj.stats()` is currently snapshotted **before** `service_stack.close()` drains in-flight `HostLLMProxy` handlers (`src/wsp_workbench/evolution/runner.py`). Usage finalized by late handlers still draining during shutdown can therefore be absent from the committed `budget_spent_tokens` debit even when drain succeeds. Moving the snapshot after drain (with a delayed-handler regression test) is tracked as follow-up.
+`wsp evolve` runs managed services (`ManagedCartridgeProxy`, `HostLLMProxy`, message board, sandboxes) inside an inner `contextlib.ExitStack` inside the outer `SessionLock` context so proxies stop and flush telemetry to `events.jsonl` **before** summarizing trace JSONL and calling `commit_segment()`. `board_stats = endpoint.stats()` is snapshotted while `EvoSwarmBoard`'s HTTP server is still running (it queries the board over HTTP), whereas `proxy_stats = proxy_obj.stats()` is snapshotted strictly **after** `service_stack.close()` drains in-flight `HostLLMProxy` handlers so late-finishing requests are included in `total_tokens`, `usage_delta`, and `budget_spent_tokens` (and a drain `TimeoutError` skips snapshotting and segment commit).
 
 During shutdown, `HostLLMProxy.__exit__()` closes its listening socket, joins its in-process server thread (timeout `5s`), and waits up to `drain_timeout_s` (default `10.0s`) for in-flight request handlers to finish. If handlers remain active when the deadline expires, it raises `TimeoutError` rather than silently abandoning in-flight requests.
 
