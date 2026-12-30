@@ -1515,6 +1515,7 @@ class CartridgeProxyServer:
         admin_port: int = 8082,
         admin_token: str = "",
         allow_remote_admin: bool = False,
+        require_admin_token: bool = False,
         reconcile_on_start: bool = True,
         telemetry: TelemetryExporter | None = None,
         events_jsonl: Path | str | None = None,
@@ -1529,6 +1530,10 @@ class CartridgeProxyServer:
         if allow_remote_admin and not _is_loopback_host(admin_host) and not admin_token.strip():
             raise ValueError(
                 "Binding admin server to a non-loopback host requires a non-empty admin_token."
+            )
+        if require_admin_token and not admin_token.strip():
+            raise ValueError(
+                "require_admin_token=True requires a non-empty admin_token even on loopback."
             )
         self.config = config
         self.resolver = resolver

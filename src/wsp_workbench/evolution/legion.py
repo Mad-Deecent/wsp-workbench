@@ -278,3 +278,102 @@ def read_legion_results(output_dir: Path | str) -> dict[str, Any]:
                 pass
     summary["files"] = sorted(str(p.relative_to(root)) for p in root.iterdir())[:30]
     return summary
+
+
+def compile_ensemble_to_legion_spec(
+    ensemble: Any,
+    *,
+    task: str,
+    proxy_url: str,
+    backend: LegionBackend = "docker",
+    tier: Tier = "standard",
+    api_key_env: str = "OPENAI_API_KEY",
+    thinking: bool = False,
+    task_repo: str = "HuggingFaceSwarms/smallmath",
+    task_selector: str = "example-task",
+    role_counts: dict[str, int] | None = None,
+) -> str:
+    """Compile a `wsp-ensemble/v1` squad manifest to a peer-only Legion `spec.yaml`.
+
+    Preserves Legion's peer-only collaboration (zero `synthesizer` injected) and
+    routes each role through the shared `role/<name>` endpoints served by
+    `wsp serve proxy`.
+    """
+    preset = _TIER_PRESETS[tier]
+    route_map = ensemble.role_route_map()
+    if role_counts is not None:
+        unknown = sorted(k for k in role_counts if k not in route_map)
+        if unknown:
+            raise ValueError(
+                f"Unknown role_counts keys {unknown} not in ensemble {ensemble.name!r} "
+                f"({sorted(route_map)})."
+            )
+    roles_block: dict[str, dict[str, Any]] = {}
+    total_agents = 0
+    for role_name, route_name in route_map.items():
+        count = int((role_counts or {}).get(role_name, 1))
+        if count < 1:
+            raise ValueError(f"role_counts[{role_name!r}] must be >= 1, got {count}.")
+        total_agents += count
+        roles_block[role_name] = {
+            "count": count,
+            "model": route_name,
+        }
+    first_route = next(iter(route_map.values()))
+    doc: dict[str, Any] = {
+        "name": _slug(f"{ensemble.name}-{task}", fallback=ensemble.name),
+        "compute": {"kind": "local"},
+        "harness": "pi",
+        "model": first_route,
+        "naming": "consecutive-id",
+        "inference": {
+            "urls": proxy_url.rstrip("/"),
+            "api_key_env": api_key_env,
+            "reasoning_effort": "medium" if thinking else "off",
+        },
+        "task": {"repo": task_repo, "selector": task_selector or "example-task"},
+        "agents": {"roles": roles_block},
+        "resources": {
+            "message_board": {
+                "channels": ["general"],
+                "wake": ["mention", "thread", "channel"],
+                "rules": {
+                    "max_len": 4000,
+                    "min_post_gap": "5s",
+                    "max_posts": 60,
+                    "max_channels": 1,
+                },
+            }
+        },
+        "tools": ["message_board.post", "message_board.read", "message_board.wait"],
+        "environment": {"backend": backend},
+        "workers": {
+            "agents_per_worker": max(1, total_agents),
+            "turn_timeout": preset["turn_timeout"],
+        },
+        "loop": {
+            "prompt": (
+                f"Goal: {task}. Read the board first, collaborate according to your role "
+                "contract, verify every claim with code, and stop when done."
+            ),
+            "every": "24h",
+            "notices": True,
+            "on": ["message_board.channel", "message_board.mention", "message_board.thread"],
+            "while": {
+                "until": preset["until"],
+                "until_from": "first_turn",
+                "quiet": "45s",
+                "max_rounds": 100,
+                "agent_output_tokens": preset["agent_output_tokens"],
+            },
+        },
+        "limits": {
+            "run_timeout_seconds": preset["run_timeout_seconds"],
+            "agent_max_turns": preset["agent_max_turns"],
+        },
+    }
+    header = (
+        f"# Compiled from wsp-ensemble/v1 '{ensemble.name}' (sha256={ensemble.canonical_sha256()[:12]}).\n"
+        "# Peer-only collaboration (no synthesizer injected).\n"
+    )
+    return header + yaml.safe_dump(doc, sort_keys=False)
