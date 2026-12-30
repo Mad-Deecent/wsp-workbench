@@ -11,10 +11,16 @@ from evoswarm.evaluators.binary_fuse import (
 )
 from evoswarm.evaluators.sandboxed import (
     EvalSandboxKind,
+    FanoutRecord,
+    FanoutRunner,
+    FanoutTask,
     SandboxedEvaluator,
+    SubprocessFanoutRunner,
     check_evaluator_parity,
+    extract_stdout_diagnostic,
     load_evaluator_callable,
     run_evaluator_local,
+    run_substrate_fanout_batch,
 )
 
 __all__ = [
@@ -25,9 +31,15 @@ __all__ = [
     "BinaryFuseEvaluator",
     "BinaryFuseResult",
     "EvalSandboxKind",
+    "FanoutRecord",
+    "FanoutRunner",
+    "FanoutTask",
     "SandboxedEvaluator",
+    "SubprocessFanoutRunner",
     "check_evaluator_parity",
+    "extract_stdout_diagnostic",
     "load_evaluator_callable",
     "run_evaluator_local",
+    "run_substrate_fanout_batch",
     "validate_bff_files",
 ]
