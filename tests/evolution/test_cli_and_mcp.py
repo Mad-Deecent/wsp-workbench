@@ -641,9 +641,57 @@ def test_swarm_mode_does_not_clamp_pi_max_turns(tmp_path: Path) -> None:
     m_cfg = cfg.llm.models[0]
     assert isinstance(m_cfg.init_client, OpenEvolveClientFactory)
     assert m_cfg.init_client.max_turns == 16
+    assert m_cfg.init_client.max_tokens == 16384
     assert m_cfg.init_client.output_budget == 0
     assert m_cfg.init_client.enable_thinking is None
     assert m_cfg.init_client.context_window == 32768
+
+    # Explicit llm.max_tokens override in YAML is preserved.
+    explicit_cfg_yaml = tmp_path / "cfg_explicit.yaml"
+    explicit_cfg_yaml.write_text(
+        "evaluator:\n  timeout: 60\nllm:\n  max_tokens: 4096\n", encoding="utf-8"
+    )
+    explicit_cfg = build_openevolve_config(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            config_path=explicit_cfg_yaml,
+            sandbox=SandboxSpec(backend="local", eval_sandbox="none"),
+            generator=GeneratorSpec(mode="vllm", model="m-test"),
+        )
+    )
+    assert explicit_cfg.llm.models[0].init_client.max_tokens == 4096
+
+    # Per-model explicit max_tokens is preserved while siblings without one get 16384.
+    mixed_cfg_yaml = tmp_path / "cfg_mixed.yaml"
+    mixed_cfg_yaml.write_text(
+        "evaluator:\n  timeout: 60\nllm:\n  models:\n"
+        "    - name: m-default\n"
+        "    - name: m-explicit\n      max_tokens: 2048\n",
+        encoding="utf-8",
+    )
+    mixed_cfg = build_openevolve_config(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            config_path=mixed_cfg_yaml,
+            sandbox=SandboxSpec(backend="local", eval_sandbox="none"),
+            generator=GeneratorSpec(mode="vllm"),
+        )
+    )
+    assert mixed_cfg.llm.models[0].init_client.max_tokens == 16384
+    assert mixed_cfg.llm.models[1].init_client.max_tokens == 2048
+
+    # Missing config_path also defaults to 16384 instead of OpenEvolve's 4096.
+    no_yaml_cfg = build_openevolve_config(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            sandbox=SandboxSpec(backend="local", eval_sandbox="none"),
+            generator=GeneratorSpec(mode="vllm", model="m-test"),
+        )
+    )
+    assert no_yaml_cfg.llm.models[0].init_client.max_tokens == 16384
 
 
 def test_eval_phase_separates_selection_and_final_telemetry_cursors(

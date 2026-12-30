@@ -221,7 +221,6 @@ class BoardEndpoint:
                 break
         if not picked:
             return ""
-        picked.reverse()
         lines: list[str] = []
         used = 0
         for line in picked:
@@ -230,6 +229,7 @@ class BoardEndpoint:
                 break
             lines.append(line[:max_chars] if not lines else line)
             used += cost
+        lines.reverse()
         return "\n".join(lines)
 
     def stats(self) -> dict[str, int]:

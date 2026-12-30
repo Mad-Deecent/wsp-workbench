@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+import yaml
+
 try:
     from openevolve.api import run_evolution
     from openevolve.config import Config as OpenEvolveConfig
@@ -835,11 +837,54 @@ def build_openevolve_config(
         else resolve_eval_sandbox(sb.backend, sb.eval_sandbox)
     )
 
+    raw_yaml: dict[str, Any] = {}
+    if cfg_path is not None:
+        loaded_yaml = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(loaded_yaml, dict):
+            raw_yaml = loaded_yaml
+    raw_llm = raw_yaml.get("llm") if isinstance(raw_yaml.get("llm"), dict) else {}
+    explicit_llm_max_tokens = raw_llm.get("max_tokens") is not None
+    raw_models = raw_llm.get("models") if isinstance(raw_llm.get("models"), list) else []
+    explicit_model_max_tokens = [
+        isinstance(entry, dict) and entry.get("max_tokens") is not None
+        for entry in raw_models
+    ]
+    raw_eval_models = (
+        raw_llm.get("evaluator_models")
+        if isinstance(raw_llm.get("evaluator_models"), list)
+        else []
+    )
+    explicit_eval_model_max_tokens = [
+        isinstance(entry, dict) and entry.get("max_tokens") is not None
+        for entry in raw_eval_models
+    ]
+
     oe = (
         OpenEvolveConfig.from_yaml(cfg_path)
         if cfg_path is not None
         else OpenEvolveConfig()
     )
+    if not explicit_llm_max_tokens:
+        # Override OpenEvolve's inherited LLMConfig.max_tokens=4096 when omitted in YAML.
+        oe.llm.max_tokens = 16384
+        for idx, m_cfg in enumerate(oe.llm.models):
+            has_explicit = (
+                idx < len(explicit_model_max_tokens) and explicit_model_max_tokens[idx]
+            )
+            if not has_explicit:
+                m_cfg.max_tokens = 16384
+        for idx, m_cfg in enumerate(oe.llm.evaluator_models):
+            if raw_eval_models:
+                has_explicit = (
+                    idx < len(explicit_eval_model_max_tokens)
+                    and explicit_eval_model_max_tokens[idx]
+                )
+            else:
+                has_explicit = (
+                    idx < len(explicit_model_max_tokens) and explicit_model_max_tokens[idx]
+                )
+            if not has_explicit:
+                m_cfg.max_tokens = 16384
     if spec.iterations is not None:
         oe.max_iterations = int(spec.iterations)
     if spec.parallel_evaluations is not None:
