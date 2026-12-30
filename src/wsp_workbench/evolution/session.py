@@ -264,13 +264,31 @@ def _validate_token_usage_dict(raw: Any, *, label: str) -> dict[str, int]:
     return out
 
 
+def _is_valid_checkpoint_rel_parts(parts: list[str]) -> bool:
+    """Allow `<session>/checkpoints/checkpoint_*` or `<session>/segments/<seg>/checkpoints/checkpoint_*`."""
+    if len(parts) == 2:
+        return parts[0] == CHECKPOINTS_DIRNAME and parts[1].startswith("checkpoint_")
+    if len(parts) == 4:
+        return (
+            parts[0] == SEGMENTS_DIRNAME
+            and bool(parts[1])
+            and parts[1] not in (".", "..")
+            and parts[2] == CHECKPOINTS_DIRNAME
+            and parts[3].startswith("checkpoint_")
+        )
+    return False
+
+
 def validate_checkpoint_dir(
     session_dir: Path | str,
     rel_checkpoint_path: str,
 ) -> tuple[str, Path, dict[str, Any]]:
     """Validate relative checkpoint path, containment, completeness, and parseability.
 
-    Matches OpenEvolve's on-disk layout under `<session-dir>/checkpoints/checkpoint_*`:
+    Matches OpenEvolve's on-disk layout under either:
+    - `<session-dir>/checkpoints/checkpoint_*`, or
+    - `<session-dir>/segments/<seg-dir>/checkpoints/checkpoint_*`.
+
     - `metadata.json` must exist and parse as a JSON object (with valid optional
       `last_iteration` and `token_usage` fields).
     - `programs/` must exist, contain at least one `*.json` file, and every
@@ -285,14 +303,11 @@ def validate_checkpoint_dir(
         label="checkpoint_path",
     )
     parts = norm_rel.split("/")
-    if (
-        len(parts) != 2
-        or parts[0] != CHECKPOINTS_DIRNAME
-        or not parts[1].startswith("checkpoint_")
-    ):
+    if not _is_valid_checkpoint_rel_parts(parts):
         raise SessionPathError(
             f"Invalid checkpoint_path {norm_rel!r}: expected "
-            f"'{CHECKPOINTS_DIRNAME}/checkpoint_*' relative to session dir."
+            f"'{CHECKPOINTS_DIRNAME}/checkpoint_*' or "
+            f"'{SEGMENTS_DIRNAME}/<seg>/{CHECKPOINTS_DIRNAME}/checkpoint_*' relative to session dir."
         )
 
     session_root = Path(session_dir).resolve()
@@ -353,8 +368,11 @@ def fsync_checkpoint_dir(session_dir: Path | str, rel_checkpoint_path: str) -> t
             _fsync_file(fpath)
         _fsync_dir(dp)
 
-    # Ensure the parent `checkpoints/` directory entry referencing `checkpoint_*` is durable.
+    # Ensure the parent `checkpoints/` directory entry (and enclosing segment dir if any) is durable.
     _fsync_dir(ckpt_dir.parent)
+    session_root = Path(session_dir).resolve()
+    if ckpt_dir.parent.parent != session_root:
+        _fsync_dir(ckpt_dir.parent.parent)
     return norm_rel, ckpt_dir, metadata
 
 
@@ -422,6 +440,7 @@ def _verify_provenance(
     recorded_dirty: bool | None,
     current: GitProvenance,
     strict: bool,
+    segments: list[dict[str, Any]] | None = None,
 ) -> None:
     if not strict:
         return
@@ -445,6 +464,25 @@ def _verify_provenance(
             "Strict resume git_sha mismatch: "
             f"session={recorded_git_sha!r} != current={current.git_sha!r}."
         )
+    for seg in segments or ():
+        idx = seg.get("segment_index")
+        seg_sha = seg.get("git_sha")
+        seg_dirty = seg.get("dirty")
+        if not isinstance(seg_sha, str) or not seg_sha.strip() or not isinstance(seg_dirty, bool):
+            raise SessionProvenanceError(
+                f"Strict resume requires verifiable git provenance on segment[{idx}] "
+                f"(got git_sha={seg_sha!r}, dirty={seg_dirty!r})."
+            )
+        if seg_dirty:
+            raise SessionProvenanceError(
+                f"Strict resume rejects dirty git provenance on committed segment[{idx}] "
+                f"(git_sha={seg_sha!r}, dirty=True)."
+            )
+        if seg_sha.lower() != current.git_sha.lower():
+            raise SessionProvenanceError(
+                f"Strict resume git_sha mismatch on committed segment[{idx}]: "
+                f"segment={seg_sha!r} != current={current.git_sha!r}."
+            )
 
 
 def _validate_ledger_dict(session_dir: Path, doc: dict[str, Any]) -> dict[str, Any]:
@@ -561,10 +599,22 @@ def write_ledger_atomic(session_dir: Path | str, payload: dict[str, Any]) -> Pat
     return ledger_path
 
 
-def find_latest_checkpoint_rel(session_dir: Path | str) -> str | None:
-    """Return relative `checkpoints/checkpoint_*` with highest numeric iteration, or None."""
+def find_latest_checkpoint_rel(
+    session_dir: Path | str,
+    *,
+    within_rel: str | None = None,
+) -> str | None:
+    """Return relative `checkpoints/checkpoint_*` (optionally scoped under `within_rel`) with highest numeric iteration."""
     root = Path(session_dir).resolve()
-    ckpt_root = root / CHECKPOINTS_DIRNAME
+    if within_rel is not None:
+        norm_base, base_dir = validate_relative_session_path(
+            root, within_rel, must_exist=True, expected_kind="dir", label="within_rel"
+        )
+        ckpt_root = base_dir / CHECKPOINTS_DIRNAME
+        prefix = f"{norm_base}/{CHECKPOINTS_DIRNAME}"
+    else:
+        ckpt_root = root / CHECKPOINTS_DIRNAME
+        prefix = CHECKPOINTS_DIRNAME
     if not ckpt_root.is_dir():
         return None
     candidates = [p for p in ckpt_root.glob("checkpoint_*") if p.is_dir() or p.is_symlink()]
@@ -576,7 +626,7 @@ def find_latest_checkpoint_rel(session_dir: Path | str) -> str | None:
         return (int(suffix), path.name) if suffix.isdigit() else (-1, path.name)
 
     latest = max(candidates, key=_sort_key)
-    return f"{CHECKPOINTS_DIRNAME}/{latest.name}"
+    return f"{prefix}/{latest.name}"
 
 
 class SessionLock:
@@ -766,6 +816,7 @@ class RunSession:
             recorded_dirty=session.dirty,
             current=current_git,
             strict=strict,
+            segments=session._state["segments"],
         )
         if require_checkpoint and session.checkpoint_path is None:
             raise SessionCheckpointError(
@@ -864,14 +915,26 @@ class RunSession:
 
         # Step 1: Validate & durably fsync checkpoint BEFORE touching ledger.
         norm_ckpt: str | None = None
+        ckpt_meta: dict[str, Any] | None = None
         if checkpoint_path is not None:
-            norm_ckpt, _ckpt_dir, _meta = fsync_checkpoint_dir(self.session_dir, checkpoint_path)
+            norm_ckpt, _ckpt_dir, ckpt_meta = fsync_checkpoint_dir(self.session_dir, checkpoint_path)
 
-        # Step 2: Prepare complete next ledger state and publish atomically.
+        # Step 2: Advance `iterations_completed` ONLY to the committed checkpoint's
+        # recoverable `last_iteration`, never past what can actually be restored.
         next_segments = list(self._state["segments"])
         seg_index = len(next_segments)
         prev_iters = int(self._state["iterations_completed"])
-        next_iters = prev_iters + iterations_delta
+        if norm_ckpt is not None and ckpt_meta is not None and "last_iteration" in ckpt_meta:
+            ckpt_last_iter = int(ckpt_meta["last_iteration"])
+            if ckpt_last_iter < prev_iters:
+                raise SessionCheckpointError(
+                    f"Checkpoint {norm_ckpt!r} regresses last_iteration ({ckpt_last_iter}) "
+                    f"below committed iterations_completed ({prev_iters})."
+                )
+            next_iters = ckpt_last_iter
+        else:
+            next_iters = prev_iters
+        committed_iters_delta = next_iters - prev_iters
         now = _utc_now_iso()
         seg_record: dict[str, Any] = {
             "segment_index": seg_index,
@@ -881,7 +944,8 @@ class RunSession:
             "status": status,
             "iterations_start": prev_iters,
             "iterations_completed": next_iters,
-            "iterations_delta": iterations_delta,
+            "iterations_delta": committed_iters_delta,
+            "reported_iterations": iterations_delta,
             "checkpoint_path": norm_ckpt,
             "trace_dir": norm_trace_dir,
             "events_jsonl": norm_events_rel,

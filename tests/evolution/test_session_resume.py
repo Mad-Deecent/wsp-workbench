@@ -698,7 +698,7 @@ def test_multi_segment_mocked_openevolve_resume_and_isolated_traces(
         )
     )
     assert seen_checkpoints == [None]
-    assert s0["checkpoint_path"] == "checkpoints/checkpoint_2"
+    assert s0["checkpoint_path"] == "segments/seg-0000-seg-alpha/checkpoints/checkpoint_2"
     assert s0["session_iterations_completed"] == 2
     assert s0["total_tokens"] == 100
     assert s0["segment_usage_delta"]["total_tokens"] == 100
@@ -731,11 +731,14 @@ def test_multi_segment_mocked_openevolve_resume_and_isolated_traces(
             telemetry=TelemetrySpec(run_id="seg-beta"),
         )
     )
-    assert seen_checkpoints == [None, str((session_dir / "checkpoints" / "checkpoint_2").resolve())]
+    assert seen_checkpoints == [
+        None,
+        str((session_dir / "segments" / "seg-0000-seg-alpha" / "checkpoints" / "checkpoint_2").resolve()),
+    ]
     assert s1["resumed"] is True
-    assert s1["checkpoint_path"] == "checkpoints/checkpoint_4"
+    assert s1["checkpoint_path"] == "segments/seg-0001-seg-beta/checkpoints/checkpoint_4"
     assert s1["session_iterations_completed"] == 4
-    # Delta is 220 - 100 = 120 (stale openevolve_001.log ignored!), cumulative is 100 + 120 = 220 (no double-count!).
+    # Delta is 220 - 100 = 120, cumulative is 100 + 120 = 220 (no double-count!).
     assert s1["segment_usage_delta"] == {
         "prompt_tokens": 70,
         "completion_tokens": 50,
@@ -753,8 +756,8 @@ def test_multi_segment_mocked_openevolve_resume_and_isolated_traces(
     ledger = RunSession.load(session_dir)
     assert len(ledger.segments) == 2
     assert ledger.segments[0]["trace_dir"] != ledger.segments[1]["trace_dir"]
-    assert ledger.segments[0]["checkpoint_path"] == "checkpoints/checkpoint_2"
-    assert ledger.segments[1]["checkpoint_path"] == "checkpoints/checkpoint_4"
+    assert ledger.segments[0]["checkpoint_path"] == "segments/seg-0000-seg-alpha/checkpoints/checkpoint_2"
+    assert ledger.segments[1]["checkpoint_path"] == "segments/seg-0001-seg-beta/checkpoints/checkpoint_4"
 
     # Refuse starting a fresh non-resume session in the same directory.
     with pytest.raises(SessionError, match="already exists"):
@@ -840,12 +843,14 @@ def test_corrupt_new_checkpoint_preserves_prior_committed_checkpoint(
         ),
     )
     run_evolve(RunSpec(**spec_base, session_dir=session_dir))
+    seg0_ckpt = RunSession.load(session_dir).checkpoint_path
+    assert seg0_ckpt is not None and seg0_ckpt.endswith("/checkpoints/checkpoint_2")
     with pytest.raises(SessionCheckpointError):
         run_evolve(RunSpec(**spec_base, resume_from=session_dir))
 
     # Prior committed checkpoint_2 remains intact and loadable.
     reloaded = RunSession.load(session_dir)
-    assert reloaded.checkpoint_path == "checkpoints/checkpoint_2"
+    assert reloaded.checkpoint_path == seg0_ckpt
     assert reloaded.iterations_completed == 2
     assert len(reloaded.segments) == 1
 
@@ -983,3 +988,338 @@ def test_cli_evolve_resume_and_strict_resume_flags(
     assert captured[0].session_dir == tmp_path / "sess"
     assert captured[0].out_dir == tmp_path / "sess"
     assert captured[0].strict_resume is True
+
+
+# ---------------------------------------------------------------------------
+# Review regression tests (isolation, lineage provenance, recovery point, budget)
+# ---------------------------------------------------------------------------
+
+
+def test_orphan_checkpoint_never_promoted_on_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Orphaned checkpoint_8 in root or failed sibling dir must never be promoted by a retry."""
+    prog, ev, cfg = _make_task_files(tmp_path)
+    session_dir = tmp_path / "session"
+    call_idx = 0
+
+    def _fake_run_evolution(**kwargs: Any) -> SimpleNamespace:
+        nonlocal call_idx
+        call_idx += 1
+        out = Path(kwargs["output_dir"])
+        if call_idx == 1:
+            _write_valid_checkpoint(out, 2, prompt_tokens=60, completion_tokens=40)
+        else:
+            _write_valid_checkpoint(out, 4, prompt_tokens=130, completion_tokens=90)
+        return SimpleNamespace(
+            best_score=float(call_idx),
+            metrics={"combined_score": float(call_idx)},
+            best_program=SimpleNamespace(artifacts_json="{}"),
+        )
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolution", _fake_run_evolution)
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.runner.git_provenance",
+        lambda _dir=None: GitProvenance(git_sha=_DUMMY_GIT_1, dirty=False),
+    )
+
+    run_evolve(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            config_path=cfg,
+            iterations=2,
+            seed=7,
+            session_dir=session_dir,
+            generator=GeneratorSpec(
+                mode="vllm",
+                model="stub-model",
+                base_url="http://127.0.0.1:9999/v1",
+                api_key="EMPTY",
+            ),
+            telemetry=TelemetrySpec(run_id="seg-zero"),
+        )
+    )
+
+    # Plant higher-numbered orphaned checkpoint_8 (1,000 tokens) in BOTH root checkpoints/
+    # and a failed sibling segment directory.
+    _write_valid_checkpoint(session_dir, 8, prompt_tokens=600, completion_tokens=400)
+    _write_valid_checkpoint(
+        session_dir / "segments" / "seg-0001-crashed",
+        8,
+        prompt_tokens=600,
+        completion_tokens=400,
+    )
+
+    s1 = run_evolve(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            config_path=cfg,
+            iterations=2,
+            seed=7,
+            resume_from=session_dir,
+            generator=GeneratorSpec(
+                mode="vllm",
+                model="stub-model",
+                base_url="http://127.0.0.1:9999/v1",
+                api_key="EMPTY",
+            ),
+            telemetry=TelemetrySpec(run_id="seg-retry"),
+        )
+    )
+
+    assert s1["checkpoint_path"] == "segments/seg-0001-seg-retry/checkpoints/checkpoint_4"
+    assert s1["session_iterations_completed"] == 4
+    assert s1["segment_usage_delta"] == {
+        "prompt_tokens": 70,
+        "completion_tokens": 50,
+        "total_tokens": 120,
+    }
+    assert s1["session_totals"]["total_tokens"] == 220
+
+
+@pytest.mark.parametrize(
+    ("seg1_sha", "seg1_dirty"),
+    [
+        (_DUMMY_GIT_2, True),   # clean A -> non-strict dirty B -> strict clean A
+        (_DUMMY_GIT_2, False),  # clean A -> non-strict clean B -> strict clean A
+        (_DUMMY_GIT_1, True),   # clean A -> non-strict dirty A -> strict clean A
+        (None, None),           # clean A -> non-strict unverifiable -> strict clean A
+    ],
+)
+def test_strict_resume_rejects_dirty_or_mismatched_committed_segment(
+    tmp_path: Path,
+    seg1_sha: str | None,
+    seg1_dirty: bool | None,
+) -> None:
+    """Strict resume must inspect every committed segment, not only the session header."""
+    session_dir = tmp_path / "sess"
+    sess, _ckpt2 = _create_seeded_session(
+        session_dir, iteration=2, git_sha=_DUMMY_GIT_1, dirty=False
+    )
+    ckpt4 = _write_valid_checkpoint(session_dir, 4, prompt_tokens=120, completion_tokens=80)
+    trace1 = sess.allocate_segment_trace("seg1")
+    sess.commit_segment(
+        run_id="seg1",
+        trace=trace1,
+        iterations_delta=2,
+        checkpoint_path=ckpt4,
+        token_source=TOKEN_SOURCE_FALLBACK,
+        usage_delta={"prompt_tokens": 60, "completion_tokens": 40, "total_tokens": 100},
+        git_sha=seg1_sha,
+        dirty=seg1_dirty,
+    )
+
+    with pytest.raises(SessionProvenanceError, match=r"segment\[1\]"):
+        RunSession.open_for_resume(
+            session_dir,
+            config_sha256=_DUMMY_SHA_A,
+            current_git=GitProvenance(git_sha=_DUMMY_GIT_1, dirty=False),
+            strict=True,
+        )
+
+
+def test_run_shorter_than_checkpoint_interval_does_not_overstate_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs that do not write a new checkpoint must never advance `iterations_completed`."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    prog = tmp_path / "initial_program.py"
+    ev = tmp_path / "evaluator.py"
+    cfg = tmp_path / "config.yaml"
+    prog.write_text(
+        "# EVOLVE-BLOCK-START\ndef solve():\n    return 1\n# EVOLVE-BLOCK-END\n",
+        encoding="utf-8",
+    )
+    ev.write_text("def evaluate(path):\n    return {'combined_score': 1.0}\n", encoding="utf-8")
+    cfg.write_text(
+        yaml.safe_dump(
+            {
+                "max_iterations": 1,
+                "checkpoint_interval": 10,
+                "diff_based_evolution": False,
+                "random_seed": 7,
+                "llm": {"models": [{"name": "stub-model"}]},
+                "evaluator": {"timeout": 30, "parallel_evaluations": 1},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    class _StubHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            body = json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "```python\n# EVOLVE-BLOCK-START\ndef solve():\n    return 2\n# EVOLVE-BLOCK-END\n```"
+                            }
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _StubHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    session_dir = tmp_path / "real_short"
+    try:
+        # Real OpenEvolve run shorter than checkpoint_interval=10 writes NO checkpoint.
+        s0 = run_evolve(
+            RunSpec(
+                initial_program=prog,
+                evaluator=ev,
+                config_path=cfg,
+                iterations=1,
+                seed=7,
+                parallel_evaluations=1,
+                session_dir=session_dir,
+                generator=GeneratorSpec(
+                    mode="vllm",
+                    model="stub-model",
+                    base_url=f"http://127.0.0.1:{port}/v1",
+                    api_key="EMPTY",
+                ),
+            )
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert s0["checkpoint_path"] is None
+    assert s0["session_iterations_completed"] == 0
+    reloaded = RunSession.load(session_dir)
+    assert reloaded.iterations_completed == 0
+    assert reloaded.segments[0]["reported_iterations"] == 1
+    assert reloaded.segments[0]["iterations_delta"] == 0
+
+    # Also verify resuming from checkpoint_2 with NO new checkpoint preserves iterations_completed == 2.
+    sess_dir2 = tmp_path / "mock_short_resume"
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.runner.git_provenance",
+        lambda _dir=None: GitProvenance(git_sha=_DUMMY_GIT_1, dirty=False),
+    )
+    call_idx = 0
+
+    def _fake_run(**kwargs: Any) -> SimpleNamespace:
+        nonlocal call_idx
+        call_idx += 1
+        if call_idx == 1:
+            _write_valid_checkpoint(Path(kwargs["output_dir"]), 2, prompt_tokens=30, completion_tokens=20)
+        # Call 2 writes no checkpoint (shorter than interval).
+        return SimpleNamespace(best_score=1.0, metrics={"combined_score": 1.0}, best_program=SimpleNamespace(artifacts_json="{}"))
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolution", _fake_run)
+    base_spec = dict(
+        initial_program=prog,
+        evaluator=ev,
+        config_path=cfg,
+        iterations=2,
+        seed=7,
+        generator=GeneratorSpec(
+            mode="vllm",
+            model="stub-model",
+            base_url="http://127.0.0.1:9999/v1",
+            api_key="EMPTY",
+        ),
+    )
+    r0 = run_evolve(RunSpec(**base_spec, session_dir=sess_dir2))
+    assert r0["session_iterations_completed"] == 2
+    r1 = run_evolve(RunSpec(**base_spec, resume_from=sess_dir2))
+    assert r1["checkpoint_path"] == r0["checkpoint_path"]
+    assert r1["session_iterations_completed"] == 2
+    assert RunSession.load(sess_dir2).segments[1]["iterations_delta"] == 0
+    assert RunSession.load(sess_dir2).segments[1]["reported_iterations"] == 2
+
+
+def test_resume_deducts_spent_tokens_from_max_token_budget_and_blocks_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fresh HostLLMProxy on resume must receive remaining budget and refuse exhausted sessions."""
+    import contextlib
+
+    prog, ev, cfg = _make_task_files(tmp_path)
+    session_dir = tmp_path / "budget_sess"
+    seen_budgets: list[int | None] = []
+    proxy_stats_seq = [
+        {"prompt_tokens": 100, "completion_tokens": 80, "total_tokens": 180, "estimated_usage_requests": 0},
+        {"prompt_tokens": 200, "completion_tokens": 120, "total_tokens": 320, "estimated_usage_requests": 0},
+    ]
+    run_calls = 0
+
+    class _FakeProxy:
+        def __init__(self, **kwargs: Any) -> None:
+            seen_budgets.append(kwargs.get("max_tokens_budget"))
+            self.url = "http://127.0.0.1:18080/v1"
+            self._stats = proxy_stats_seq[len(seen_budgets) - 1]
+
+        def __enter__(self) -> "_FakeProxy":
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def stats(self) -> dict[str, int]:
+            return dict(self._stats)
+
+    def _fake_run(**kwargs: Any) -> SimpleNamespace:
+        nonlocal run_calls
+        run_calls += 1
+        _write_valid_checkpoint(Path(kwargs["output_dir"]), run_calls * 2, prompt_tokens=10, completion_tokens=10)
+        return SimpleNamespace(best_score=1.0, metrics={"combined_score": 1.0}, best_program=SimpleNamespace(artifacts_json="{}"))
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.HostLLMProxy", _FakeProxy)
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolution", _fake_run)
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.runner.git_provenance",
+        lambda _dir=None: GitProvenance(git_sha=_DUMMY_GIT_1, dirty=False),
+    )
+
+    spec_kwargs = dict(
+        initial_program=prog,
+        evaluator=ev,
+        config_path=cfg,
+        iterations=2,
+        seed=7,
+        generator=GeneratorSpec(
+            mode="vllm",
+            model="stub-model",
+            base_url="http://127.0.0.1:9999/v1",
+            api_key="EMPTY",
+            max_token_budget=500,
+        ),
+    )
+
+    # Segment 0: full budget 500, spends 180.
+    s0 = run_evolve(RunSpec(**spec_kwargs, session_dir=session_dir))
+    assert seen_budgets == [500]
+    assert s0["session_totals"]["total_tokens"] == 180
+
+    # Segment 1: remaining budget 320, spends 320 (cumulative 500).
+    s1 = run_evolve(RunSpec(**spec_kwargs, resume_from=session_dir))
+    assert seen_budgets == [500, 320]
+    assert s1["session_totals"]["total_tokens"] == 500
+    assert s1["token_accounting"]["effective_proxy_budget"] == 320
+
+    # Segment 2: exhausted (500 >= 500) -> fails closed BEFORE launching proxy or run_evolution!
+    with contextlib.nullcontext():
+        with pytest.raises(SessionError, match="exhausted max_token_budget"):
+            run_evolve(RunSpec(**spec_kwargs, resume_from=session_dir))
+    assert seen_budgets == [500, 320]
+    assert run_calls == 2

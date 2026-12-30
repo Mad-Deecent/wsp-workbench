@@ -1189,10 +1189,12 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
 
     session: RunSession | None = None
     seg_trace = None
+    oe_output_dir: Path = out_path
     resume_ckpt_path: Path | None = None
     prior_ckpt_rel: str | None = None
     baseline_oe_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     prior_logs: set[Path] | None = None
+    effective_proxy_budget: int | None = gen.max_token_budget
     cur_git = git_provenance(Path.cwd()) if use_session else None
     seg_started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -1248,7 +1250,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             "evaluator": oe_eval,
             "config": oe_cfg,
             "iterations": oe_cfg.max_iterations,
-            "output_dir": str(out_path),
+            "output_dir": str(oe_output_dir),
             "cleanup": False,
         }
         if resume_ckpt_path is not None:
@@ -1313,12 +1315,25 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 resume_ckpt_path = session.resolved_checkpoint_path()
                 prior_ckpt_rel = session.checkpoint_path
                 baseline_oe_usage = session.baseline_checkpoint_usage()
+                if gen.max_token_budget is not None:
+                    spent = int(session.usage_totals["total_tokens"])
+                    remaining = int(gen.max_token_budget) - spent
+                    if remaining <= 0:
+                        raise SessionError(
+                            f"Run session {session.session_dir} has exhausted max_token_budget "
+                            f"(spent={spent} >= budget={int(gen.max_token_budget)}); refusing to resume."
+                        )
+                    effective_proxy_budget = remaining
             else:
                 if (session_root / SESSION_LEDGER_FILENAME).exists():
                     raise SessionError(
                         f"Run session ledger already exists at "
                         f"{session_root / SESSION_LEDGER_FILENAME}; pass resume_from/--resume "
                         "to resume it or pick a new session directory."
+                    )
+                if gen.max_token_budget is not None and int(gen.max_token_budget) <= 0:
+                    raise SessionError(
+                        f"max_token_budget must be > 0, got {int(gen.max_token_budget)}."
                     )
                 session = RunSession.create(
                     session_root,
@@ -1328,6 +1343,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                     resolved_inputs=resolved_inputs,
                 )
             seg_trace = session.allocate_segment_trace(resolved_run_id)
+            oe_output_dir = seg_trace.trace_dir
             if tel.events_jsonl and Path(tel.events_jsonl).resolve() != seg_trace.events_jsonl:
                 raise SessionPathError(
                     "Per-segment traces are managed inside <session-dir>/segments/; "
@@ -1335,11 +1351,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 )
             resolved_events = str(seg_trace.events_jsonl)
             use_proxy = True
-            prior_logs = (
-                set((out_path / "logs").glob("openevolve_*.log"))
-                if (out_path / "logs").is_dir()
-                else set()
-            )
+            prior_logs = set()
 
         # Enter ManagedCartridgeProxy FIRST so LIFO ExitStack stops dependents
         # (HostLLMProxy, board, sandboxes) BEFORE shutting down the cartridge proxy.
@@ -1430,7 +1442,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                     host=proxy_bind_host,
                     port=desired_proxy_port,
                     timeout_s=(proxy_timeout_s + 5.0 if gen.manage_proxy else proxy_timeout_s),
-                    max_tokens_budget=gen.max_token_budget,
+                    max_tokens_budget=effective_proxy_budget,
                     route_upstreams=route_upstreams,
                     telemetry=run_telemetry,
                     run_id=resolved_run_id,
@@ -1496,10 +1508,10 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             log_candidates = (
                 [
                     p
-                    for p in sorted((out_path / "logs").glob("openevolve_*.log"))
+                    for p in sorted((oe_output_dir / "logs").glob("openevolve_*.log"))
                     if prior_logs is None or p not in prior_logs
                 ]
-                if (out_path / "logs").is_dir()
+                if (oe_output_dir / "logs").is_dir()
                 else []
             )
             log_rejection: str | None
@@ -1561,7 +1573,33 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             eff_iterations = int(oe_cfg.max_iterations)
             model_label = oe_cfg.llm.models[0].name if oe_cfg.llm.models else ""
 
-        openevolve_totals = _extract_segment_openevolve_totals(out_path, prior_logs=prior_logs)
+        candidate_ckpt_rel: str | None = None
+        if session is not None and seg_trace is not None:
+            # Restrict checkpoint discovery strictly to THIS segment/attempt's isolated directory
+            # so orphaned/sibling checkpoints from failed retries can never be promoted.
+            candidate_ckpt_rel = find_latest_checkpoint_rel(
+                session.session_dir, within_rel=seg_trace.trace_dir_rel
+            )
+            if candidate_ckpt_rel is not None:
+                validate_checkpoint_dir(session.session_dir, candidate_ckpt_rel)
+
+        openevolve_totals = _extract_segment_openevolve_totals(oe_output_dir, prior_logs=prior_logs)
+        if (
+            session is not None
+            and candidate_ckpt_rel is None
+            and resume_ckpt_path is not None
+            and not any(
+                _LOG_TOKEN_RE.search(p.read_text(encoding="utf-8", errors="replace"))
+                for p in (
+                    sorted((oe_output_dir / "logs").glob("openevolve_*.log"))
+                    if (oe_output_dir / "logs").is_dir()
+                    else ()
+                )
+            )
+        ):
+            # No new checkpoint and no new log usage in this resumed attempt: preserve
+            # baseline cumulative counters so the fallback delta evaluates to 0.
+            openevolve_totals = {**openevolve_totals, **baseline_oe_usage}
         openevolve_tokens = {
             "prompt_tokens": int(openevolve_totals.get("prompt_tokens", 0) or 0),
             "completion_tokens": int(openevolve_totals.get("completion_tokens", 0) or 0),
@@ -1611,7 +1649,6 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
         session_fields: dict[str, Any] = {}
         if session is not None and seg_trace is not None:
             assert cur_git is not None
-            candidate_ckpt_rel = find_latest_checkpoint_rel(session.session_dir)
             prior_ckpt_num = (
                 _checkpoint_sort_key(Path(prior_ckpt_rel))[0]
                 if prior_ckpt_rel is not None
@@ -1629,10 +1666,6 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 and (prior_ckpt_rel is None or candidate_ckpt_num > prior_ckpt_num)
                 else None
             )
-            # Validate any new checkpoint BEFORE deriving usage deltas from it so
-            # incomplete/corrupt checkpoints always fail closed with SessionCheckpointError.
-            if new_ckpt_rel is not None:
-                validate_checkpoint_dir(session.session_dir, new_ckpt_rel)
             seg_reported = proxy_tokens if proxy_complete else openevolve_tokens
             assert seg_reported is not None
             usage_delta = compute_segment_usage_delta(
@@ -1659,6 +1692,8 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             totals = {**totals, **session_totals}
             token_accounting["segment_usage_delta"] = usage_delta
             token_accounting["session_totals"] = session_totals
+            if effective_proxy_budget is not None:
+                token_accounting["effective_proxy_budget"] = effective_proxy_budget
             session_fields = {
                 "session_id": session.session_id,
                 "session_path": str(session.ledger_path),
@@ -1673,7 +1708,9 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             }
 
     norm_role_models = resolved_role_models
-    parent_lineage = _extract_parent_lineage(out_path)
+    parent_lineage = _extract_parent_lineage(oe_output_dir)
+    if not parent_lineage and resume_ckpt_path is not None:
+        parent_lineage = _extract_parent_lineage(resume_ckpt_path.parent.parent)
     summary: dict[str, Any] = {
         "program": str(prog_path),
         "evaluator": str(eval_path),
