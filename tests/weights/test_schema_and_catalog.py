@@ -208,6 +208,82 @@ class TestSchemaAndCatalog(unittest.TestCase):
         self.assertEqual(single.slug, "remote/demo-r4")
         self.assertIsNone(single.scorecard)
 
+    def test_all_five_checked_in_golden_hashes_invariant(self):
+        expected = {
+            "qwen2.5-1.5b/simplerl-band0-4": "e0041f32ca8da4567c5d21015a464d39e35fc7ca1062e4b9d22017c72d22685f",
+            "qwen3-8b/gguk2on-math-r16": "57d6b69a2bb9a9bf9397e5a74b6b88fdf34ac1f44985dc6ffabba3180c3f68dc",
+            "qwen3-8b/nemotron-orch-r16": "80deb9f227cc3aafb15bf289c860aaee456f3a29e7913288f2c72ca76dc4e6a1",
+            "r1-distill-qwen-1.5b/balanced-seed-r4": "5852ef46a55767f40e270f7db890bb669f407990b48655d7f6a9cb62bdcb1d3e",
+            "r1-distill-qwen-1.5b/oe-tapered-safe-r16": "49358e4dc99b537ee96eac9ddc7d4ca9efbeb7b415ad4c0735b0296316b6f59a",
+        }
+        recipes_root = find_recipes_root()
+        for slug, gold_sha in expected.items():
+            rpath = recipes_root / slug / "recipe.yaml"
+            scpath = recipes_root / slug / "scorecard.json"
+            recipe = load_recipe(rpath)
+            sc = ScorecardSpec.model_validate(json.loads(scpath.read_text(encoding="utf-8")))
+            self.assertEqual(recipe.canonical_sha256(), gold_sha, msg=f"hash drift for {slug}")
+            self.assertEqual(sc.recipe_sha256, gold_sha, msg=f"scorecard drift for {slug}")
+        # Legacy qwen3 alias resolves to family qwen2 + model_type qwen3
+        q3 = load_recipe(recipes_root / "qwen3-8b/gguk2on-math-r16/recipe.yaml")
+        self.assertEqual(q3.base_model.resolved_arch_family, "qwen2")
+        self.assertEqual(q3.base_model.resolved_model_type, "qwen3")
+
+    def test_empty_scorecard_sha_bypass_closed_and_metadata_gates(self):
+        recipe = RecipeSpec(
+            slug="unit/sha-gate",
+            title="SHA Gate",
+            description="Ensure empty recipe_sha256 cannot bypass gates.",
+            base_model=BaseModelSpec(model_id="org/base", arch="qwen3", num_layers=2),
+            max_rank=4,
+            donors=[DonorSpec(name="d1", model_id="org/d1", band_weights={"0:4": 1.0})],
+        )
+        sc_empty = ScorecardSpec(
+            recipe_slug="unit/sha-gate",
+            recipe_sha256="",
+            dataset_name="d",
+            dataset_n=10,
+            dataset_md5="abc",
+            n_errors=0,
+            vs_base=ContrastStats(delta=0.1, ci95=(0.01, 0.2), perm_p=0.01),
+            vs_spectrum_matched_randctrl=ContrastStats(delta=0.1, ci95=(0.01, 0.2), perm_p=0.01),
+            guardrails_passed=True,
+        )
+        fails_empty = sc_empty.verify_scorecard_gates(recipe)
+        self.assertTrue(any("recipe_sha256 is required" in f for f in fails_empty))
+
+        # require_metadata catches missing base_model_id / arch_family
+        sc_valid_sha = sc_empty.model_copy(update={"recipe_sha256": recipe.canonical_sha256()})
+        self.assertEqual(sc_valid_sha.verify_scorecard_gates(recipe), [])
+        meta_fails = sc_valid_sha.verify_scorecard_gates(recipe, require_metadata=True)
+        self.assertTrue(any("base_model_id" in f for f in meta_fails))
+        self.assertTrue(any("arch_family" in f for f in meta_fails))
+
+        # Complete matching metadata passes
+        sc_meta = sc_valid_sha.model_copy(
+            update={"base_model_id": "org/base", "arch_family": "qwen2", "model_type": "qwen3"}
+        )
+        self.assertEqual(sc_meta.verify_scorecard_gates(recipe, require_metadata=True), [])
+
+        # Contradictory BaseModelSpec / ScorecardSpec metadata fails validation
+        with self.assertRaises(ValidationError):
+            BaseModelSpec(model_id="org/base", arch_family="llama", model_type="qwen3")
+        with self.assertRaises(ValidationError):
+            BaseModelSpec(model_id="org/base", arch="banana")
+        with self.assertRaises(ValidationError):
+            ScorecardSpec(
+                recipe_slug="x/y",
+                arch_family="llama",
+                model_type="qwen3",
+                dataset_name="d",
+                dataset_n=10,
+                dataset_md5="abc",
+                n_errors=0,
+                vs_base=ContrastStats(delta=0.1, ci95=(0.01, 0.2), perm_p=0.01),
+                vs_spectrum_matched_randctrl=ContrastStats(delta=0.1, ci95=(0.01, 0.2), perm_p=0.01),
+                guardrails_passed=True,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -784,6 +784,48 @@ async def test_swarm_role_models_and_custom_cartridge_roles() -> None:
     assert any("verifier" in k and v == "c-ver" for k, v in seen_models.items())
 
 
+def test_swarm_rejects_unknown_role_model_typo_and_implicit_cycling() -> None:
+    from wsp_workbench.evolution.generators.swarm import expand_swarm_roster, resolve_swarm_roles
+
+    # Single typo in role_models must fail closed instead of clobbering DEFAULT_ROLES.
+    with pytest.raises(ValueError, match="Unknown role_models keys"):
+        SwarmLLM(
+            model="default-m",
+            api_base="http://router.local/v1",
+            role_models={"refinr": "m-ref"},
+        )
+
+    # Unknown role_models key against explicit roles must also fail closed.
+    with pytest.raises(ValueError, match="Unknown role_models keys"):
+        resolve_swarm_roles(
+            roles=[("alpha", "a"), ("beta", "b")],
+            role_models={"typo": "m-x"},
+        )
+
+    # Mismatched swarm_agents without explicit role_counts must fail closed (no silent cycling).
+    with pytest.raises(ValueError, match="implicit cycling"):
+        SwarmLLM(
+            model="default-m",
+            api_base="http://router.local/v1",
+            swarm_agents=4,
+        )
+
+    # Explicit role_counts expands deterministically and matches swarm_agents.
+    expanded = expand_swarm_roster(
+        roles=[("refiner", "r"), ("explorer", "e")],
+        swarm_agents=4,
+        role_counts={"refiner": 1, "explorer": 3},
+    )
+    assert [name for name, _ in expanded] == ["refiner", "explorer", "explorer", "explorer"]
+
+    with pytest.raises(ValueError, match="must equal swarm_agents"):
+        expand_swarm_roster(
+            roles=[("refiner", "r"), ("explorer", "e")],
+            swarm_agents=4,
+            role_counts={"refiner": 1, "explorer": 1},
+        )
+
+
 @pytest.mark.asyncio
 async def test_run_pi_sandbox_once_substrate_proxy_vs_actor_router() -> None:
     from wsp_workbench.evolution.generators.pi_agent import run_pi_sandbox_once

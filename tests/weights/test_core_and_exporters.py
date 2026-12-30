@@ -114,6 +114,26 @@ class TestCoreAndExporters(unittest.TestCase):
             rep_r = check_compatibility(base_dir, [red_dir], device="cpu")
             self.assertEqual(rep_r.overall_verdict, "red")
 
+    def test_check_reports_independent_donor_architecture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bw = _base_weights(3)
+            base_dir = _make_synthetic_ckpt(root / "base", bw, model_type="qwen2")
+            donor_dir = _make_synthetic_ckpt(root / "donor", bw, model_type="llama")
+            # Override architectures so donor genuinely discovers as llama
+            cfg_p = donor_dir / "config.json"
+            cfg = json.loads(cfg_p.read_text(encoding="utf-8"))
+            cfg["architectures"] = ["LlamaForCausalLM"]
+            cfg_p.write_text(json.dumps(cfg), encoding="utf-8")
+
+            rep = check_compatibility(base_dir, [donor_dir], device="cpu")
+            self.assertEqual(rep.arch_family, "qwen2")
+            self.assertEqual(rep.base_model_type, "qwen2")
+            self.assertEqual(rep.donors[0].arch_family, "llama")
+            self.assertEqual(rep.donors[0].model_type, "llama")
+            self.assertEqual(rep.donors[0].arch_source, "exact_model_type")
+            self.assertTrue(any("differs from base" in r for r in rep.donors[0].reasons))
+
     def test_cache_compile_randctrl_peft_and_merged_ulp_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

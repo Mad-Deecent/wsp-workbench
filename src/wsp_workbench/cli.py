@@ -153,14 +153,23 @@ def weights_check_cmd(
     except Exception as exc:
         _fail(exc)
 
+    base_mt = f", model_type={report.base_model_type}" if report.base_model_type else ""
+    base_src = (
+        f", arch_source={report.base_arch_source}"
+        if report.base_arch_source != "exact_model_type"
+        else ""
+    )
     typer.echo(
-        f"Base: {report.base_id} (arch={report.arch_family}, "
+        f"Base: {report.base_id} (arch_family={report.arch_family}{base_mt}{base_src}, "
         f"auto_lora_dtype={report.recommended_lora_dtype})"
     )
     for d in report.donors:
         tag = d.verdict.upper()
+        d_mt = f", model_type={d.model_type}" if d.model_type else ""
+        d_src = f", source={d.arch_source}" if d.arch_source != "exact_model_type" else ""
         typer.echo(
-            f"  [{tag:6s}] {d.donor_id}: rel_fro={d.mean_rel_fro*100:.4f}% "
+            f"  [{tag:6s}] {d.donor_id} (arch_family={d.arch_family}{d_mt}{d_src}): "
+            f"rel_fro={d.mean_rel_fro*100:.4f}% "
             f"embed={d.embed_mean_rel_fro*100:.4f}% lm_head={d.lm_head_mean_rel_fro*100:.4f}% "
             f"stable_rank={d.mean_stable_rank:.2f} top16={d.mean_top16_energy*100:.1f}%"
         )
@@ -237,6 +246,13 @@ def weights_validate_recipe_cmd(
             help="Fail unless scorecard.json passes all catalog scorecard gates.",
         ),
     ] = False,
+    require_metadata: Annotated[
+        bool,
+        typer.Option(
+            "--require-metadata",
+            help="Require base_model_id and arch_family metadata on scorecard.json.",
+        ),
+    ] = False,
 ) -> None:
     """Validate recipe YAML and optional scorecard JSON."""
     from wsp_workbench.weights.catalog import validate_recipe_bundle
@@ -248,6 +264,10 @@ def weights_validate_recipe_cmd(
             require_scorecard_gates=require_scorecard_gates,
             catalog=_resolve_catalog(catalog),
         )
+        if require_metadata and sc is not None:
+            meta_fails = sc.verify_scorecard_gates(spec, require_metadata=True)
+            if meta_fails:
+                raise ValueError(f"Scorecard metadata check failed: {'; '.join(meta_fails)}")
     except Exception as exc:
         _fail(exc)
     typer.echo(
