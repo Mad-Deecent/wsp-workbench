@@ -1,0 +1,65 @@
+# Product Charter — wsp-workbench
+
+## Mission
+
+Make small, inexpensive local language models behave like capable, self-improving specialist teams on modest hardware (such as a single consumer GPU or a small cluster) — without retraining base weights and without coupling the platform to any single domain.
+
+`wsp-workbench` builds this capability from the bottom up:
+
+1. **Latent / weight-space foundation (current focus):** Compile zero-training behavioral **Cartridges** from compatible donor checkpoints, compose them inside role-specialized **Ensembles** on one frozen **Base Checkpoint**, serve them through the **Cartridge Proxy**, and adapt mutable agents online without gradients (**Live Steward** + **Canary Gate**).
+2. **Task-agnostic harness seam:** Dispatch **Swarms** (one or more **Ensembles**) or single-agent loops into isolated **Sandboxes** against whatever environment, tools, or **Evaluator** a team brings, with evolutionary search when an **Evaluator** provides a feedback signal.
+3. **Retrieval & episodic memory (future layer, out of scope for now):** Connecting cross-run retrieval into the harness and weight layer once Layers 1 and 2 are proven.
+
+Even without any hosted demo, a user with a local GPU and a verifiable **Task** should be able to either pull a published **Recipe** / **Ensemble** or author and measure their own, run it through `wsp`, and inspect honest evidence of what worked, what did not, and what it cost.
+
+## User Experience (Illustrative Example, Not Mandatory Sequence)
+
+An engineer or researcher wants to optimize a C99 data structure (or verify a Lean proof, or tune a numerical kernel) on a single 12–24 GB GPU where one small base model struggles on its own:
+
+1. They select a published **Ensemble** (or mix and match published **Cartridge** **Recipes**) whose published benchmark results fit their **Base Checkpoint** and **Task** class — or, if existing artifacts fall flat, they check donor compatibility (`wsp weights check`), author a new **Recipe** / **Ensemble**, and measure it against their task verifier and the untouched base model.
+2. They supply their **Task** inputs, a target **Sandbox** image containing their toolchain, and an **Evaluator** that scores candidate outputs.
+3. They run `wsp` against their local OpenAI-compatible/vLLM endpoint. The workbench manages a separate **Cartridge Proxy** process (per [ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md)), dispatches specialist agents collaborating over a **Message Board** inside isolated **Sandboxes**, runs a baseline check once in the target **Sandbox**, and evolves candidates — optionally adapting mutable agents' **Cartridges** via **Live Steward** + **Canary Gate** while keeping anchor roles frozen.
+4. When an **Evaluator** crashes or the **Sandbox** toolchain is broken, the baseline check fails immediately with diagnostics rather than burning compute. When online weight adaptation fails its **Canary Gate**, the proxy rolls back cleanly and retains the previous verified **Cartridge**.
+
+## Functional Requirements
+
+- **FR-01 — Deterministic Cartridge compilation & typed architecture gating:** Check base and donor **Architecture Family** / **Model Type** independently alongside tensor/ABI and spectral compatibility, cache reusable **Donor Bases**, compile reproducible **Cartridges** from declarative **Recipes**, and export standard LoRA artifacts.
+- **FR-02 — Authoring & consuming declarative Ensembles and Recipes:** Support both pulling off-the-shelf artifacts and authoring/exporting custom **Recipes** and **Ensembles** (role contracts with `use_for`/`avoid_for`, delegation, budget shares, and frozen-vs-mutable adaptation rules) under `recipes/` and `examples/`.
+- **FR-03 — Safe multi-LoRA serving & online adaptation:** Route agent traffic through a separate **Cartridge Proxy** process ([ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md)) with serialized zero-drop swaps, bounded **Live Steward** proposals (**Level A Mutation**), and **Canary Gate** rollback.
+- **FR-04 — Pluggable Sandbox & Swarm dispatch:** Run single-agent loops or **Swarms** (one or more **Ensembles**) over pluggable **Sandbox** backends (`docker` or cluster sandboxes for untrusted candidates; `local` for trusted code only, with no filesystem or network isolation) with user-provided container images and **Evaluators**, running a target-**Sandbox** baseline check when an **Evaluator** is configured.
+- **FR-05 — Separation of user tasks vs. developer benchmarks:** Keep user-facing task execution cleanly in `src/wsp_workbench/` (`wsp` CLI) and developer A/B/placebo evaluations strictly in `experiments/` — where developer benchmarks must exercise the real `wsp` primitives rather than bypassing them with shadow runners.
+- **FR-06 — Bundled portable agent skills (deferred until FR-01–04 stabilize):** Ship thin, leak-free skills under `skills/` that operate `wsp` directly so users and agents follow platform contracts without ad-hoc workaround scripts.
+
+## Quality Requirements
+
+- **NFR-01 — Brutal honesty & reproducibility:** Every published **Recipe** / **Ensemble** benchmark record (`scorecard.json`) and evaluation finding retains positive, negative, and null results, records immutable provenance (commit SHA, config hash, model revision, sandbox image digest, seed), preserves historical canonical hashes, and gates published artifacts against both the frozen base model and a spectrum-matched random control (and, for online adaptation, additionally the frozen **Ensemble** and a matched-schedule placebo, under matched compute budgets including **Canary Gate** overhead). *Challengeable by:* re-running the recorded `experiments/` spec from the pinned commit and verifying provenance hashes and raw logs.
+- **NFR-02 — Lean core & clean optional boundaries:** Installing core `wsp-workbench` stays fast and free of heavy ML or orchestrator dependencies (`torch`, `numpy`, `openevolve`, `legion`), isolated behind explicit optional extras verified in non-editable wheel CI. *Challengeable by:* clean-venv wheel install and import boundary tests.
+- **NFR-03 — Fail-closed safety & process isolation:** Untrusted candidate code executes only inside isolating **Sandbox** backends (`docker` or cluster sandboxes) with strict timeouts — never on `local`, which is strictly trusted-code-only with neither filesystem nor network isolation; **Cartridge Proxy** and **Sandbox Auth Proxy** remain separate processes ([ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md)); static benchmark arms cannot invoke live weight swaps; failed proxy/steward operations roll back and never leak upstream credentials. *Challengeable by:* negative tests covering credential redaction, swap guards, timeouts, two-process `traceparent` propagation, and teardown on interrupt.
+- **NFR-04 — Platform portability:** Core package, **Recipes**, **Ensembles**, examples, and bundled skills contain zero private infrastructure, hostnames, or cluster-specific assumptions. *Challengeable by:* automated leak checks and running examples on stock Docker + any OpenAI-compatible/vLLM server.
+
+## Non-Goals and Boundaries
+
+- **Not a domain toolchain:** `wsp-workbench` does not bundle Lean, EDA/chip simulators, C compilers, or data-lake connectors. Users supply their own **Sandbox** image, **Evaluator**, or domain tools.
+- **Not a hosted cluster manager or gateway:** Cluster deployment, GPU slicing, shared model routing, and node scheduling live outside `wsp-workbench`; the workbench only talks to an endpoint URL and a pluggable **Sandbox** backend.
+- **Not a general enterprise agent platform (yet):** Open-ended non-verifiable workflows may use standalone collaborative **Swarms**, but online weight-space self-evolution requires a measurable feedback signal and is not promised where no **Evaluator** exists.
+- **Not a clinical-trial CLI for end users:** Multi-arm schedules, paired seeds, placebo controls, and permutation tests belong in `experiments/` for developer validation and research verification — not in the everyday user workflow.
+- **Not mandatory local-vs-sandbox parity for every user:** Everyday runs execute one baseline check inside the target **Sandbox** (so container-only toolchains like EDA or Lean work). Local-vs-sandbox **Grader Parity** (`wsp check-parity`) stays opt-in for users and mandatory for remote developer benchmark graders/proxies.
+- **Replaceable choices (not hard constraints):** Specific upstream runners (OpenEvolve, Legion, Pi), specific base models, and specific example tasks (C99, Python numerical optimization, math/proofs) are interchangeable behind clean seams.
+
+## Success and Open Questions
+
+**Supporting evidence:**
+- On at least 2–3 concrete example domains, a small local base model equipped with a published **Cartridge** / **Ensemble** / **Swarm** configuration demonstrably outperforms the required controls under matched compute budgets (including **Canary Gate** overhead), running strictly through `wsp` with zero workaround scripts:
+  - *Static **Cartridge** / **Ensemble** claims:* outperform both the frozen **Base Checkpoint** and a spectrum-matched random control.
+  - *Online adaptation claims:* additionally outperform both the frozen **Ensemble** and a matched-schedule placebo control.
+
+**Falsifying evidence:**
+- Static **Cartridges** / **Ensembles** fail to beat the frozen **Base Checkpoint** or spectrum-matched random control, or online weight-space adaptation fails to beat frozen **Ensembles** or matched-schedule placebos after accounting for **Canary Gate** overhead — in which case we publish those negative findings honestly and lean on the verified static configuration + Layer 2 harness improvements rather than forcing **Live Steward** where data does not earn it.
+
+**Open questions:**
+- Exact execution-strategy mapping between `wsp-ensemble/v1` role bindings and upstream runners (OpenEvolve, Legion) without leaking runner-specific fields (like `synthesizer`) into the **Ensemble** schema.
+- Which 2–3 showcase **Recipes** / **Ensembles** + benchmark results we prioritize proving end-to-end first.
+
+## Recurring Check (For Development & Review Instructions)
+
+> Read `CHARTER.md` at the start of development or review and after handoff or context loss. Identify the user outcome, applicable requirements (`FR-*` / `NFR-*`), and acceptance evidence. Revisit them at each consequential design decision, scope change, and milestone. Before closing, compare the delivered behavior with the charter and state what remains unverified. Resolve material conflicts with the owner; do not silently revise intent to fit code or tests.
