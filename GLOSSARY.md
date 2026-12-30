@@ -45,8 +45,8 @@ A collection (squad) of agents bundled together for their complementary behavior
 _Avoid_: Merge, soup, multi-adapter bag, cartridge bundle
 
 **Swarm**:
-One or more **Ensembles** collaborating on a **Task** through a shared **Message Board**.
-_Avoid_: Parallel worker loop (no peer collaboration), thread pool, single-agent batch
+One or more **Ensembles** executing a **Task** under a shared execution strategy, optionally collaborating through a shared **Message Board** when enabled by that strategy.
+_Avoid_: Parallel worker loop (no Ensemble structure), thread pool, single-agent batch
 
 **Task**:
 The domain problem supplied by the user: a goal, optional starting artifact and **Evaluator**, and target **Sandbox** environment.
@@ -105,7 +105,7 @@ A pre-request generation limit derived from estimated remaining allowance and re
 _Avoid_: Hard cap, rate limit, timeout
 
 **Run Session**:
-A durable, provenance-pinned execution ledger tracking an evolutionary run across one or more resumed segments — linking configuration hashes, progress, cumulative budget accounting, isolated trace segments, and checkpoint pointers without losing completed work on interruption.
+A durable, provenance-pinned execution ledger tracking an evolutionary run across one or more resumed segments — linking configuration hashes, progress, cumulative budget accounting, isolated trace segments, and checkpoint pointers so interrupted runs recover through the last committed checkpoint.
 _Avoid_: Campaign manifest (reserved for controlled benchmarks in `experiments/`), checkpoint file, log dump
 
 ### Developer Benchmarks & Evals
