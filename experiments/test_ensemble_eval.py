@@ -977,3 +977,310 @@ def test_adaptation_arm_prereg_and_mutable_vs_frozen_trace_checks(tmp_path: Path
             image_digest="sha256:x",
             allow_dirty=True,
         )
+
+
+def test_run_evolve_preserves_completed_zero_candidate_search_not_infra_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from openevolve.controller import EvolutionFailedError
+
+    import wsp_workbench.evolution.runner as runner_mod
+    from wsp_workbench.evolution.runner import GeneratorSpec, RunSpec, TelemetrySpec, run_evolve
+
+    qs = Path(__file__).resolve().parents[1] / "examples" / "quickstart"
+
+    class _TruncatingHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            body = json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {"content": "still thinking..."},
+                            "finish_reason": "length",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 100, "completion_tokens": 200, "total_tokens": 300},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _TruncatingHandler)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    try:
+        # 1) Legitimate completed 0/2 search with HTTP 200 & length truncations -> PRESERVED.
+        events_ok = tmp_path / "events_ok.jsonl"
+
+        def _fake_zero_cand(**kwargs: Any) -> Any:
+            import httpx
+
+            cfg = kwargs["config"]
+            base_url = cfg.llm.models[0].api_base
+            for _ in range(2):
+                httpx.post(
+                    f"{base_url}/chat/completions",
+                    json={"model": "stub", "messages": [{"role": "user", "content": "hi"}]},
+                    timeout=5,
+                )
+            raise EvolutionFailedError(
+                "Evolution failed: 0/2 iterations produced a candidate program. "
+                "Last error: No valid code found in response"
+            )
+
+        monkeypatch.setattr(runner_mod, "run_evolution", _fake_zero_cand)
+        summary = run_evolve(
+            RunSpec(
+                initial_program=qs / "initial_program.py",
+                evaluator=qs / "evaluator.py",
+                config_path=qs / "config.yaml",
+                iterations=2,
+                out_dir=tmp_path / "run_ok",
+                generator=GeneratorSpec(
+                    mode="vllm",
+                    model="stub",
+                    base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                    api_key="EMPTY",
+                    preflight_evaluator=True,
+                ),
+                telemetry=TelemetrySpec(run_id="r-ok", events_jsonl=events_ok),
+                preserve_zero_candidate_outcome=True,
+            )
+        )
+        assert summary["outcome_status"] == "completed_zero_valid_candidates"
+        assert summary["zero_valid_candidates"] is True
+        assert summary["valid_candidates"] == 0
+        assert summary["iterations_completed"] == 2
+        assert summary["truncations"] == 2
+        assert summary["best_generated_score"] is None
+        assert summary["improvement_over_baseline"] == 0.0
+        assert summary["best_score"] == summary["baseline_score"]
+        assert summary["search_failure_reason"] == "No valid code found in response"
+        assert summary["total_tokens"] == 600
+        assert summary["proxy_stats"]["requests"] == 2
+
+        # 2) Infrastructure error string -> MUST RE-RAISE.
+        def _fake_infra_msg(**kwargs: Any) -> Any:
+            raise EvolutionFailedError(
+                "Evolution failed: 0/2 iterations produced a candidate program. "
+                "Last error: Server error '502 Bad Gateway'"
+            )
+
+        monkeypatch.setattr(runner_mod, "run_evolution", _fake_infra_msg)
+        with pytest.raises(EvolutionFailedError, match="502 Bad Gateway"):
+            run_evolve(
+                RunSpec(
+                    initial_program=qs / "initial_program.py",
+                    evaluator=qs / "evaluator.py",
+                    config_path=qs / "config.yaml",
+                    iterations=2,
+                    out_dir=tmp_path / "run_infra_msg",
+                    generator=GeneratorSpec(
+                        mode="vllm",
+                        model="stub",
+                        base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                        api_key="EMPTY",
+                        preflight_evaluator=True,
+                    ),
+                    telemetry=TelemetrySpec(run_id="r-bad", events_jsonl=tmp_path / "events_bad.jsonl"),
+                    preserve_zero_candidate_outcome=True,
+                )
+            )
+
+        # 3) Missing HTTP 200 requests in trace -> MUST RE-RAISE even with benign message.
+        events_short = tmp_path / "events_short.jsonl"
+
+        def _fake_short(**kwargs: Any) -> Any:
+            raise EvolutionFailedError(
+                "Evolution failed: 0/2 iterations produced a candidate program. "
+                "Last error: No valid code found in response"
+            )
+
+        monkeypatch.setattr(runner_mod, "run_evolution", _fake_short)
+        with pytest.raises(EvolutionFailedError):
+            run_evolve(
+                RunSpec(
+                    initial_program=qs / "initial_program.py",
+                    evaluator=qs / "evaluator.py",
+                    config_path=qs / "config.yaml",
+                    iterations=2,
+                    out_dir=tmp_path / "run_short",
+                    generator=GeneratorSpec(
+                        mode="vllm",
+                        model="stub",
+                        base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                        api_key="EMPTY",
+                        preflight_evaluator=True,
+                    ),
+                    telemetry=TelemetrySpec(run_id="r-short", events_jsonl=events_short),
+                    preserve_zero_candidate_outcome=True,
+                )
+            )
+
+        # 4) Default preserve_zero_candidate_outcome=False keeps raising EvolutionFailedError.
+        monkeypatch.setattr(runner_mod, "run_evolution", _fake_zero_cand)
+        with pytest.raises(EvolutionFailedError):
+            run_evolve(
+                RunSpec(
+                    initial_program=qs / "initial_program.py",
+                    evaluator=qs / "evaluator.py",
+                    config_path=qs / "config.yaml",
+                    iterations=2,
+                    out_dir=tmp_path / "run_default",
+                    generator=GeneratorSpec(
+                        mode="vllm",
+                        model="stub",
+                        base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                        api_key="EMPTY",
+                        preflight_evaluator=True,
+                    ),
+                    telemetry=TelemetrySpec(run_id="r-def", events_jsonl=tmp_path / "events_def.jsonl"),
+                )
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+        t.join(timeout=5)
+
+
+def test_verify_control_equivalence_enforces_matched_parameters(tmp_path: Path) -> None:
+    import yaml
+
+    from wsp_workbench.serving.ensemble import load_ensemble
+
+    base_manifest = {
+        "model_revision": "main",
+        "image_digest": "img:v1",
+        "seed": 101,
+        "config": {
+            "config_file_sha256": "aaa",
+            "evaluator_sha256": "bbb",
+            "initial_program_sha256": "ccc",
+            "iterations": 12,
+            "enable_thinking": True,
+            "mode": "vllm",
+            "sandbox": "local",
+            "eval_sandbox": "substrate",
+            "eval_image": "python:3.12-slim",
+            "max_token_budget": None,
+            "synthesizer_role": "coding",
+            "swarm_agents": 1,
+            "role_counts": None,
+            "adaptation_arm": "static",
+        },
+    }
+    arm2 = {**base_manifest, "config": {**base_manifest["config"], "arm_kind": "ensemble"}}
+    ens_doc = {
+        "schema_version": "wsp-ensemble/v1",
+        "name": "eq-a",
+        "description": "A",
+        "base_model": {"model_id": "Qwen/Qwen3-8B", "arch_family": "qwen2", "model_type": "qwen3"},
+        "roles": {
+            "coding": {
+                "adapter_id": "hf://org/a",
+                "summary": "Coder.",
+                "use_for": ["solve"],
+                "avoid_for": ["break"],
+                "budget_share": 1.0,
+            }
+        },
+    }
+    pa = tmp_path / "a.yaml"
+    pb = tmp_path / "b.yaml"
+    pa.write_text(yaml.safe_dump(ens_doc), encoding="utf-8")
+    pb.write_text(
+        yaml.safe_dump({**ens_doc, "name": "eq-b", "roles": {"coding": {**ens_doc["roles"]["coding"], "adapter_id": "hf://org/b"}}}),
+        encoding="utf-8",
+    )
+    res = ree.verify_control_equivalence(
+        [base_manifest, arm2], ensemble_specs=[load_ensemble(pa), load_ensemble(pb)]
+    )
+    assert res["passed"] is True
+
+    # Mismatched decoding flag fails closed.
+    arm_bad = {**base_manifest, "config": {**base_manifest["config"], "enable_thinking": False}}
+    with pytest.raises(ValueError, match="enable_thinking"):
+        ree.verify_control_equivalence([base_manifest, arm_bad])
+
+    # Mismatched role prompt fails closed.
+    pc = tmp_path / "c.yaml"
+    pc.write_text(
+        yaml.safe_dump({**ens_doc, "name": "eq-c", "roles": {"coding": {**ens_doc["roles"]["coding"], "summary": "Different."}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="role_prompts"):
+        ree.verify_control_equivalence(
+            [base_manifest, arm2], ensemble_specs=[load_ensemble(pa), load_ensemble(pc)]
+        )
+
+
+def test_recover_zero_candidate_eval_result_verifies_and_fails_closed(tmp_path: Path) -> None:
+    import json
+
+    out_dir = tmp_path / "recovered"
+    tdir = out_dir / "traces" / "run1-abc"
+    ldir = out_dir / "run" / "logs"
+    tdir.mkdir(parents=True)
+    ldir.mkdir(parents=True)
+    (out_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "dirty": False,
+                "seed": 202,
+                "git_sha": "f00a4ff",
+                "config": {
+                    "arm_kind": "base_model",
+                    "base_model": "Qwen/Qwen3-8B",
+                    "iterations": 2,
+                    "manage_proxy": False,
+                    "proxy_remote_hf_passthrough": False,
+                    "mode": "vllm",
+                    "sandbox": "local",
+                    "eval_sandbox": "substrate",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (out_dir / "parity_report.json").write_text(
+        json.dumps({"passed": True, "valid": {"delta": 0.0}}), encoding="utf-8"
+    )
+    spans = [
+        {"name": "evoswarm.eval.candidate", "evoswarm.eval_phase": "preflight", "evoswarm.run_id": "run1", "eval_failed": False, "score": 0.3718},
+        {"name": "wsp.auth_proxy.request", "wsp.run_id": "run1", "model": "Qwen/Qwen3-8B", "status_code": 200, "error_class": "", "finish_reason": "length", "prompt_tokens": 100, "completion_tokens": 6144, "total_tokens": 6244},
+        {"name": "wsp.auth_proxy.request", "wsp.run_id": "run1", "model": "Qwen/Qwen3-8B", "status_code": 200, "error_class": "", "finish_reason": "length", "prompt_tokens": 100, "completion_tokens": 6144, "total_tokens": 6244},
+    ]
+    (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
+    (ldir / "openevolve_1.log").write_text(
+        "ERROR - None of the 2 iterations produced a candidate program. Last error: No valid code found in response\n",
+        encoding="utf-8",
+    )
+    rec = ree.recover_zero_candidate_eval_result(out_dir)
+    assert rec["recovered_from_artifacts"] is True
+    assert rec["trace_model_assertion"]["passed"] is True
+    rs = rec["run_summary"]
+    assert rs["best_score"] == 0.3718
+    assert rs["best_generated_score"] is None
+    assert rs["improvement_over_baseline"] == 0.0
+    assert rs["valid_candidates"] == 0
+    assert rs["truncations"] == 2
+    assert rs["total_tokens"] == 12488
+
+    # Corrupt one span with HTTP 502 -> recovery MUST fail closed.
+    spans[-1]["status_code"] = 502
+    spans[-1]["error_class"] = "timeout"
+    (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="infrastructure/HTTP errors"):
+        ree.recover_zero_candidate_eval_result(out_dir)

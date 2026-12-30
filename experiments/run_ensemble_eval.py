@@ -625,6 +625,7 @@ def run_ensemble_eval(
                 preflight_evaluator=True,
             ),
             telemetry=TelemetrySpec(run_id=effective_run_id, events_jsonl=events_path),
+            preserve_zero_candidate_outcome=True,
         )
     )
     mutable_route_set = (
@@ -659,6 +660,275 @@ def run_ensemble_eval(
         "run_summary": run_summary,
     }
     session.write_json("eval_result.json", record)
+    return record
+
+
+_EQUIVALENCE_CONFIG_KEYS = (
+    "config_file_sha256",
+    "evaluator_sha256",
+    "initial_program_sha256",
+    "iterations",
+    "enable_thinking",
+    "mode",
+    "sandbox",
+    "eval_sandbox",
+    "eval_image",
+    "max_token_budget",
+    "synthesizer_role",
+    "swarm_agents",
+    "role_counts",
+    "adaptation_arm",
+)
+_EQUIVALENCE_MANIFEST_KEYS = ("model_revision", "image_digest")
+
+
+def verify_control_equivalence(
+    records_or_manifests: list[dict[str, Any]],
+    *,
+    ensemble_specs: list[Any] | None = None,
+    require_same_seed: bool = True,
+) -> dict[str, Any]:
+    """Enforce matched control parameters across paired experimental arms.
+
+    Accepts either `eval_result` dicts (containing `"manifest"`) or raw `manifest` dicts.
+    Raises `ValueError` on any mismatch so asymmetric comparisons fail closed.
+    """
+    if len(records_or_manifests) < 2:
+        raise ValueError("verify_control_equivalence requires at least two arm records.")
+    manifests = [
+        r["manifest"] if isinstance(r.get("manifest"), dict) else r
+        for r in records_or_manifests
+    ]
+    mismatches: dict[str, list[Any]] = {}
+    for key in _EQUIVALENCE_CONFIG_KEYS:
+        vals = [(m.get("config") or {}).get(key) for m in manifests]
+        if len({json.dumps(v, sort_keys=True) for v in vals}) > 1:
+            mismatches[f"config.{key}"] = vals
+    for key in _EQUIVALENCE_MANIFEST_KEYS:
+        vals = [m.get(key) for m in manifests]
+        if len({json.dumps(v, sort_keys=True) for v in vals}) > 1:
+            mismatches[key] = vals
+    if require_same_seed:
+        vals = [m.get("seed") for m in manifests]
+        if len({json.dumps(v, sort_keys=True) for v in vals}) > 1:
+            mismatches["seed"] = vals
+    if ensemble_specs is not None:
+        if len(ensemble_specs) < 2:
+            raise ValueError("ensemble_specs must contain at least two specs when provided.")
+        prompts = [e.compile_role_prompts() for e in ensemble_specs]
+        if len({json.dumps(p, sort_keys=True) for p in prompts}) > 1:
+            mismatches["ensemble.role_prompts"] = [
+                sorted(name for name, _prompt in p) for p in prompts
+            ]
+        bases = [e.base_model.model_dump() for e in ensemble_specs]
+        if len({json.dumps(b, sort_keys=True) for b in bases}) > 1:
+            mismatches["ensemble.base_model"] = bases
+    if mismatches:
+        raise ValueError(f"Control equivalence check failed across arms: {mismatches}")
+    return {
+        "passed": True,
+        "arms_checked": len(manifests),
+        "require_same_seed": bool(require_same_seed),
+        "checked_config_keys": list(_EQUIVALENCE_CONFIG_KEYS),
+        "checked_manifest_keys": list(_EQUIVALENCE_MANIFEST_KEYS),
+        "checked_ensemble_prompts": ensemble_specs is not None,
+    }
+
+
+def recover_zero_candidate_eval_result(
+    out_dir: Path | str,
+    *,
+    ensemble_path: Path | str | None = None,
+    base_model: str | None = None,
+    require_remote_parity: bool = True,
+) -> dict[str, Any]:
+    """Verify and record a completed `0/N` valid-candidate run from existing artifacts.
+
+    Fails closed if the run is dirty, parity failed, any HTTP/timeout error occurred,
+    fewer than `N` HTTP-200 requests completed, trace model assertions fail, or the
+    OpenEvolve log does not explicitly confirm `None of the N iterations produced a candidate program`.
+    Preserves the original `manifest.json` untouched.
+    """
+    from wsp_workbench.evolution.runner import (
+        _INFRA_ERROR_RE,
+        _summarize_proxy_trace,
+        extract_usage_totals,
+    )
+    from wsp_workbench.serving.ensemble import load_ensemble
+
+    out_p = Path(out_dir)
+    manifest_path = out_p / "manifest.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Missing manifest.json in {out_p}")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("dirty") is not False:
+        raise RuntimeError(f"Refusing to recover dirty run manifest in {out_p}")
+
+    cfg = manifest.get("config") or {}
+    arm_kind = str(cfg.get("arm_kind") or "")
+    iterations = int(cfg.get("iterations") or 0)
+    if iterations <= 0:
+        raise RuntimeError(f"Invalid iterations={iterations} in {manifest_path}")
+
+    parity_path = out_p / "parity_report.json"
+    parity_result: dict[str, Any] | None = None
+    if parity_path.is_file():
+        parity_result = json.loads(parity_path.read_text(encoding="utf-8"))
+    if require_remote_parity and (parity_result is None or not parity_result.get("passed")):
+        raise RuntimeError(f"Parity check missing or failed in {out_p}")
+
+    trace_files = sorted((out_p / "traces").glob("*/events.jsonl"))
+    if not trace_files:
+        raise FileNotFoundError(f"No isolated traces/*/events.jsonl found in {out_p}")
+    events_path = trace_files[-1]
+    cartridge_events_path = events_path.with_name("cartridge_proxy_events.jsonl")
+
+    run_id = ""
+    baseline_score: float | None = None
+    for line in events_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        rec = json.loads(line)
+        if not run_id and rec.get("evoswarm.run_id"):
+            run_id = str(rec["evoswarm.run_id"])
+        if rec.get("name") == "evoswarm.eval.candidate" and rec.get("evoswarm.eval_phase") == "preflight":
+            if rec.get("eval_failed"):
+                raise RuntimeError(f"Preflight evaluator failed in {events_path}")
+            baseline_score = float(rec["score"])
+    if baseline_score is None:
+        raise RuntimeError(f"Missing preflight baseline score span in {events_path}")
+
+    trace_stats = _summarize_proxy_trace(str(events_path), run_id)
+    if trace_stats["http_errors"] > 0:
+        raise RuntimeError(
+            f"Refusing to recover run with infrastructure/HTTP errors in {events_path}: {trace_stats}"
+        )
+    if trace_stats["ok_requests"] != iterations:
+        raise RuntimeError(
+            f"Expected {iterations} ok proxy requests in {events_path}, got {trace_stats['ok_requests']}"
+        )
+
+    logs = sorted((out_p / "run" / "logs").glob("openevolve_*.log"))
+    if not logs:
+        raise FileNotFoundError(f"Missing openevolve_*.log in {out_p / 'run' / 'logs'}")
+    log_text = logs[-1].read_text(encoding="utf-8")
+    m = re.search(
+        r"None of the\s+(\d+)\s+iterations produced a candidate program\.\s*Last error:\s*(.+)",
+        log_text,
+    )
+    if not m:
+        raise RuntimeError(f"Log {logs[-1]} does not confirm completed zero-candidate search.")
+    log_iters = int(m.group(1))
+    last_error = m.group(2).strip()
+    if log_iters != iterations:
+        raise RuntimeError(f"Log iteration count {log_iters} != manifest iterations {iterations}.")
+    if _INFRA_ERROR_RE.search(last_error):
+        raise RuntimeError(f"Refusing to recover infrastructure failure reason: {last_error!r}")
+
+    manage_proxy = bool(cfg.get("manage_proxy"))
+    remote_hf = bool(cfg.get("proxy_remote_hf_passthrough"))
+    expected_routes: set[str] | None = None
+    exact_carts: dict[str, str] = {}
+    prefix_carts: dict[str, str] = {}
+    expected_base = (base_model or cfg.get("base_model") or "").strip() or None
+    if arm_kind == "ensemble":
+        if ensemble_path is None:
+            raise ValueError("ensemble_path is required to recover an ensemble arm.")
+        ens = load_ensemble(ensemble_path)
+        expected_routes = set(ens.role_route_map().values())
+        if manage_proxy:
+            exact_carts, prefix_carts = expected_cartridge_names(
+                ens, remote_hf_passthrough=remote_hf
+            )
+
+    trace_assertion = verify_trace_model_ids(
+        arm_kind=arm_kind,
+        events_path=events_path,
+        cartridge_events_path=cartridge_events_path if manage_proxy else None,
+        expected_base_model=expected_base if arm_kind == "base_model" else None,
+        expected_routes=expected_routes,
+        expected_exact_cartridges=exact_carts,
+        expected_cartridge_prefixes=prefix_carts,
+        manage_proxy=manage_proxy,
+        proxy_requests=trace_stats["requests"],
+        run_id=run_id,
+        require=True,
+    )
+    (out_p / "trace_model_assertion.json").write_text(
+        json.dumps(trace_assertion, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    if not trace_assertion["passed"]:
+        raise RuntimeError(f"Trace model-ID assertion failed: {trace_assertion['failures']}")
+
+    prompt_toks = 0
+    comp_toks = 0
+    total_toks = 0
+    for line in events_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        rec = json.loads(line)
+        if rec.get("name") == "wsp.auth_proxy.request":
+            prompt_toks += int(rec.get("prompt_tokens") or 0)
+            comp_toks += int(rec.get("completion_tokens") or 0)
+            total_toks += int(rec.get("total_tokens") or 0)
+    oe_totals = extract_usage_totals(out_p / "run")
+    proxy_stats = {
+        "requests": trace_stats["requests"],
+        "prompt_tokens": prompt_toks,
+        "completion_tokens": comp_toks,
+        "total_tokens": total_toks,
+        "blocked": 0,
+        "estimated_usage_requests": 0,
+    }
+    run_summary: dict[str, Any] = {
+        "run_id": run_id,
+        "mode": cfg.get("mode"),
+        "sandbox": cfg.get("sandbox"),
+        "eval_sandbox": cfg.get("eval_sandbox"),
+        "iterations": iterations,
+        "iterations_completed": log_iters,
+        "managed_proxy": manage_proxy,
+        "outcome_status": "completed_zero_valid_candidates",
+        "zero_valid_candidates": True,
+        "valid_candidates": 0,
+        "search_failure_reason": last_error,
+        "truncations": trace_stats["truncations"],
+        "baseline_score": baseline_score,
+        "best_score": baseline_score,
+        "best_generated_score": None,
+        "improvement_over_baseline": 0.0,
+        "prompt_tokens": prompt_toks,
+        "completion_tokens": comp_toks,
+        "total_tokens": total_toks,
+        "proxy_stats": proxy_stats,
+        "token_accounting": {
+            "source": "recovered_proxy_trace",
+            "proxy_complete": total_toks > 0,
+            "proxy_tokens": {
+                "prompt_tokens": prompt_toks,
+                "completion_tokens": comp_toks,
+                "total_tokens": total_toks,
+            },
+            "openevolve_tokens": {
+                "prompt_tokens": int(oe_totals.get("prompt_tokens", 0) or 0),
+                "completion_tokens": int(oe_totals.get("completion_tokens", 0) or 0),
+                "total_tokens": int(oe_totals.get("total_tokens", 0) or 0),
+            },
+        },
+        "recovered_from_artifacts": True,
+        "seed": int(manifest["seed"]),
+    }
+    record = {
+        "schema": "wsp-ensemble-eval-result/v1",
+        "manifest": manifest,
+        "parity_report": parity_result,
+        "trace_model_assertion": trace_assertion,
+        "run_summary": run_summary,
+        "recovered_from_artifacts": True,
+    }
+    (out_p / "eval_result.json").write_text(
+        json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
     return record
 
 
