@@ -826,7 +826,8 @@ def test_swarm_rejects_unknown_role_model_typo_and_implicit_cycling() -> None:
         )
 
 
-def test_runner_threads_role_counts_for_four_agents_across_three_roles() -> None:
+@pytest.mark.asyncio
+async def test_runner_threads_role_counts_for_four_agents_across_three_roles() -> None:
     from types import SimpleNamespace
 
     from wsp_workbench.evolution.runner import OpenEvolveClientFactory
@@ -836,11 +837,56 @@ def test_runner_threads_role_counts_for_four_agents_across_three_roles() -> None
         swarm_agents=4,
         role_models={"refiner": "m-ref", "explorer": "m-exp", "critic": "m-crit"},
         role_counts={"refiner": 2, "explorer": 1, "critic": 1},
+        select_best=False,
     )
     assert fac.role_counts == {"refiner": 2, "explorer": 1, "critic": 1}
     assert pickle.loads(pickle.dumps(fac)) == fac
     client = fac(SimpleNamespace(name="default-m", api_base="http://router.local/v1", api_key="EMPTY"))
     assert [name for name, _ in client._roster] == ["refiner", "refiner", "explorer", "critic"]
+
+    # Dispatch and verify 4 unique session IDs, 4 unique board agent names, and role-based models.
+    session_ids: list[str] = []
+    minted_agents: list[str] = []
+    models_seen: dict[str, str] = {}
+
+    class _RecordingBoard(_FakeBoard):
+        def mint_agent_token(self, agent_name: str) -> str:
+            minted_agents.append(agent_name)
+            return f"tok-{agent_name}"
+
+    def _sb_factory(sid: str) -> _FakeSandbox:
+        session_ids.append(sid)
+
+        class _CapSB(_FakeSandbox):
+            async def exec(
+                self,
+                command: str,
+                cwd: str | None = None,
+                env: dict[str, str] | None = None,
+                timeout_sec: int | None = None,
+            ) -> SandboxExecResult:
+                if "models.json" in command:
+                    for m in ("m-ref", "m-exp", "m-crit"):
+                        if m in command:
+                            models_seen[sid] = m
+                return await super().exec(command, cwd=cwd, env=env, timeout_sec=timeout_sec)
+
+        return _CapSB("def f():\n    return 2\n", "HYPOTHESIS: h\nCHANGE: c")
+
+    client.board = _RecordingBoard()
+    client.sandbox_factory = _sb_factory
+    client._synthesizer = _StubLLM("```python\ndef f():\n    return 3\n```")
+    await client.generate("improve sol.py")
+
+    assert len(session_ids) == 4
+    assert len(set(session_ids)) == 4
+    assert len(minted_agents) == 4
+    assert len(set(minted_agents)) == 4
+    ref_sids = [s for s in session_ids if "refiner" in s]
+    assert len(ref_sids) == 2
+    assert all(models_seen[s] == "m-ref" for s in ref_sids)
+    assert any("explorer" in s and models_seen[s] == "m-exp" for s in session_ids)
+    assert any("critic" in s and models_seen[s] == "m-crit" for s in session_ids)
 
 
 @pytest.mark.asyncio

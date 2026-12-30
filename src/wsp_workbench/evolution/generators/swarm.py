@@ -323,6 +323,7 @@ class SwarmLLM(LLMInterface):
     async def _run_specialist(
         self,
         batch_id: str,
+        role_idx: int,
         role_name: str,
         role_template: str,
         prep: PreparedSandboxSession,
@@ -340,7 +341,7 @@ class SwarmLLM(LLMInterface):
         specialist_model = self.role_models.get(role_name) or self.model
         try:
             return await run_pi_sandbox_once(
-                session_id=f"sw-{batch_id}-{role_name}",
+                session_id=f"sw-{batch_id}-{role_name}-{role_idx}",
                 start_code=prep.start_code,
                 task_prompt=prompt,
                 model=specialist_model,
@@ -352,7 +353,7 @@ class SwarmLLM(LLMInterface):
                 verify_cmd=prep.effective_verify,
                 evaluator_source=self.evaluator_source,
                 board=self.board,
-                agent_name=f"{role_name}-{batch_id}",
+                agent_name=f"{role_name}-{role_idx}-{batch_id}",
                 max_tokens=self.max_tokens,
                 max_turns=self.max_turns,
                 output_budget=self.output_budget,
@@ -391,12 +392,13 @@ class SwarmLLM(LLMInterface):
             *(
                 self._run_specialist(
                     batch_id,
+                    role_idx,
                     role_name,
                     role_tmpl,
                     prep,
                     combined,
                 )
-                for role_name, role_tmpl in picked_roles
+                for role_idx, (role_name, role_tmpl) in enumerate(picked_roles)
             )
         )
 
