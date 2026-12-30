@@ -261,3 +261,68 @@ def test_run_evolve_separate_evaluator_models_marks_proxy_incomplete(
     assert acct["source"] == "openevolve_log_or_checkpoint"
     assert summary["total_tokens"] == acct["openevolve_tokens"]["total_tokens"]
     assert summary["total_tokens"] != acct["proxy_tokens"]["total_tokens"]
+
+
+def test_run_evolve_partial_usage_marks_proxy_incomplete(tmp_path: Path) -> None:
+    class _PartialUsageHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            payload = json.dumps(
+                {
+                    "choices": [{"message": {"content": f"```python\n{_IMPROVED}\n```"}}],
+                    "usage": {"prompt_tokens": 100},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    qs = Path(__file__).resolve().parents[1] / "examples" / "quickstart"
+    out_dir = tmp_path / "run-partial"
+    logs_dir = out_dir / "logs"
+    logs_dir.mkdir(parents=True)
+    (logs_dir / "openevolve_zzzzzz_ref.log").write_text(
+        "INFO - Total LLM Token Usage (1 calls): "
+        "total_tokens=432 (prompt_tokens=300, completion_tokens=132)\n",
+        encoding="utf-8",
+    )
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _PartialUsageHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        summary = run_evolve(
+            RunSpec(
+                initial_program=qs / "initial_program.py",
+                evaluator=qs / "evaluator.py",
+                config_path=qs / "config.yaml",
+                iterations=1,
+                parallel_evaluations=1,
+                out_dir=out_dir,
+                generator=GeneratorSpec(
+                    mode="vllm",
+                    model="stub-model",
+                    base_url=f"http://127.0.0.1:{port}/v1",
+                    api_key="EMPTY",
+                    max_token_budget=100000,
+                ),
+            )
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    pstats = summary["proxy_stats"]
+    acct = summary["token_accounting"]
+    assert pstats["estimated_usage_requests"] == 1
+    assert acct["proxy_estimated_usage"] is True
+    assert acct["proxy_complete"] is False
+    assert acct["source"] == "openevolve_log_or_checkpoint"

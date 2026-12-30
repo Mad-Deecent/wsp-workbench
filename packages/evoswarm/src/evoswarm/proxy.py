@@ -229,16 +229,39 @@ class HostLLMProxy:
         return ""
 
     @staticmethod
-    def _extract_usage_json(data: bytes) -> dict[str, Any] | None:
+    def _is_non_neg_int(value: Any) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+    @classmethod
+    def _extract_complete_usage(cls, usage_obj: Any) -> dict[str, int] | None:
+        """Return normalized token usage only when prompt, completion, and total are complete and valid."""
+        if not isinstance(usage_obj, dict):
+            return None
+        prompt = usage_obj.get("prompt_tokens")
+        completion = usage_obj.get("completion_tokens")
+        if not (cls._is_non_neg_int(prompt) and cls._is_non_neg_int(completion)):
+            return None
+        expected_total = prompt + completion
+        total = usage_obj.get("total_tokens")
+        if total is not None and (not cls._is_non_neg_int(total) or total != expected_total):
+            return None
+        return {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "total_tokens": expected_total,
+        }
+
+    @classmethod
+    def _extract_usage_json(cls, data: bytes) -> dict[str, int] | None:
         try:
             parsed = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
         usage = parsed.get("usage") if isinstance(parsed, dict) else None
-        return usage if isinstance(usage, dict) and usage else None
+        return cls._extract_complete_usage(usage)
 
-    @staticmethod
-    def _parse_sse_usage(line: str) -> dict[str, Any] | None:
+    @classmethod
+    def _parse_sse_usage(cls, line: str) -> dict[str, int] | None:
         stripped = line.strip()
         if not stripped.startswith("data:"):
             return None
@@ -250,7 +273,7 @@ class HostLLMProxy:
         except json.JSONDecodeError:
             return None
         usage = parsed.get("usage") if isinstance(parsed, dict) else None
-        return usage if isinstance(usage, dict) and usage else None
+        return cls._extract_complete_usage(usage)
 
     @staticmethod
     def _extract_sse_delta_chars(line: str) -> int:

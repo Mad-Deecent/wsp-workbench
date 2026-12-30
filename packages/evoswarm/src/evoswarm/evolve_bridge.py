@@ -25,6 +25,15 @@ from evoswarm.board import BoardEndpoint, EvoSwarmBoard
 from evoswarm.evaluators.sandboxed import EvalSandboxKind, SandboxedEvaluator, run_evaluator_local
 from evoswarm.generators.pi_agent import PiAgentLLM
 from evoswarm.generators.swarm import SwarmLLM
+from evoswarm.generators.vllm_openai import (
+    DEFAULT_RETRIES as DEFAULT_SYNTH_RETRIES,
+)
+from evoswarm.generators.vllm_openai import (
+    DEFAULT_RETRY_DELAY_S as DEFAULT_SYNTH_RETRY_DELAY_S,
+)
+from evoswarm.generators.vllm_openai import (
+    DEFAULT_TIMEOUT_S as DEFAULT_SYNTH_TIMEOUT_S,
+)
 from evoswarm.generators.vllm_openai import VLLMOpenAILLM
 from evoswarm.proxy import HostLLMProxy
 from evoswarm.sandboxes import (
@@ -71,6 +80,17 @@ def _normalize_role_models(
     if isinstance(role_models, dict):
         return {str(k): str(v) for k, v in role_models.items()}
     return {str(k): str(v) for k, v in role_models}
+
+
+def synthesizer_timeout_budget_s(
+    *,
+    timeout_s: float = DEFAULT_SYNTH_TIMEOUT_S,
+    retries: int = DEFAULT_SYNTH_RETRIES,
+    retry_delay_s: float = DEFAULT_SYNTH_RETRY_DELAY_S,
+) -> float:
+    """Upper-bound wall budget for `VLLMOpenAILLM` synthesis including retries and sleep."""
+    eff_retries = max(0, int(retries))
+    return float(eff_retries + 1) * float(timeout_s) + float(eff_retries) * float(retry_delay_s)
 
 
 def swarm_selection_budget_s(
@@ -357,6 +377,9 @@ class OpenEvolveClientFactory:
             eff_synth_api_key if eff_synth_base_url else synthesizer_api_key
         )
         self.candidate_evaluator = candidate_evaluator
+        self.synthesis_budget_s = (
+            synthesizer_timeout_budget_s() if self.mode == "swarm" else 0.0
+        )
         self.selection_budget_s = (
             swarm_selection_budget_s(
                 swarm_agents=self.swarm_agents,
@@ -548,6 +571,7 @@ def build_openevolve_config(
             candidate_evaluator=candidate_evaluator,
         )
         if gen.mode in ("pi", "swarm"):
+            synthesis_s = synthesizer_timeout_budget_s() if gen.mode == "swarm" else 0.0
             selection_s = (
                 swarm_selection_budget_s(
                     swarm_agents=gen.swarm_agents,
@@ -560,7 +584,7 @@ def build_openevolve_config(
             )
             m_cfg.timeout = max(
                 int(m_cfg.timeout or 0),
-                int(gen.pi_slot_timeout) + 90 + math.ceil(selection_s),
+                int(gen.pi_slot_timeout) + 90 + math.ceil(synthesis_s) + math.ceil(selection_s),
             )
 
     return oe
@@ -865,4 +889,5 @@ __all__ = [
     "resolve_eval_sandbox",
     "run_evolve",
     "swarm_selection_budget_s",
+    "synthesizer_timeout_budget_s",
 ]

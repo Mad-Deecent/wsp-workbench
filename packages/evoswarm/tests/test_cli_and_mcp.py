@@ -544,8 +544,11 @@ def test_swarm_selection_timeout_budget_scales_with_candidates(tmp_path: Path) -
     m_on = cfg_on.llm.models[0]
     assert isinstance(m_on.init_client, OpenEvolveClientFactory)
     assert cfg_on.evaluator.timeout == 120
+    assert m_on.init_client.synthesis_budget_s == 3 * 120.0 + 2 * 2.0
     assert m_on.init_client.selection_budget_s == 4 * 120.0
-    assert m_on.timeout >= 150 + 90 + 4 * 120
+    assert m_on.timeout >= 150 + 90 + (3 * 120 + 2 * 2) + 4 * 120
+    # Exceeds worst-case 140s specialists + 3*110s synthesis w/ backoff + 4*110s grades (= 914s).
+    assert m_on.timeout >= 914
 
     cfg_off = build_openevolve_config(
         RunSpec(
@@ -564,8 +567,9 @@ def test_swarm_selection_timeout_budget_scales_with_candidates(tmp_path: Path) -
     )
     m_off = cfg_off.llm.models[0]
     assert isinstance(m_off.init_client, OpenEvolveClientFactory)
+    assert m_off.init_client.synthesis_budget_s == 3 * 120.0 + 2 * 2.0
     assert m_off.init_client.selection_budget_s == 0.0
-    assert m_off.timeout >= 150 + 90
+    assert m_off.timeout >= 150 + 90 + (3 * 120 + 2 * 2)
     assert m_off.timeout < m_on.timeout
 
     cfg_roles = build_openevolve_config(
@@ -586,8 +590,9 @@ def test_swarm_selection_timeout_budget_scales_with_candidates(tmp_path: Path) -
     )
     m_roles = cfg_roles.llm.models[0]
     assert isinstance(m_roles.init_client, OpenEvolveClientFactory)
+    assert m_roles.init_client.synthesis_budget_s == 3 * 120.0 + 2 * 2.0
     assert m_roles.init_client.selection_budget_s == 5 * 120.0
-    assert m_roles.timeout >= 100 + 90 + 5 * 120
+    assert m_roles.timeout >= 100 + 90 + (3 * 120 + 2 * 2) + 5 * 120
 
 
 def test_eval_phase_separates_selection_and_final_telemetry_cursors(

@@ -13,6 +13,10 @@ from evoswarm.board import BoardEndpoint
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_TIMEOUT_S = 120.0
+DEFAULT_RETRIES = 2
+DEFAULT_RETRY_DELAY_S = 2.0
+
 
 class BudgetExceededError(RuntimeError):
     """Raised when `HostLLMProxy` rejects a request with HTTP 429 `budget_exceeded`."""
@@ -29,9 +33,9 @@ class VLLMOpenAILLM(LLMInterface):
         api_key: str = "EMPTY",
         temperature: float = 0.7,
         max_tokens: int = 4096,
-        timeout: float = 120.0,
-        retries: int = 2,
-        retry_delay: float = 2.0,
+        timeout: float = DEFAULT_TIMEOUT_S,
+        retries: int = DEFAULT_RETRIES,
+        retry_delay: float = DEFAULT_RETRY_DELAY_S,
         enable_thinking: bool | None = None,
         board: BoardEndpoint | None = None,
     ) -> None:
