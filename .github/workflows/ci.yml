@@ -140,7 +140,7 @@ jobs:
       - name: Verify uv.lock is up to date
         run: uv lock --check
       - name: Lint with ruff
-        run: .venv/bin/ruff check --select E,F,I --ignore E501 src tests experiments
+        run: .venv/bin/ruff check --select E,F,I --ignore E501 src tests experiments tools
       - name: Run integration and offline experiment tests
         run: .venv/bin/pytest -v tests/integration/ experiments/test_*.py
       - name: Validate notebooks JSON and generated scaffold/card outputs
@@ -191,3 +191,35 @@ jobs:
               assert not retired_re.search(txt), txt
           print("SCAFFOLD_AND_CARD_IMPORTS_OK")
           '
+
+  dashboard-uat:
+    name: research dashboard compiler & Playwright UAT (Py 3.12 + Chromium)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run Python compiler unit tests and ruff lint
+        run: |
+          uv venv --clear
+          uv pip install pytest ruff
+          .venv/bin/ruff check --select E,F,I --ignore E501 tools tests/test_research_dashboard.py
+          .venv/bin/pytest -v tests/test_research_dashboard.py
+      - name: Smoke-test CLI snapshot compilation
+        run: |
+          .venv/bin/python -m tools.research_dashboard.compiler \
+            --repo-root . \
+            --generated-at 2026-12-30T19:15:00Z \
+            --out /tmp/ci_snapshot.json
+      - name: Install Playwright Chromium and run browser UAT
+        run: |
+          mkdir -p /tmp/pw-uat
+          npm --prefix /tmp/pw-uat init -y
+          npm --prefix /tmp/pw-uat install --no-save @playwright/test
+          /tmp/pw-uat/node_modules/.bin/playwright install --with-deps chromium
+          ln -s /tmp/pw-uat/node_modules ./node_modules
+          /tmp/pw-uat/node_modules/.bin/playwright test tests/e2e/research_dashboard.spec.mjs
