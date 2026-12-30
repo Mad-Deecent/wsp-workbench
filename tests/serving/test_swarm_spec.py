@@ -37,6 +37,7 @@ def _make_ensemble(
     name: str,
     *,
     model_id: str = "Qwen/Qwen3-8B",
+    revision: str | None = "rev-1",
     include_mutable: bool = False,
 ) -> EnsembleSpec:
     coding_adapt = (
@@ -51,7 +52,7 @@ def _make_ensemble(
     return EnsembleSpec(
         name=name,
         description=f"Ensemble {name}",
-        base_model=BaseModelSpec(model_id=model_id, arch="qwen3", num_layers=36, revision="rev-1"),
+        base_model=BaseModelSpec(model_id=model_id, arch="qwen3", num_layers=36, revision=revision),
         roles={
             "coding": EnsembleRoleSpec(
                 adapter_id=f"hf://org/{name}-coding-r16",
@@ -166,6 +167,21 @@ def test_multi_ensemble_swarm_namespaces_colliding_roles_and_is_order_invariant(
     s_mixed = SwarmSpec(name="mixed-base", ensembles=[ens_a, ens_other_base])
     with pytest.raises(ValueError, match="multiple base_model IDs"):
         s_mixed.compile_proxy_config(
+            backends=[BackendConfig(url="http://127.0.0.1:8000/v1")]
+        )
+
+    # Incompatible base_model revisions (rev-1 vs rev-2, and pinned vs unpinned) must fail closed.
+    ens_rev2 = _make_ensemble("delta", revision="rev-2")
+    s_rev_mismatch = SwarmSpec(name="rev-mismatch", ensembles=[ens_a, ens_rev2])
+    with pytest.raises(ValueError, match="incompatible base_model revisions"):
+        s_rev_mismatch.compile_proxy_config(
+            backends=[BackendConfig(url="http://127.0.0.1:8000/v1")]
+        )
+
+    ens_unpinned = _make_ensemble("epsilon", revision=None)
+    s_pin_mismatch = SwarmSpec(name="pin-mismatch", ensembles=[ens_a, ens_unpinned])
+    with pytest.raises(ValueError, match="incompatible base_model revisions"):
+        s_pin_mismatch.compile_proxy_config(
             backends=[BackendConfig(url="http://127.0.0.1:8000/v1")]
         )
 

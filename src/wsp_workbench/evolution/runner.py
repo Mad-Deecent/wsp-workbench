@@ -804,6 +804,13 @@ def build_openevolve_config(
     eff_synth_api_key: str = "",
     resolved_eval_sandbox: str | None = None,
     candidate_evaluator: Any = None,
+    resolved_swarm_snapshot: tuple[
+        SwarmSpec | None,
+        ResolvedRoleRoster | None,
+        dict[str, str],
+        str,
+        str,
+    ] | None = None,
 ) -> OpenEvolveConfig:
     """Load an upstream OpenEvolve `config.yaml` (or defaults) and attach our generator."""
     prog_path = Path(spec.initial_program)
@@ -839,9 +846,22 @@ def build_openevolve_config(
     oe.llm.api_base = resolved_base
     oe.llm.api_key = resolved_key
 
-    resolved_swarm, resolved_roster, resolved_role_models, resolved_synth_model, _resolved_synth_role = (
-        _resolve_swarm_overrides(gen)
-    )
+    if resolved_swarm_snapshot is not None:
+        (
+            resolved_swarm,
+            resolved_roster,
+            resolved_role_models,
+            resolved_synth_model,
+            _resolved_synth_role,
+        ) = resolved_swarm_snapshot
+    else:
+        (
+            resolved_swarm,
+            resolved_roster,
+            resolved_role_models,
+            resolved_synth_model,
+            _resolved_synth_role,
+        ) = _resolve_swarm_overrides(gen)
     if resolved_swarm is not None and resolved_roster is not None:
         eff_role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = resolved_roster.role_models
         eff_roles: list[tuple[str, str]] | None = list(resolved_roster.roles)
@@ -1233,6 +1253,13 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             eff_synth_api_key=eff_synth_api_key,
             resolved_eval_sandbox=effective_eval_sandbox,
             candidate_evaluator=candidate_evaluator,
+            resolved_swarm_snapshot=(
+                resolved_swarm,
+                resolved_roster,
+                resolved_role_models,
+                resolved_synth_model,
+                resolved_synth_role,
+            ),
         )
         run_kwargs: dict[str, Any] = {
             "initial_program": str(prog_path),

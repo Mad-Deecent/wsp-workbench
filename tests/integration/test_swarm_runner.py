@@ -30,11 +30,16 @@ from wsp_workbench.serving.swarm import SwarmSpec, save_swarm
 from wsp_workbench.weights.schema import BaseModelSpec
 
 
-def _make_ensemble(name: str, *, model_id: str = "Qwen/Qwen3-8B") -> EnsembleSpec:
+def _make_ensemble(
+    name: str,
+    *,
+    model_id: str = "Qwen/Qwen3-8B",
+    revision: str | None = "rev-1",
+) -> EnsembleSpec:
     return EnsembleSpec(
         name=name,
         description=f"Ensemble {name}",
-        base_model=BaseModelSpec(model_id=model_id, arch="qwen3", num_layers=36, revision="rev-1"),
+        base_model=BaseModelSpec(model_id=model_id, arch="qwen3", num_layers=36, revision=revision),
         roles={
             "coding": EnsembleRoleSpec(
                 adapter_id=f"hf://org/{name}-coding-r16",
@@ -343,3 +348,227 @@ def test_run_session_config_sha256_detects_swarm_spec_drift_on_resume(tmp_path: 
                 ),
             )
         )
+
+
+def test_swarm_arm_control_equivalence_and_zero_candidate_recovery(tmp_path: Path) -> None:
+    import json
+
+    exp_dir = str(Path(__file__).resolve().parents[2] / "experiments")
+    if exp_dir not in sys.path:
+        sys.path.insert(0, exp_dir)
+    import run_ensemble_eval as ree
+
+    ens_a = _make_ensemble("alpha")
+    ens_b = _make_ensemble("beta")
+    dual = SwarmSpec(name="dual", ensembles=[ens_a, ens_b])
+    dual_other_rev = SwarmSpec(
+        name="dual",
+        ensembles=[_make_ensemble("alpha", revision="rev-2"), _make_ensemble("beta", revision="rev-2")],
+    )
+    ens_c = _make_ensemble("gamma")
+    dual_other_prompts = SwarmSpec(name="dual-other", ensembles=[ens_a, ens_c])
+
+    def _manifest_for(sw: SwarmSpec) -> dict[str, Any]:
+        return {
+            "seed": 42,
+            "model_revision": "rev-1",
+            "image_digest": "sha256:img",
+            "config": {
+                "arm_kind": "swarm",
+                "swarm_name": sw.name,
+                "swarm_sha256": sw.canonical_sha256(),
+                "config_file_sha256": "c" * 64,
+                "evaluator_sha256": "e" * 64,
+                "initial_program_sha256": "p" * 64,
+                "iterations": 2,
+                "enable_thinking": False,
+                "mode": "swarm",
+                "sandbox": "local",
+                "eval_sandbox": "none",
+                "eval_image": "python:3.12-slim",
+                "max_token_budget": 1000,
+                "msgboard": False,
+                "synthesizer_role": "",
+                "swarm_agents": 4,
+                "role_counts": None,
+                "adaptation_arm": "static",
+            },
+        }
+
+    m1 = _manifest_for(dual)
+    m2 = _manifest_for(dual)
+    res_eq = ree.verify_control_equivalence([m1, m2], swarm_specs=[dual, dual])
+    assert res_eq["passed"] is True
+    assert res_eq["arms_checked"] == 2
+
+    # Missing swarm_specs fails closed for arm_kind='swarm'.
+    with pytest.raises(ValueError, match="requires ensemble_specs or swarm_specs"):
+        ree.verify_control_equivalence([m1, m2])
+
+    # Tampered swarm_sha256 fails closed.
+    m_bad_sha = json.loads(json.dumps(m2))
+    m_bad_sha["config"]["swarm_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="swarm_specs SHA mismatch"):
+        ree.verify_control_equivalence([m1, m_bad_sha], swarm_specs=[dual, dual])
+
+    # Differing compiled role prompts fail closed.
+    with pytest.raises(ValueError, match="ensemble.role_prompts"):
+        ree.verify_control_equivalence(
+            [m1, _manifest_for(dual_other_prompts)],
+            swarm_specs=[dual, dual_other_prompts],
+        )
+
+    # Differing base_model revisions across arms fail closed.
+    with pytest.raises(ValueError, match="ensemble.base_model"):
+        ree.verify_control_equivalence(
+            [m1, _manifest_for(dual_other_rev)],
+            swarm_specs=[dual, dual_other_rev],
+        )
+
+    # Zero-candidate recovery supports arm_kind='swarm' and rejects SHA mismatch.
+    swarm_path = tmp_path / "dual_swarm.yaml"
+    other_swarm_path = tmp_path / "other_swarm.yaml"
+    save_swarm(dual, swarm_path)
+    save_swarm(dual_other_prompts, other_swarm_path)
+
+    rec_dir = tmp_path / "rec_swarm"
+    tdir = rec_dir / "traces" / "run1"
+    ldir = rec_dir / "run" / "logs"
+    tdir.mkdir(parents=True)
+    ldir.mkdir(parents=True)
+    (rec_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "dirty": False,
+                "seed": 42,
+                "git_sha": "abc1234",
+                "config": {
+                    "arm_kind": "swarm",
+                    "swarm_sha256": dual.canonical_sha256(),
+                    "iterations": 2,
+                    "manage_proxy": False,
+                    "proxy_remote_hf_passthrough": False,
+                    "mode": "swarm",
+                    "sandbox": "local",
+                    "eval_sandbox": "none",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    spans = [
+        {
+            "name": "evoswarm.eval.candidate",
+            "evoswarm.eval_phase": "preflight",
+            "evoswarm.run_id": "r1",
+            "wsp.run_id": "r1",
+            "score": 1.0,
+            "eval_failed": False,
+        },
+        {
+            "name": "wsp.auth_proxy.request",
+            "wsp.run_id": "r1",
+            "model": "ensemble/alpha/role/coding",
+            "status_code": 200,
+            "prompt_tokens": 10,
+            "completion_tokens": 5,
+            "total_tokens": 15,
+        },
+        {
+            "name": "wsp.auth_proxy.request",
+            "wsp.run_id": "r1",
+            "model": "ensemble/beta/role/critic",
+            "status_code": 200,
+            "prompt_tokens": 12,
+            "completion_tokens": 6,
+            "total_tokens": 18,
+        },
+    ]
+    (tdir / "events.jsonl").write_text(
+        "\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8"
+    )
+    (ldir / "openevolve_1.log").write_text(
+        "WARNING - Iteration 1 error [full_rewrite]: No valid code found in response | tokens: 15\n"
+        "WARNING - Iteration 2 error [full_rewrite]: No valid code found in response | tokens: 18\n"
+        "ERROR - None of the 2 iterations produced a candidate program. Last error: No valid code found in response\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="swarm_path is required"):
+        ree.recover_zero_candidate_eval_result(rec_dir, require_remote_parity=False)
+
+    with pytest.raises(ValueError, match="Swarm SHA mismatch"):
+        ree.recover_zero_candidate_eval_result(
+            rec_dir, swarm_path=other_swarm_path, require_remote_parity=False
+        )
+
+    rec = ree.recover_zero_candidate_eval_result(
+        rec_dir, swarm_path=swarm_path, require_remote_parity=False
+    )
+    assert rec["run_summary"]["outcome_status"] == "completed_zero_valid_candidates"
+    assert rec["trace_model_assertion"]["passed"] is True
+    assert rec["trace_model_assertion"]["arm_kind"] == "swarm"
+
+
+def test_run_evolve_uses_single_swarm_snapshot_across_hashing_and_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    ens_orig = _make_ensemble("alpha")
+    sw_orig = SwarmSpec.from_ensemble(ens_orig)
+    ens_mutated = _make_ensemble("mutated")
+    sw_mutated = SwarmSpec.from_ensemble(ens_mutated)
+    swarm_path = tmp_path / "swarm.yaml"
+    save_swarm(sw_orig, swarm_path)
+
+    prog = tmp_path / "sol.py"
+    prog.write_text("def solve(): return 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+
+    # Mutate swarm.yaml on disk immediately after config_sha256 hashing occurs.
+    from wsp_workbench.evolution import runner as runner_mod
+
+    orig_resolve_session = runner_mod._resolve_session_config_inputs
+    recorded_shas: list[str] = []
+
+    def _mutating_resolve_session(**kwargs: Any) -> tuple[str, dict[str, Any]]:
+        sha, inputs = orig_resolve_session(**kwargs)
+        recorded_shas.append(inputs["swarm_sha256"])
+        save_swarm(sw_mutated, swarm_path)
+        return sha, inputs
+
+    captured_cfg: list[Any] = []
+
+    def _fake_run_evolution(**kwargs: Any) -> Any:
+        captured_cfg.append(kwargs["config"])
+        return SimpleNamespace(best_score=2.0, metrics={"combined_score": 2.0}, best_program=None)
+
+    monkeypatch.setattr(runner_mod, "_resolve_session_config_inputs", _mutating_resolve_session)
+    monkeypatch.setattr(runner_mod, "run_evolution", _fake_run_evolution)
+
+    session_dir = tmp_path / "session"
+    summary = run_evolve(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            iterations=1,
+            out_dir=tmp_path / "out",
+            session_dir=session_dir,
+            generator=GeneratorSpec(
+                mode="swarm",
+                base_url="http://127.0.0.1:8000/v1",
+                swarm_path=swarm_path,
+                preflight_evaluator=False,
+            ),
+        )
+    )
+
+    assert recorded_shas == [sw_orig.canonical_sha256()]
+    assert summary["swarm_sha256"] == sw_orig.canonical_sha256()
+    assert summary["swarm_name"] == "alpha"
+    fac = captured_cfg[0].llm.models[0].init_client
+    assert fac.roles == sw_orig.compile_role_prompts()
+    assert fac.role_models == sw_orig.role_route_map()
+    assert "mutated" not in str(fac.roles)

@@ -737,14 +737,21 @@ def verify_control_equivalence(
     records_or_manifests: list[dict[str, Any]],
     *,
     ensemble_specs: list[Any] | None = None,
+    swarm_specs: list[Any] | None = None,
     require_same_seed: bool = True,
 ) -> dict[str, Any]:
     """Enforce matched, present control parameters across paired experimental arms.
 
     Accepts either `eval_result` dicts (containing `"manifest"`) or raw `manifest` dicts.
     Raises `ValueError` on any missing required field or mismatch so asymmetric comparisons
-    fail closed.
+    fail closed. Supports `arm_kind` values `"base_model"`, `"ensemble"`, and `"swarm"`.
     """
+    from wsp_workbench.serving.swarm import SwarmSpec
+
+    if ensemble_specs is not None and swarm_specs is not None:
+        raise ValueError("Provide at most one of ensemble_specs or swarm_specs.")
+    provided_specs = swarm_specs if swarm_specs is not None else ensemble_specs
+
     if len(records_or_manifests) < 2:
         raise ValueError("verify_control_equivalence requires at least two arm records.")
     manifests = [
@@ -771,12 +778,17 @@ def verify_control_equivalence(
             val = m.get(key)
             if not isinstance(val, str) or not val.strip():
                 missing.append(f"arm[{idx}].{key}(non-empty)")
-        if cfg.get("arm_kind") not in ("base_model", "ensemble"):
-            missing.append(f"arm[{idx}].config.arm_kind(invalid={cfg.get('arm_kind')!r})")
-        elif cfg.get("arm_kind") == "base_model":
+        arm_kind = cfg.get("arm_kind")
+        if arm_kind not in ("base_model", "ensemble", "swarm"):
+            missing.append(f"arm[{idx}].config.arm_kind(invalid={arm_kind!r})")
+        elif arm_kind == "base_model":
             bm = cfg.get("base_model")
             if not isinstance(bm, str) or not bm.strip():
                 missing.append(f"arm[{idx}].config.base_model(non-empty)")
+        elif arm_kind == "swarm":
+            sw_sha = cfg.get("swarm_sha256")
+            if not isinstance(sw_sha, str) or not sw_sha.strip():
+                missing.append(f"arm[{idx}].config.swarm_sha256(non-empty)")
         if require_same_seed and m.get("seed") is None:
             missing.append(f"arm[{idx}].seed")
     if missing:
@@ -802,49 +814,89 @@ def verify_control_equivalence(
     ]
     if len(set(base_models)) > 1:
         mismatches["config.base_model"] = base_models
-    if ensemble_specs is None:
-        if any((m.get("config") or {}).get("arm_kind") == "ensemble" for m in manifests):
+    if provided_specs is None:
+        if any((m.get("config") or {}).get("arm_kind") in ("ensemble", "swarm") for m in manifests):
             raise ValueError(
-                "Control equivalence check requires ensemble_specs when comparing ensemble arms "
-                "so role prompts and base model specs are verified."
+                "Control equivalence check requires ensemble_specs or swarm_specs when comparing "
+                "ensemble/swarm arms so role prompts and base model specs are verified."
             )
     else:
-        if len(ensemble_specs) != len(manifests):
+        if len(provided_specs) != len(manifests):
             raise ValueError(
-                f"ensemble_specs length ({len(ensemble_specs)}) must match arm count ({len(manifests)})."
+                f"ensemble_specs length ({len(provided_specs)}) must match arm count ({len(manifests)})."
             )
-        for idx, (m, spec) in enumerate(zip(manifests, ensemble_specs, strict=True)):
+        norm_swarms: list[SwarmSpec] = []
+        for idx, (m, spec) in enumerate(zip(manifests, provided_specs, strict=True)):
             cfg = m.get("config") or {}
-            spec_sha = spec.canonical_sha256()
-            if cfg.get("arm_kind") == "ensemble":
-                recorded_sha = str(cfg.get("ensemble_sha256") or "")
-                if not recorded_sha or spec_sha != recorded_sha:
+            arm_kind = cfg.get("arm_kind")
+            sw = spec if isinstance(spec, SwarmSpec) else SwarmSpec.from_ensemble(spec)
+            norm_swarms.append(sw)
+            if arm_kind == "swarm":
+                recorded_sha = str(cfg.get("swarm_sha256") or "")
+                sw_sha = sw.canonical_sha256()
+                if not recorded_sha or sw_sha != recorded_sha:
                     raise ValueError(
-                        f"arm[{idx}] ensemble_specs SHA mismatch: spec={spec_sha[:12]} "
+                        f"arm[{idx}] swarm_specs SHA mismatch: spec={sw_sha[:12]} "
+                        f"vs manifest swarm_sha256={recorded_sha[:12]!r}."
+                    )
+            elif arm_kind == "ensemble":
+                if not sw.is_single_ensemble:
+                    raise ValueError(
+                        f"arm[{idx}] has arm_kind='ensemble' but spec {sw.name!r} "
+                        f"owns {len(sw.ensembles)} ensembles."
+                    )
+                recorded_sha = str(cfg.get("ensemble_sha256") or "")
+                ens_sha = sw.single_ensemble.canonical_sha256()
+                if not recorded_sha or ens_sha != recorded_sha:
+                    raise ValueError(
+                        f"arm[{idx}] ensemble_specs SHA mismatch: spec={ens_sha[:12]} "
                         f"vs manifest ensemble_sha256={recorded_sha[:12]!r}."
                     )
+                if cfg.get("swarm_sha256"):
+                    recorded_sw_sha = str(cfg.get("swarm_sha256") or "")
+                    sw_sha = sw.canonical_sha256()
+                    if sw_sha != recorded_sw_sha:
+                        raise ValueError(
+                            f"arm[{idx}] swarm_sha256 mismatch: spec={sw_sha[:12]} "
+                            f"vs manifest swarm_sha256={recorded_sw_sha[:12]!r}."
+                        )
             else:
+                if not sw.is_single_ensemble:
+                    raise ValueError(
+                        f"arm[{idx}] base_model prompt template must be a single Ensemble."
+                    )
                 recorded_sha = str(cfg.get("prompt_template_ensemble_sha256") or "")
-                if not recorded_sha or spec_sha != recorded_sha:
+                ens_sha = sw.single_ensemble.canonical_sha256()
+                if not recorded_sha or ens_sha != recorded_sha:
                     raise ValueError(
                         f"arm[{idx}] base_model prompt_template_ensemble_sha256 mismatch: "
-                        f"spec={spec_sha[:12]} vs manifest={recorded_sha[:12]!r}."
+                        f"spec={ens_sha[:12]} vs manifest={recorded_sha[:12]!r}."
                     )
                 recorded_base = str(cfg.get("base_model") or "").strip()
-                expected_base = str(spec.base_model.model_id or "").strip()
+                expected_base = str(sw.single_ensemble.base_model.model_id or "").strip()
                 if recorded_base != expected_base:
                     raise ValueError(
                         f"arm[{idx}] base_model mismatch: manifest config.base_model={recorded_base!r} "
                         f"vs ensemble_specs base_model.model_id={expected_base!r}."
                     )
-        prompts = [e.compile_role_prompts() for e in ensemble_specs]
+        prompts = [sw.compile_role_prompts() for sw in norm_swarms]
         if len({json.dumps(p, sort_keys=True) for p in prompts}) > 1:
             mismatches["ensemble.role_prompts"] = [
                 sorted(name for name, _prompt in p) for p in prompts
             ]
-        bases = [e.base_model.model_dump() for e in ensemble_specs]
-        if len({json.dumps(b, sort_keys=True) for b in bases}) > 1:
-            mismatches["ensemble.base_model"] = bases
+        # Verify consistent base_model (including revision) across all ensembles and arms.
+        arm_bases: list[list[dict[str, Any]]] = []
+        for idx, sw in enumerate(norm_swarms):
+            sw.resolve_single_base_model_id()
+            ens_bases = [e.base_model.model_dump() for e in sw.ensembles]
+            unique_ens_bases = {json.dumps(b, sort_keys=True) for b in ens_bases}
+            if len(unique_ens_bases) > 1:
+                raise ValueError(
+                    f"arm[{idx}] swarm {sw.name!r} has inconsistent base_model specs across ensembles: {ens_bases}."
+                )
+            arm_bases.append([ens_bases[0]])
+        if len({json.dumps(b, sort_keys=True) for b in arm_bases}) > 1:
+            mismatches["ensemble.base_model"] = [b[0] for b in arm_bases]
     if mismatches:
         raise ValueError(f"Control equivalence check failed across arms: {mismatches}")
     return {
@@ -853,13 +905,14 @@ def verify_control_equivalence(
         "require_same_seed": bool(require_same_seed),
         "checked_config_keys": list(_EQUIVALENCE_CONFIG_KEYS),
         "checked_manifest_keys": list(_EQUIVALENCE_MANIFEST_KEYS),
-        "checked_ensemble_prompts": ensemble_specs is not None,
+        "checked_ensemble_prompts": provided_specs is not None,
     }
 
 
 def recover_zero_candidate_eval_result(
     out_dir: Path | str,
     *,
+    swarm_path: Path | str | None = None,
     ensemble_path: Path | str | None = None,
     base_model: str | None = None,
     require_remote_parity: bool = True,
@@ -879,6 +932,10 @@ def recover_zero_candidate_eval_result(
         extract_usage_totals,
     )
     from wsp_workbench.serving.ensemble import load_ensemble
+    from wsp_workbench.serving.swarm import load_swarm
+
+    if swarm_path is not None and ensemble_path is not None:
+        raise ValueError("Provide at most one of swarm_path or ensemble_path.")
 
     out_p = Path(out_dir)
     manifest_path = out_p / "manifest.json"
@@ -1046,6 +1103,24 @@ def recover_zero_candidate_eval_result(
         if manage_proxy:
             exact_carts, prefix_carts = expected_cartridge_names(
                 ens, remote_hf_passthrough=remote_hf
+            )
+    elif arm_kind == "swarm":
+        if swarm_path is None:
+            raise ValueError("swarm_path is required to recover a swarm arm.")
+        manifest_swarm_sha = str(cfg.get("swarm_sha256") or "").strip()
+        if not manifest_swarm_sha:
+            raise RuntimeError(f"Missing config.swarm_sha256 in swarm manifest {manifest_path}")
+        sw = load_swarm(swarm_path)
+        actual_swarm_sha = sw.canonical_sha256()
+        if actual_swarm_sha != manifest_swarm_sha:
+            raise ValueError(
+                f"Swarm SHA mismatch during recovery: loaded={actual_swarm_sha[:12]} "
+                f"vs manifest swarm_sha256={manifest_swarm_sha[:12]}."
+            )
+        expected_routes = set(sw.role_route_map().values())
+        if manage_proxy:
+            exact_carts, prefix_carts = expected_cartridge_names(
+                sw, remote_hf_passthrough=remote_hf
             )
     else:
         raise RuntimeError(f"Unsupported arm_kind={arm_kind!r} in {manifest_path}")

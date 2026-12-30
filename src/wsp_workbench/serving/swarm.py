@@ -225,13 +225,29 @@ class SwarmSpec(BaseModel):
         """Return unique `base_model.model_id` values across all Ensembles."""
         return sorted({ens.base_model.model_id for ens in self.ensembles})
 
+    def base_model_revisions(self) -> list[str]:
+        """Return unique normalized `base_model.revision` values across all Ensembles."""
+        return sorted({(ens.base_model.revision or "").strip() for ens in self.ensembles})
+
     def resolve_single_base_model_id(self, served_base_model: str | None = None) -> str:
-        """Resolve the single frozen Base Checkpoint served by one Cartridge Proxy."""
+        """Resolve the single frozen Base Checkpoint served by one Cartridge Proxy.
+
+        Fails closed when Ensembles declare differing `model_id` values or
+        incompatible `revision` pins (including pinned vs. unpinned mismatches).
+        """
         ids = self.base_model_ids()
         if len(ids) > 1:
             raise ValueError(
                 f"Swarm {self.name!r} spans multiple base_model IDs {ids}; "
                 "a single Cartridge Proxy can only serve one frozen Base Checkpoint."
+            )
+        revs = self.base_model_revisions()
+        if len(revs) > 1:
+            display_revs = [r if r else "<unpinned>" for r in revs]
+            raise ValueError(
+                f"Swarm {self.name!r} spans incompatible base_model revisions {display_revs} "
+                f"for model_id {ids[0]!r}; a single Cartridge Proxy can only serve one "
+                "frozen Base Checkpoint revision."
             )
         return (served_base_model or ids[0]).strip()
 
