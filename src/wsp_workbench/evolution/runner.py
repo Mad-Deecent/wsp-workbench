@@ -1353,153 +1353,161 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             use_proxy = True
             prior_logs = set()
 
-        # Enter ManagedCartridgeProxy FIRST so LIFO ExitStack stops dependents
-        # (HostLLMProxy, board, sandboxes) BEFORE shutting down the cartridge proxy.
-        proxy_upstream = backend_upstream
-        proxy_key = backend_key
-        if gen.manage_proxy:
-            assert resolved_ensemble is not None
-            compiled_proxy_cfg = resolved_ensemble.compile_proxy_config(
-                backends=[
-                    BackendConfig(
-                        url=backend_upstream,
-                        api_key="" if backend_key == "EMPTY" else backend_key,
-                        max_loras=int(gen.proxy_max_loras),
-                        timeout_s=proxy_timeout_s,
-                        remote_hf_passthrough=bool(gen.proxy_remote_hf_passthrough),
-                    )
-                ],
-                max_loras_per_backend=int(gen.proxy_max_loras),
-                served_base_model=gen.model or resolved_ensemble.base_model.model_id,
-            )
-            managed_proxy = stack.enter_context(
-                ManagedCartridgeProxy(
-                    compiled_proxy_cfg,
-                    cache_dir=gen.proxy_cache_dir,
-                    bases_dir=gen.proxy_bases_dir,
-                    catalog=gen.proxy_catalog,
-                    events_jsonl=str(Path(resolved_events).with_name("cartridge_proxy_events.jsonl"))
-                    if resolved_events
-                    else None,
-                    otel_endpoint=resolved_otlp or None,
-                    startup_timeout_s=float(gen.proxy_startup_timeout_s),
-                )
-            )
-            managed_proxy_pid = managed_proxy.pid
-            # Chain HostLLMProxy -> ManagedCartridgeProxy -> backend; never expose admin creds.
-            proxy_upstream = managed_proxy.proxy_url
-            proxy_key = "EMPTY"
-
-        if sb.backend == "substrate":
-
-            def _sweep_run() -> None:
-                try:
-                    sweep_substrate_actors(
-                        atespace=sb.atespace, prefix=run_prefix(resolved_run_id)
-                    )
-                except Exception as exc:  # noqa: BLE001 - best-effort cleanup
-                    logger.debug("substrate cleanup sweep failed: %s", exc)
-
-            stack.callback(_sweep_run)
-        endpoint: BoardEndpoint | None = None
-        if gen.msgboard:
-            endpoint = stack.enter_context(
-                EvoSwarmBoard(
-                    out_path / "msgboard",
-                    host=board_bind_host,
-                    port=desired_board_port,
-                )
-            )
-            if sb.backend == "substrate" and clean_board_host:
-                actual_port = int(urlsplit(endpoint.url).port or desired_board_port)
-                used_ports.add(actual_port)
-                sandbox_kwargs["board_advertise_host"] = clean_board_host
-                sandbox_kwargs["board_port"] = actual_port
-        proxy_url = ""
-        eff_synth_base_url = clean_synth_url
-        eff_synth_api_key = effective_synth_key if clean_synth_url else ""
-        proxy_obj: HostLLMProxy | None = None
-        _env_tel = TelemetryExporter.from_env(
-            otel_endpoint=resolved_otlp or None,
-            service_name=resolved_service,
-            events_jsonl=resolved_events or None,
-            run_id=resolved_run_id,
-        )
-        run_telemetry: TelemetryExporter | None = _env_tel if _env_tel.enabled else None
-        if run_telemetry is not None:
-            stack.enter_context(run_telemetry)
-        if use_proxy:
-            desired_proxy_port = int(sb.proxy_port or 0)
-            if sb.backend == "substrate" and clean_proxy_host and desired_proxy_port == 0:
-                desired_proxy_port = _pick_free_port(exclude=used_ports)
-            route_upstreams = (
-                {"synthesizer": (clean_synth_url, effective_synth_key)} if clean_synth_url else None
-            )
-            proxy_obj = stack.enter_context(
-                HostLLMProxy(
-                    upstream_base_url=proxy_upstream,
-                    api_key=proxy_key,
-                    host=proxy_bind_host,
-                    port=desired_proxy_port,
-                    timeout_s=(proxy_timeout_s + 5.0 if gen.manage_proxy else proxy_timeout_s),
-                    max_tokens_budget=effective_proxy_budget,
-                    route_upstreams=route_upstreams,
-                    telemetry=run_telemetry,
-                    run_id=resolved_run_id,
-                )
-            )
-            proxy_url = proxy_obj.url
-            if sb.backend == "substrate" and clean_proxy_host:
-                actual_proxy_port = int(urlsplit(proxy_obj.url).port or desired_proxy_port)
-                sandbox_kwargs["proxy_advertise_host"] = clean_proxy_host
-                sandbox_kwargs["proxy_port"] = actual_proxy_port
-            if clean_synth_url:
-                eff_synth_base_url = proxy_obj.url_for("synthesizer")
-                eff_synth_api_key = "EMPTY"
-        if gen.preflight_evaluator:
-            pf_eval: Any = str(eval_path)
-            if effective_eval_sandbox in ("docker", "substrate"):
-                pf_eval = SandboxedEvaluator(
-                    evaluator_path=str(eval_path),
-                    backend=effective_eval_sandbox,
-                    program_filename=prog_path.name,
-                    image=sb.eval_image,
-                    atespace=sb.atespace,
-                    timeout_s=eval_timeout_s,
-                    feature_dimensions=tuple(probe_cfg.database.feature_dimensions or ()),
-                    run_id=resolved_run_id,
-                    events_jsonl=resolved_events,
-                    otlp_endpoint=resolved_otlp,
-                    service_name=resolved_service,
-                    eval_phase="preflight",
-                )
-            elif resolved_events or resolved_otlp:
-                pf_eval = _LocalTelemetryEvaluator(
-                    evaluator_path=str(eval_path),
-                    timeout_s=eval_timeout_s,
-                    run_id=resolved_run_id,
-                    events_jsonl=resolved_events,
-                    otlp_endpoint=resolved_otlp,
-                    service_name=resolved_service,
-                    program_filename=prog_path.name,
-                    eval_phase="preflight",
-                )
-            baseline_preflight = run_baseline_preflight(pf_eval, prog_path)
-        zero_cand_exc: EvolutionFailedError | None = None
-        oe_cfg: Any = probe_cfg
-        result: Any = None
+        # Run managed services in an inner ExitStack so HostLLMProxy and TelemetryExporter
+        # fully stop and flush to JSONL BEFORE `_summarize_proxy_trace` reads `events_jsonl`,
+        # while the outer `stack` keeps `SessionLock` held through `commit_segment`.
+        service_stack = contextlib.ExitStack()
         try:
-            oe_cfg, result = _run_with_services(
-                endpoint, proxy_url, eff_synth_base_url, eff_synth_api_key
+            service_stack.__enter__()
+            # Enter ManagedCartridgeProxy FIRST so LIFO ExitStack stops dependents
+            # (HostLLMProxy, board, sandboxes) BEFORE shutting down the cartridge proxy.
+            proxy_upstream = backend_upstream
+            proxy_key = backend_key
+            if gen.manage_proxy:
+                assert resolved_ensemble is not None
+                compiled_proxy_cfg = resolved_ensemble.compile_proxy_config(
+                    backends=[
+                        BackendConfig(
+                            url=backend_upstream,
+                            api_key="" if backend_key == "EMPTY" else backend_key,
+                            max_loras=int(gen.proxy_max_loras),
+                            timeout_s=proxy_timeout_s,
+                            remote_hf_passthrough=bool(gen.proxy_remote_hf_passthrough),
+                        )
+                    ],
+                    max_loras_per_backend=int(gen.proxy_max_loras),
+                    served_base_model=gen.model or resolved_ensemble.base_model.model_id,
+                )
+                managed_proxy = service_stack.enter_context(
+                    ManagedCartridgeProxy(
+                        compiled_proxy_cfg,
+                        cache_dir=gen.proxy_cache_dir,
+                        bases_dir=gen.proxy_bases_dir,
+                        catalog=gen.proxy_catalog,
+                        events_jsonl=str(Path(resolved_events).with_name("cartridge_proxy_events.jsonl"))
+                        if resolved_events
+                        else None,
+                        otel_endpoint=resolved_otlp or None,
+                        startup_timeout_s=float(gen.proxy_startup_timeout_s),
+                    )
+                )
+                managed_proxy_pid = managed_proxy.pid
+                # Chain HostLLMProxy -> ManagedCartridgeProxy -> backend; never expose admin creds.
+                proxy_upstream = managed_proxy.proxy_url
+                proxy_key = "EMPTY"
+
+            if sb.backend == "substrate":
+
+                def _sweep_run() -> None:
+                    try:
+                        sweep_substrate_actors(
+                            atespace=sb.atespace, prefix=run_prefix(resolved_run_id)
+                        )
+                    except Exception as exc:  # noqa: BLE001 - best-effort cleanup
+                        logger.debug("substrate cleanup sweep failed: %s", exc)
+
+                service_stack.callback(_sweep_run)
+            endpoint: BoardEndpoint | None = None
+            if gen.msgboard:
+                endpoint = service_stack.enter_context(
+                    EvoSwarmBoard(
+                        out_path / "msgboard",
+                        host=board_bind_host,
+                        port=desired_board_port,
+                    )
+                )
+                if sb.backend == "substrate" and clean_board_host:
+                    actual_port = int(urlsplit(endpoint.url).port or desired_board_port)
+                    used_ports.add(actual_port)
+                    sandbox_kwargs["board_advertise_host"] = clean_board_host
+                    sandbox_kwargs["board_port"] = actual_port
+            proxy_url = ""
+            eff_synth_base_url = clean_synth_url
+            eff_synth_api_key = effective_synth_key if clean_synth_url else ""
+            proxy_obj: HostLLMProxy | None = None
+            _env_tel = TelemetryExporter.from_env(
+                otel_endpoint=resolved_otlp or None,
+                service_name=resolved_service,
+                events_jsonl=resolved_events or None,
+                run_id=resolved_run_id,
             )
-        except EvolutionFailedError as exc:
-            if not spec.preserve_zero_candidate_outcome:
-                raise
-            zero_cand_exc = exc
-        if endpoint is not None:
-            board_stats = endpoint.stats()
-        if proxy_obj is not None:
-            proxy_stats = proxy_obj.stats()
+            run_telemetry: TelemetryExporter | None = _env_tel if _env_tel.enabled else None
+            if run_telemetry is not None:
+                service_stack.enter_context(run_telemetry)
+            if use_proxy:
+                desired_proxy_port = int(sb.proxy_port or 0)
+                if sb.backend == "substrate" and clean_proxy_host and desired_proxy_port == 0:
+                    desired_proxy_port = _pick_free_port(exclude=used_ports)
+                route_upstreams = (
+                    {"synthesizer": (clean_synth_url, effective_synth_key)} if clean_synth_url else None
+                )
+                proxy_obj = service_stack.enter_context(
+                    HostLLMProxy(
+                        upstream_base_url=proxy_upstream,
+                        api_key=proxy_key,
+                        host=proxy_bind_host,
+                        port=desired_proxy_port,
+                        timeout_s=(proxy_timeout_s + 5.0 if gen.manage_proxy else proxy_timeout_s),
+                        max_tokens_budget=effective_proxy_budget,
+                        route_upstreams=route_upstreams,
+                        telemetry=run_telemetry,
+                        run_id=resolved_run_id,
+                    )
+                )
+                proxy_url = proxy_obj.url
+                if sb.backend == "substrate" and clean_proxy_host:
+                    actual_proxy_port = int(urlsplit(proxy_obj.url).port or desired_proxy_port)
+                    sandbox_kwargs["proxy_advertise_host"] = clean_proxy_host
+                    sandbox_kwargs["proxy_port"] = actual_proxy_port
+                if clean_synth_url:
+                    eff_synth_base_url = proxy_obj.url_for("synthesizer")
+                    eff_synth_api_key = "EMPTY"
+            if gen.preflight_evaluator:
+                pf_eval: Any = str(eval_path)
+                if effective_eval_sandbox in ("docker", "substrate"):
+                    pf_eval = SandboxedEvaluator(
+                        evaluator_path=str(eval_path),
+                        backend=effective_eval_sandbox,
+                        program_filename=prog_path.name,
+                        image=sb.eval_image,
+                        atespace=sb.atespace,
+                        timeout_s=eval_timeout_s,
+                        feature_dimensions=tuple(probe_cfg.database.feature_dimensions or ()),
+                        run_id=resolved_run_id,
+                        events_jsonl=resolved_events,
+                        otlp_endpoint=resolved_otlp,
+                        service_name=resolved_service,
+                        eval_phase="preflight",
+                    )
+                elif resolved_events or resolved_otlp:
+                    pf_eval = _LocalTelemetryEvaluator(
+                        evaluator_path=str(eval_path),
+                        timeout_s=eval_timeout_s,
+                        run_id=resolved_run_id,
+                        events_jsonl=resolved_events,
+                        otlp_endpoint=resolved_otlp,
+                        service_name=resolved_service,
+                        program_filename=prog_path.name,
+                        eval_phase="preflight",
+                    )
+                baseline_preflight = run_baseline_preflight(pf_eval, prog_path)
+            zero_cand_exc: EvolutionFailedError | None = None
+            oe_cfg: Any = probe_cfg
+            result: Any = None
+            try:
+                oe_cfg, result = _run_with_services(
+                    endpoint, proxy_url, eff_synth_base_url, eff_synth_api_key
+                )
+            except EvolutionFailedError as exc:
+                if not spec.preserve_zero_candidate_outcome:
+                    raise
+                zero_cand_exc = exc
+            if endpoint is not None:
+                board_stats = endpoint.stats()
+            if proxy_obj is not None:
+                proxy_stats = proxy_obj.stats()
+        finally:
+            service_stack.close()
         wall_s = round(time.monotonic() - t0, 2)
         trace_stats = _summarize_proxy_trace(resolved_events, resolved_run_id)
         if zero_cand_exc is not None:
