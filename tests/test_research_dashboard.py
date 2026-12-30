@@ -987,3 +987,11 @@ def test_prior_art_and_branch_recommendation_validation() -> None:
     bad_pa = json.loads(json.dumps(manifest))
     bad_pa["questions"][0]["prior_art"] = [{"citation": "Only title"}]
     assert any("prior_art[0]" in e for e in validate_lineage_manifest(bad_pa))
+
+    for bad_val in (["replication"], {"k": "v"}, 123):
+        bad_rc_type = json.loads(json.dumps(manifest))
+        bad_rc_type["questions"][0]["research_classification"] = bad_val
+        assert any("research_classification" in e for e in validate_lineage_manifest(bad_rc_type))
+        bad_br_type = json.loads(json.dumps(manifest))
+        bad_br_type["questions"][0]["branch_recommendation"] = bad_val
+        assert any("branch_recommendation" in e for e in validate_lineage_manifest(bad_br_type))

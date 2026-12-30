@@ -2029,9 +2029,9 @@
       "what_changed_plain": "Added Arm B (TTME-style evolving external memory) and full resource/complexity telemetry alongside Charter Hypotheses A and B.",
       "expected_learning": "Best verified held-out score at fixed total compute, score-vs-compute AUC, time to first valid, validity, variance, peak VRAM/RAM, adaptation overhead, and operational complexity.",
       "decision_criteria": {
-        "continue": "Adopt Arm D (or C) as first-class default only if it meaningfully beats both Arm A and Arm B relative to compute, VRAM, and complexity.",
-        "reconsider": "If Arm D ties Arm C while both beat A and B, retain randomized canary-gated exploration (Hypothesis A supported, B null).",
-        "stop": "If Arm B matches or beats Arms C and D at lower VRAM and complexity, adopt Arm B as the default user workflow."
+        "continue": "Adopt Arm D (or C) as default only if it beats both Arm A (>=+3%) and Arm B (>=+5%, or >=20% compute saved within +-2% equivalence).",
+        "reconsider": "If Arm B beats Arm A (>=+3% or >=20% compute saved) and neither C nor D beats B by >=+5%, adopt Arm B as default.",
+        "stop": "If none of B, C, or D beats Arm A by >=+3% (or >=20% compute saved), retain Arm A (frozen specialists) as default."
       },
       "results": null,
       "interpretation": null,

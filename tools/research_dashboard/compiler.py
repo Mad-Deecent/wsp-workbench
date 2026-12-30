@@ -436,10 +436,10 @@ def _validate_prior_art_fields(
 ) -> None:
     """Validate optional prior-art, classification, and recommendation metadata."""
     rc = obj.get("research_classification")
-    if rc is not None and rc not in RESEARCH_CLASSIFICATIONS:
+    if rc is not None and (not isinstance(rc, str) or rc not in RESEARCH_CLASSIFICATIONS):
         errors.append(f"{label} invalid research_classification: {rc!r}")
     br = obj.get("branch_recommendation")
-    if br is not None and br not in BRANCH_RECOMMENDATIONS:
+    if br is not None and (not isinstance(br, str) or br not in BRANCH_RECOMMENDATIONS):
         errors.append(f"{label} invalid branch_recommendation: {br!r}")
     for opt_text in ("differentiation", "recommendation_rationale"):
         val = obj.get(opt_text)

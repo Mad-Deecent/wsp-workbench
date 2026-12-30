@@ -121,17 +121,30 @@ Audited directly against `pyproject.toml`, `src/wsp_workbench/cli.py`, `weights/
 | **D** | **Telemetry-guided weight proposals + Canary Gate** (`Live Steward`) | Tests telemetry guidance vs `C` (**Hypothesis B**, independent of A) and overall vs `A` & `B`. |
 
 - **Matched Controls:** Identical initial base checkpoint (`Qwen/Qwen3-8B`), initial specialist Cartridges (`gguk2on-math-r16` + `nemotron-orch-r16`), role definitions, ordinary search history, task inputs, evaluator, decoding (`context_window=32768`, `max_tokens=16384`, thinking ON, `T=0.6`, `top_p=0.95`), and paired seeds (**`N=6` pairs**, 24 total arm-runs).
-- **Benchmark Selection:** Primary = **`AHC071`** (*Brick Cover*, post-cutoff `2026-09-13`, deterministic continuous score, pending PR #41 fixes + Phase 0 qualification). Pre-declared fallback if `Qwen3-8B` fails Phase 0 competence floor = **`AHC044`** (calibration) or **`Erdős` / `AC2`** (where `Qwen3-8B` competence is already confirmed in [`arXiv:2610.32046`](https://arxiv.org/abs/2610.32046)). Keep `AHC073` frozen untouched as confirmation task.
-- **Primary Outcome:** Best verified held-out score at fixed total compute budget (tokens + wall-clock budget cap).
-- **Secondary Outcomes:** Score vs. cumulative compute AUC, time/tokens to first valid solution, candidate validity rate, cross-seed variance, adaptation overhead share (%), peak VRAM/RAM, operational complexity.
-- **Statistical Methodology:** Exact paired permutation test (`(b + 1) / (B + 1)`, `B = 10,000`, two-sided `α = 0.05`) + paired bootstrap 95% CIs on `B−A`, `C−A`, `D−A`, `D−C`, `D−B`, and `B−C`. Report positive, negative, and null results verbatim.
-- **Independent Hypotheses & Stopping / Default Rules:**
-  - `B vs A`: Does evolving external memory justify its distillation overhead?
-  - `Charter Hypothesis A` (`C/D vs A`): Does canary-gated weight adaptation beat frozen search under equal total compute?
-  - `Charter Hypothesis B` (`D vs C`, independent of A): Does telemetry guidance beat matched-opportunity randomized proposals?
-  - **Product Default Rule:** If Arm **B** matches or outperforms **C** and **D** relative to compute cost, VRAM, and operational complexity, adopt **B** as the default user workflow. Retain `Live Steward` (**D**/**C**) as a first-class default only if it outperforms *both* **A** and **B** meaningfully (≥5% relative gain or clear efficiency win at realistic VRAM).
-  - **Single-GPU Consumer Target:** Pair the primary run with a realistic single-GPU deployment check (`16–24 GB` VRAM, e.g., `Qwen3-8B` quantized or `Qwen3-4B` BF16 with peak VRAM/RAM recorded).
-  - **Fail-Fast Stopping Conditions:** Abort immediately (fix & restart) on any evaluator error, parity mismatch, broken memory/proxy swap, or asymmetric budget accounting bug.
+- **Locked Benchmark Fallback Order (deterministic, no post-hoc selection):**
+  1. Primary: **`AHC071`** (*Brick Cover*, post-cutoff `2026-09-13`, deterministic continuous score, pending PR #41 fixes + Phase 0 qualification).
+  2. Fallback #1 (only if `AHC071` fails Phase 0): **`AHC044`** (calibration).
+  3. Fallback #2 (only if `AHC044` also fails Phase 0): **`Erdős` min-overlap** (where `Qwen3-8B` competence is already confirmed in [`arXiv:2610.32046`](https://arxiv.org/abs/2610.32046)).
+  - **`AHC073`** stays strictly frozen untouched for final confirmation.
+- **Strict Selection / Holdout Separation:** During search, arms select their single best candidate **exclusively on development/public inputs** (`public = 0..9` seeds for AHC). Once the compute budget closes, that **single frozen winner per arm is evaluated exactly ONCE on unseen held-out inputs** (`held_out = 10..39`). No taking `max` across held-out evaluations.
+- **Primary Outcome:** Frozen winner's verified held-out score at fixed total compute budget (tokens + wall-clock budget cap).
+- **Secondary Outcomes:** Score vs. cumulative compute AUC (tracked on development inputs), time/tokens to first valid solution, candidate validity rate, cross-seed variance, adaptation overhead share (%), peak VRAM/RAM, operational complexity.
+- **Statistical Methodology & Power Honesty:** For `N=6` paired seeds, enumerate **all `2^6 = 64` sign assignments directly** (exact paired sign-flip permutation test, no Monte Carlo noise; minimum achievable two-sided `p = 2/64 = 0.03125`, so at `α = 0.05` two-sided only unanimous `6/6` same-sign pairs reject). To avoid destroying power under 6-way multiplicity correction, prespecify **fixed-sequence / independent primary contrasts** with descriptive 95% paired bootstrap CIs rather than 6-way Holm:
+  1. **`B vs A`** (does evolving external memory beat frozen specialists?)
+  2. **`D vs A`** (Charter Hypothesis A; `C vs A` reported independently as sensitivity)
+  3. **`D vs C`** (Charter Hypothesis B, evaluated independently of Hypothesis A per `CHARTER.md`)
+  - All other pairwise contrasts (`D vs B`, `B vs C`) are reported as descriptive/secondary with paired effect sizes and 95% bootstrap CIs. Report positive, negative, and null results verbatim.
+- **Numerical Thresholds & Product Default Rule (no arm wins by default over a better simpler arm):**
+  - **Non-inferiority / equivalence margin:** `±2.0%` relative held-out score.
+  - **Practical win threshold:** `≥ +3.0%` relative held-out gain over **A** (or `≥ 20%` lower total compute at non-inferior quality within `±2.0%`). For heavier weight adaptation (**C**/**D**) to displace **B**, require `≥ +5.0%` relative held-out gain over **B** (or `≥ 20%` lower total compute at non-inferior score and acceptable VRAM).
+  - **Default selection:**
+    - If **none** of **B**, **C**, or **D** achieves a practical win over **A**, **retain Arm A (frozen specialists)** as the default user workflow.
+    - If **B** achieves a practical win over **A** and neither **C** nor **D** beats **B** by the practical threshold above, adopt **Arm B**.
+    - Adopt **Arm D** (or **C** if Hypothesis B is null) as first-class default **only** when it beats **both A and B** by the practical threshold above relative to VRAM & operational complexity.
+- **Single-GPU Consumer Target (`12–24 GB` VRAM):**
+  - **16–24 GB tier (planned):** `Qwen3-8B` (FP8/Q4) or `Qwen3-4B` (BF16) with peak VRAM/RAM and latency measured locally.
+  - **12 GB tier (planned — unverified until measured):** `Qwen3-4B` (Q4/int4) with quantized KV cache; explicitly marked **unverified** until benchmarked on a ≤12 GB VRAM budget cap.
+- **Fail-Fast Stopping Conditions:** Abort immediately (fix & restart) on any evaluator error, parity mismatch, broken memory/proxy swap, or asymmetric budget accounting bug.
 
 ### Estimated Compute Budget (Before Launching Substantial Campaigns)
 
@@ -142,7 +155,7 @@ Audited directly against `pyproject.toml`, `src/wsp_workbench/cli.py`, `weights/
 | **`P2` — Phase 0** | `AHC071` Qualification Gate (`5 × 10 min`, Base solo) | `~0.9` | Confirm competence & ≥20% headroom |
 | **`P2` — Pilot** | `Q4` `N=1` 4-arm feasibility pilot (`4 × ~40 min`) | `2.5–3.0` | Verify compute accounting, reinvestment, swap rollback, zero bugs |
 | **`P2` — Cohort** | `Q4` `N=6` preregistered 4-arm cohort (`24 × ~45 min`) | `~18.0` | Paired decision on `A` vs `B` vs `C` vs `D` |
-| **`P2` — Consumer Target** | Single-GPU (`16–24 GB` VRAM) memory/latency verification | `~1.0` | Verify accessibility target on modest hardware |
+| **`P2` — Consumer Target** | Single-GPU **`12 GB` (Q4 4B, unverified) & `16–24 GB` (8B Q4/FP8 or 4B BF16)** VRAM/latency verification | `~1.0–1.5` | Verify `12–24 GB` accessibility targets honestly |
 | **Total** | Full `P1 + P2` wave (~10–12 hr wall-clock across 2 eval slices) | **`~24–25 GPU-hr`** | Complete product-default & OPD decision package |
 
 ---
