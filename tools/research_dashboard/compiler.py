@@ -120,6 +120,7 @@ _REPO_RELATIVE_PREFIXES = (
 )
 
 _WINDOWS_ABS_RE = re.compile(r"^[A-Za-z]:[/\\]")
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _URL_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
 _URL_KEY_HINTS = frozenset({"base_url", "endpoint_url", "endpoint", "url", "upstream_url"})
 _PATH_KEY_HINTS = frozenset(
@@ -333,7 +334,9 @@ def _derive_provenance_status(
     meta = research_meta if isinstance(research_meta, dict) else {}
     if meta.get("reconstructed_context") is True:
         return "reconstructed"
-    if meta.get("preregistered") is True or bool(str(meta.get("preregistration_sha256") or "").strip()):
+    prereg_sha = meta.get("preregistration_sha256")
+    has_valid_sha = isinstance(prereg_sha, str) and bool(_HEX64_RE.fullmatch(prereg_sha.strip()))
+    if meta.get("preregistered") is True or has_valid_sha:
         return "preregistered"
     return "inferred"
 
@@ -774,7 +777,9 @@ def _load_sessions(
                 "usage_totals": usage_totals,
                 "budget_spent_tokens": int(budget_spent or 0),
                 "token_budget": doc.get("token_budget"),
-                "checkpoint_path": doc.get("checkpoint_path"),
+                "checkpoint_path": sanitize_path(
+                    doc.get("checkpoint_path"), repo_root=repo_root, enabled=sanitize_paths
+                ),
                 "updated_at": doc.get("updated_at") or doc.get("created_at"),
                 "source_path": sanitize_path(
                     str(ledger_path), repo_root=repo_root, enabled=sanitize_paths

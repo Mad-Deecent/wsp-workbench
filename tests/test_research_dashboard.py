@@ -424,6 +424,7 @@ def test_run_session_ingestion(tmp_path: Path) -> None:
         "iterations_completed": 6,
         "target_iterations": 12,
         "token_budget": 100000,
+        "checkpoint_path": "/Users/private/sessions/run1/checkpoints/checkpoint_6",
         "segments": [
             {
                 "segment_index": 0,
@@ -450,6 +451,9 @@ def test_run_session_ingestion(tmp_path: Path) -> None:
     assert snap["sessions"][0]["usage_totals"]["total_tokens"] == 20000
     assert snap["active_experiments"][0]["progress_pct"] == 50.0
     assert snap["active_experiments"][0]["session"]["segment_count"] == 1
+    assert snap["sessions"][0]["checkpoint_path"] == "artifact:checkpoint_6"
+    assert snap["active_experiments"][0]["session"]["checkpoint_path"] == "artifact:checkpoint_6"
+    assert "/Users/private" not in json.dumps(snap)
 
 
 def test_all_seven_exception_detectors_and_reserved_idle_rule() -> None:
@@ -798,7 +802,11 @@ def test_synthesized_live_edges_require_affirmative_preregistration(tmp_path: Pa
     dials = json.dumps({"benchmark": "lwe_structured_recovery", "context_window": 65536})
     for rid, pid, meta_json in (
         ("run-live-inferred", "prop-inferred", "{}"),
+        ("run-live-malformed-str", "prop-mal-str", json.dumps({"preregistration_sha256": "unknown"})),
+        ("run-live-malformed-int", "prop-mal-int", json.dumps({"preregistration_sha256": 123})),
+        ("run-live-malformed-bool", "prop-mal-bool", json.dumps({"preregistered": "true"})),
         ("run-live-prereg", "prop-prereg", json.dumps({"preregistered": True})),
+        ("run-live-prereg-sha", "prop-prereg-sha", json.dumps({"preregistration_sha256": "a" * 64})),
     ):
         conn.execute(
             """
@@ -899,10 +907,17 @@ def test_synthesized_live_edges_require_affirmative_preregistration(tmp_path: Pa
     )
     edge_inferred = next(e for e in snap["edges"] if e["target"] == "run-live-inferred")
     edge_prereg = next(e for e in snap["edges"] if e["target"] == "run-live-prereg")
+    edge_prereg_sha = next(e for e in snap["edges"] if e["target"] == "run-live-prereg-sha")
     node_inferred = next(n for n in snap["nodes"] if n["id"] == "run-live-inferred")
     node_prereg = next(n for n in snap["nodes"] if n["id"] == "run-live-prereg")
+    node_prereg_sha = next(n for n in snap["nodes"] if n["id"] == "run-live-prereg-sha")
 
     assert edge_inferred["provenance_status"] == "inferred"
     assert node_inferred["provenance_status"] == "inferred"
+    for bad_rid in ("run-live-malformed-str", "run-live-malformed-int", "run-live-malformed-bool"):
+        assert next(e for e in snap["edges"] if e["target"] == bad_rid)["provenance_status"] == "inferred"
+        assert next(n for n in snap["nodes"] if n["id"] == bad_rid)["provenance_status"] == "inferred"
     assert edge_prereg["provenance_status"] == "preregistered"
     assert node_prereg["provenance_status"] == "preregistered"
+    assert edge_prereg_sha["provenance_status"] == "preregistered"
+    assert node_prereg_sha["provenance_status"] == "preregistered"
