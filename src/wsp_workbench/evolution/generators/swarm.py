@@ -110,12 +110,13 @@ class SwarmLLM(LLMInterface):
         swarm_agents: int = 3,
         roles: list[tuple[str, str]] | None = None,
         role_counts: dict[str, int] | None = None,
-        max_tokens: int = 4096,
+        max_tokens: int = 16384,
         max_turns: int = 8,
-        output_budget: int = 4500,
+        output_budget: int = 0,
         command_timeout_s: float = 15.0,
         slot_timeout_s: float = 150.0,
-        enable_thinking: bool | None = False,
+        enable_thinking: bool | None = None,
+        context_window: int = 32768,
         board: BoardEndpoint | None = None,
         sandbox_factory: Callable[[str], Any] | None = None,
         synthesizer: LLMInterface | None = None,
@@ -157,6 +158,7 @@ class SwarmLLM(LLMInterface):
         self.command_timeout_s = float(command_timeout_s)
         self.slot_timeout_s = float(slot_timeout_s)
         self.enable_thinking = enable_thinking
+        self.context_window = int(context_window)
         self.board = board
         self.sandbox_factory = sandbox_factory
         self.candidate_evaluator = candidate_evaluator
@@ -302,6 +304,7 @@ class SwarmLLM(LLMInterface):
                 command_timeout_s=self.command_timeout_s,
                 slot_timeout_s=self.slot_timeout_s,
                 enable_thinking=self.enable_thinking,
+                context_window=self.context_window,
                 sandbox_factory=self.sandbox_factory,
             )
         except Exception:  # noqa: BLE001 - isolate individual specialist sandbox failures

@@ -608,6 +608,44 @@ def test_swarm_selection_timeout_budget_scales_with_candidates(tmp_path: Path) -
     assert m_roles.timeout >= 100 + 90 + (3 * 120 + 2 * 2) + 5 * 120
 
 
+def test_swarm_mode_does_not_clamp_pi_max_turns(tmp_path: Path) -> None:
+    from wsp_workbench.evolution.runner import (
+        GeneratorSpec,
+        OpenEvolveClientFactory,
+        RunSpec,
+        SandboxSpec,
+        build_openevolve_config,
+    )
+
+    prog = tmp_path / "prog.py"
+    ev = tmp_path / "ev.py"
+    cfg_yaml = tmp_path / "cfg.yaml"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev.write_text("def evaluate(p):\n    return {'combined_score': 1.0}\n", encoding="utf-8")
+    cfg_yaml.write_text("evaluator:\n  timeout: 60\n", encoding="utf-8")
+
+    cfg = build_openevolve_config(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            config_path=cfg_yaml,
+            sandbox=SandboxSpec(backend="local", eval_sandbox="none"),
+            generator=GeneratorSpec(
+                mode="swarm",
+                model="m-test",
+                swarm_agents=3,
+                pi_max_turns=16,
+            ),
+        )
+    )
+    m_cfg = cfg.llm.models[0]
+    assert isinstance(m_cfg.init_client, OpenEvolveClientFactory)
+    assert m_cfg.init_client.max_turns == 16
+    assert m_cfg.init_client.output_budget == 0
+    assert m_cfg.init_client.enable_thinking is None
+    assert m_cfg.init_client.context_window == 32768
+
+
 def test_eval_phase_separates_selection_and_final_telemetry_cursors(
     tmp_path: Path,
 ) -> None:

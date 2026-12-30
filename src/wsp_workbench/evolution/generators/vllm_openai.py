@@ -38,7 +38,7 @@ class VLLMOpenAILLM(LLMInterface):
         api_base: str,
         api_key: str = "EMPTY",
         temperature: float = 0.7,
-        max_tokens: int = 4096,
+        max_tokens: int = 16384,
         timeout: float = DEFAULT_TIMEOUT_S,
         retries: int = DEFAULT_RETRIES,
         retry_delay: float = DEFAULT_RETRY_DELAY_S,

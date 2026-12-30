@@ -104,9 +104,9 @@ def build_models_json(
     base_url: str,
     *,
     api_key: str = "EMPTY",
-    max_tokens: int = 4096,
+    max_tokens: int = 16384,
     context_window: int = 32768,
-    enable_thinking: bool | None = False,
+    enable_thinking: bool | None = None,
 ) -> dict[str, Any]:
     """Build Pi's `models.json` targeting any OpenAI-compatible endpoint."""
     normalized = base_url.rstrip("/")
@@ -264,18 +264,20 @@ def extension_files(
         )
     except ImportError:
         return files
-    files.extend(
-        [
+    if output_budget > 0:
+        files.append(
             (
                 posixpath.join(ext_root, "legion-output-budget.js"),
                 build_output_budget_extension(output_budget),
-            ),
+            )
+        )
+    if command_timeout_s > 0:
+        files.append(
             (
                 posixpath.join(ext_root, "legion-command-timeout.js"),
                 build_command_timeout_extension(command_timeout_s),
-            ),
-        ]
-    )
+            )
+        )
     return files
 
 
@@ -384,7 +386,7 @@ def build_agent_task_prompt(
         f"{verify_line}"
         f"{board_and_note_block}"
         f"{digest_section}\n"
-        f"Context:\n{oe_context[:2500]}"
+        f"Context:\n{oe_context}"
     )
 
 
@@ -403,12 +405,12 @@ async def run_pi_sandbox_once(
     evaluator_source: str = "",
     board: BoardEndpoint | None = None,
     agent_name: str = "",
-    max_tokens: int = 4096,
+    max_tokens: int = 16384,
     max_turns: int = 8,
-    output_budget: int = 5000,
+    output_budget: int = 0,
     command_timeout_s: float = 15.0,
     slot_timeout_s: float = 150.0,
-    enable_thinking: bool | None = False,
+    enable_thinking: bool | None = None,
     context_window: int = 32768,
     sandbox_factory: Callable[[str], Any] | None = None,
 ) -> SandboxRunResult:
@@ -555,12 +557,12 @@ class PiAgentLLM(LLMInterface):
         sandbox_llm_base_url: str = "",
         verify_cmd: str = "",
         evaluator_source: str = "",
-        max_tokens: int = 4096,
+        max_tokens: int = 16384,
         max_turns: int = 8,
-        output_budget: int = 5000,
+        output_budget: int = 0,
         command_timeout_s: float = 15.0,
         slot_timeout_s: float = 150.0,
-        enable_thinking: bool | None = False,
+        enable_thinking: bool | None = None,
         context_window: int = 32768,
         board: BoardEndpoint | None = None,
         sandbox_factory: Callable[[str], Any] | None = None,
