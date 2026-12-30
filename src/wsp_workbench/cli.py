@@ -788,7 +788,7 @@ def scaffold_cmd(
         dest.mkdir(parents=True, exist_ok=True)
         for rel, content in files.items():
             path = dest / rel
-            write_scaffold_file(path, content)
+            write_scaffold_file(path, content, force=force)
             typer.echo(f"Wrote {path}")
     except typer.Exit:
         raise

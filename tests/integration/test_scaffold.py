@@ -252,13 +252,61 @@ def test_scaffold_force_does_not_overwrite_external_symlink_target(tmp_path: Pat
     assert link_t.is_file()
     assert external.read_text(encoding="utf-8") == sentinel
 
-    # Symlinked destination directory itself is refused even with --force.
+    # Symlinked destination directory pointing at a real directory is refused even with --force.
+    real_dir = tmp_path / "real-dir"
+    real_dir.mkdir()
+    real_sentinel = real_dir / "keep.txt"
+    real_sentinel.write_text("KEEP", encoding="utf-8")
     dir_link = tmp_path / "symlink-dir"
-    dir_link.symlink_to(tmp_path / "real-dir")
+    dir_link.symlink_to(real_dir)
     res_dir = runner.invoke(
         app,
         ["scaffold", str(dir_link), "--template", "evolve-quickstart", "--force"],
     )
     assert res_dir.exit_code != 0
+    assert "symlink directory" in res_dir.output.lower()
+    assert sorted(p.name for p in real_dir.iterdir()) == ["keep.txt"]
+    assert real_sentinel.read_text(encoding="utf-8") == "KEEP"
+
+
+def test_scaffold_force_does_not_overwrite_hard_link_target(tmp_path: Path) -> None:
+    """With --force, atomic os.replace must break hard links without mutating the external inode."""
+    import os
+
+    external = tmp_path / "external_hardlink.py"
+    sentinel = "# EXTERNAL HARDLINK SENTINEL\n"
+    external.write_text(sentinel, encoding="utf-8")
+
+    proj = tmp_path / "hardlink-proj"
+    proj.mkdir()
+    eval_py = proj / "evaluator.py"
+    os.link(external, eval_py)
+    assert os.stat(external).st_ino == os.stat(eval_py).st_ino
+
+    scaffold_project(proj, _minimal_recipe(), force=True)
+    assert os.stat(external).st_ino != os.stat(eval_py).st_ino
+    assert external.read_text(encoding="utf-8") == sentinel
+    assert "def evaluate(" in eval_py.read_text(encoding="utf-8")
+
+
+def test_write_scaffold_file_no_force_uses_o_excl(tmp_path: Path) -> None:
+    """write_scaffold_file(..., force=False) must fail atomically if target already exists."""
+    import pytest
+
+    from wsp_workbench.evolution.scaffold import write_scaffold_file
+
+    target = tmp_path / "race.py"
+    target.write_text("original", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        write_scaffold_file(target, "overwrite", force=False)
+    assert target.read_text(encoding="utf-8") == "original"
+
+    dangling = tmp_path / "dangling.py"
+    dangling.symlink_to(tmp_path / "missing.py")
+    with pytest.raises(FileExistsError):
+        write_scaffold_file(dangling, "overwrite", force=False)
+    assert dangling.is_symlink()
+    assert not (tmp_path / "missing.py").exists()
+
 
 

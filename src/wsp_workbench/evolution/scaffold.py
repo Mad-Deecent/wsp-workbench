@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 import pprint
+import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 
 import yaml
@@ -32,14 +34,38 @@ def preflight_scaffold_paths(root: Path, names: Sequence[str], *, force: bool = 
         )
 
 
-def write_scaffold_file(path: Path, text: str) -> None:
-    """Write ``text`` to a regular file without ever following a destination symlink."""
-    if path.is_symlink():
-        path.unlink()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    fd = os.open(path, flags, 0o644)
-    with os.fdopen(fd, "wb") as fh:
-        fh.write(text.encode("utf-8"))
+def write_scaffold_file(path: Path, text: str, *, force: bool = False) -> None:
+    """Write ``text`` atomically as a regular file without mutating symlinks or hard links.
+
+    - ``force=False`` uses ``O_CREAT | O_EXCL | O_NOFOLLOW`` so concurrent file creation
+      fails closed with ``FileExistsError`` instead of truncating or following a link.
+    - ``force=True`` writes to a fresh temp file in ``path.parent``, fsyncs, and replaces
+      the directory entry atomically via ``os.replace`` so neither symlinks nor hard links
+      can overwrite an external target.
+    """
+    payload = text.encode("utf-8")
+    if not force:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o644)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        return
+
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        with suppress(OSError):
+            os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 
 def scaffold_project(
@@ -69,7 +95,7 @@ def scaffold_project(
 
     root.mkdir(parents=True, exist_ok=True)
     recipe_yaml = yaml.safe_dump(recipe.model_dump(mode="json", exclude_none=True), sort_keys=False)
-    write_scaffold_file(root / "base_recipe.yaml", recipe_yaml)
+    write_scaffold_file(root / "base_recipe.yaml", recipe_yaml, force=force)
 
     bases_map = dict(donor_bases) if donor_bases else {d.name: f"./work/bases/{d.name}_r64" for d in recipe.donors}
     bases_py = pprint.pformat(bases_map, sort_dicts=False, width=100)
@@ -122,6 +148,7 @@ def build_recipe() -> dict:
 if __name__ == "__main__":
     print(json.dumps(build_recipe(), indent=2))
 ''',
+        force=force,
     )
 
     write_scaffold_file(
@@ -194,6 +221,7 @@ def evaluate(program_path: str) -> dict:
         "solved_stem_med_tokens": med_tok,
     }}
 ''',
+        force=force,
     )
 
     oe_cfg = {
@@ -208,7 +236,7 @@ def evaluate(program_path: str) -> dict:
         "evaluator": {"timeout": 600, "parallel_evaluations": 1},
         "diff_based_evolution": True,
     }
-    write_scaffold_file(root / "config.yaml", yaml.safe_dump(oe_cfg, sort_keys=False))
+    write_scaffold_file(root / "config.yaml", yaml.safe_dump(oe_cfg, sort_keys=False), force=force)
 
     write_scaffold_file(
         root / "rerank_mirage_filter.py",
@@ -239,6 +267,7 @@ def main() -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 ''',
+        force=force,
     )
 
     legion_spec = {
@@ -285,5 +314,6 @@ if __name__ == "__main__":
         "# Validate: wsp swarm validate legion_multi_cartridge.yaml\n"
         "# Run:      wsp swarm run legion_multi_cartridge.yaml\n"
         + yaml.safe_dump(legion_spec, sort_keys=False),
+        force=force,
     )
     return root
