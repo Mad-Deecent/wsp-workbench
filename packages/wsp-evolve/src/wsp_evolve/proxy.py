@@ -43,7 +43,7 @@ from wsp_evolve.cartridge_id import (
     safe_slug as _safe_slug,
 )
 from wsp_evolve.catalog import resolve_recipe_ref
-from wsp_evolve.core import compile_delta
+from wsp_evolve.core import compile_delta, resolve_donor_bases
 from wsp_evolve.exporters import get_exporter
 from wsp_evolve.telemetry import (
     OTLP_STATUS_ERROR,
@@ -621,21 +621,7 @@ class CartridgeResolver:
             raise ValueError(
                 f"Cannot compile recipe {recipe.slug!r} without a valid --bases-dir."
             )
-        out: dict[str, Path] = {}
-        for donor in recipe.donors:
-            direct = self.bases_dir / donor.name
-            if direct.is_dir() and (direct / "svd_basis.safetensors").exists():
-                out[donor.name] = direct
-                continue
-            matches = sorted(
-                p for p in self.bases_dir.glob(f"*{donor.name}*") if (p / "svd_basis.safetensors").exists()
-            )
-            if not matches:
-                raise FileNotFoundError(
-                    f"No cached SVD basis matching donor {donor.name!r} in {self.bases_dir}."
-                )
-            out[donor.name] = matches[0]
-        return out
+        return resolve_donor_bases(recipe, self.bases_dir)
 
     def _uri_pointer_path(self, cache_key: str) -> Path:
         return self.cache_dir / ".uri_pointers" / f"{cache_key}.json"

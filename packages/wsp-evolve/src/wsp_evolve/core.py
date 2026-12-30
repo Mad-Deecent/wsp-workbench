@@ -584,6 +584,51 @@ def cache_donor_basis(
     return out_path
 
 
+def resolve_donor_bases(
+    recipe: RecipeSpec,
+    bases_dir: Path | str,
+    *,
+    explicit: Mapping[str, Path | str] | None = None,
+) -> dict[str, Path]:
+    """Resolve donor SVD basis directories for `recipe` from explicit overrides and `bases_dir`.
+
+    Copies any `explicit` overrides first. For each remaining donor in `recipe.donors`,
+    checks the direct directory `<bases_dir>/<donor.name>` and then sorted glob matches
+    `<bases_dir>/*<donor.name>*`, requiring every match to be a directory containing
+    `svd_basis.safetensors` as a regular file.
+    """
+    out: dict[str, Path] = {k: Path(v) for k, v in (explicit or {}).items()}
+    unresolved = [d for d in recipe.donors if d.name not in out]
+    if not unresolved:
+        return out
+
+    broot = Path(bases_dir)
+    if not broot.exists():
+        raise FileNotFoundError(
+            f"Cannot resolve donor bases for recipe {recipe.slug!r}: bases_dir {broot} does not exist."
+        )
+    if not broot.is_dir():
+        raise NotADirectoryError(
+            f"Cannot resolve donor bases for recipe {recipe.slug!r}: bases_dir {broot} is not a directory."
+        )
+    for donor in unresolved:
+        direct = broot / donor.name
+        if direct.is_dir() and (direct / "svd_basis.safetensors").is_file():
+            out[donor.name] = direct
+            continue
+        matches = sorted(
+            p
+            for p in broot.glob(f"*{donor.name}*")
+            if p.is_dir() and (p / "svd_basis.safetensors").is_file()
+        )
+        if not matches:
+            raise FileNotFoundError(
+                f"No cached SVD basis matching donor {donor.name!r} in {broot}."
+            )
+        out[donor.name] = matches[0]
+    return out
+
+
 @dataclass
 class CompiledDelta:
     """Format-agnostic low-rank delta ready for any CartridgeExporter adapter."""

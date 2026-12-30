@@ -1,4 +1,10 @@
 """wsp-evolve: Zero-training Weight-Space Programming (WSP) cartridge compiler & catalog."""
+from wsp_evolve.admin_client import (
+    CartridgeAdminClient,
+    HttpCartridgeAdminClient,
+    InMemoryCartridgeAdminClient,
+    validate_swap_response,
+)
 from wsp_evolve.arch import ArchSpec, TensorInfo, classify_tensor, register_arch, resolve_arch
 from wsp_evolve.cartridge_id import (
     CartridgeIdentity,
@@ -23,6 +29,7 @@ from wsp_evolve.core import (
     compile_delta,
     generate_spectrum_matched_randctrl,
     resolve_device,
+    resolve_donor_bases,
     resolve_lora_dtype,
 )
 from wsp_evolve.exporters import (
@@ -90,16 +97,21 @@ __all__ = [
     "compile_delta",
     "generate_spectrum_matched_randctrl",
     "resolve_device",
+    "resolve_donor_bases",
     "resolve_lora_dtype",
     "CatalogEntry",
     "CatalogSource",
     "list_catalog_recipes",
     "resolve_recipe_ref",
     "validate_recipe_bundle",
+    "CartridgeAdminClient",
     "CartridgeExporter",
     "CartridgeIdentity",
     "CartridgeProxyServer",
     "CartridgeResolver",
+    "HttpCartridgeAdminClient",
+    "InMemoryCartridgeAdminClient",
+    "validate_swap_response",
     "derive_cartridge_identity",
     "format_lora_name",
     "hash_cartridge_dir",

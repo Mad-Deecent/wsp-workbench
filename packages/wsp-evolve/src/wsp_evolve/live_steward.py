@@ -22,8 +22,13 @@ from typing import Any
 import numpy as np
 import yaml
 
+from wsp_evolve.admin_client import (
+    CartridgeAdminClient,
+    HttpCartridgeAdminClient,
+    validate_swap_response,
+)
 from wsp_evolve.cartridge_id import derive_cartridge_identity
-from wsp_evolve.core import compile_delta
+from wsp_evolve.core import compile_delta, resolve_donor_bases
 from wsp_evolve.exporters import get_exporter
 from wsp_evolve.schema import LayerProfileSpec, RecipeSpec
 
@@ -795,6 +800,7 @@ class LiveRecipeSteward:
         proposer_api_key: str = "",
         compile_fn: Callable[[RecipeSpec, Path], Path] | None = None,
         swap_fn: Callable[[str, Path], dict[str, Any]] | None = None,
+        admin_client: CartridgeAdminClient | None = None,
         smoke_fn: Callable[[str], bool] | None = None,
         bases_dir: Path | str | None = None,
         work_dir: Path | str | None = None,
@@ -827,6 +833,15 @@ class LiveRecipeSteward:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         self.current_cartridge_path = Path(current_cartridge_path) if current_cartridge_path else None
         self._admin_token = admin_token.strip()
+        if admin_client is not None:
+            self.admin_client: CartridgeAdminClient | None = admin_client
+        elif swap_fn is None:
+            self.admin_client = HttpCartridgeAdminClient(
+                self.proxy_admin_url,
+                admin_token=self._admin_token,
+            )
+        else:
+            self.admin_client = None
         self.board_client = board_client
         self.bounds = mutation_bounds or MutationBounds()
         self.version = 1
@@ -878,52 +893,46 @@ class LiveRecipeSteward:
                 logger.warning("HTTP proposer failed (%s); using deterministic bounded fallback.", exc)
         return deterministic_propose_mutation(self.current_recipe, trigger, self.bounds)
 
-    def _match_bases(self, recipe: RecipeSpec) -> dict[str, Path]:
-        if self.bases_dir is None or not self.bases_dir.exists():
-            raise ValueError("LiveRecipeSteward requires bases_dir when compile_fn is not supplied.")
-        out: dict[str, Path] = {}
-        for d in recipe.donors:
-            direct = self.bases_dir / d.name
-            if direct.is_dir() and (direct / "svd_basis.safetensors").exists():
-                out[d.name] = direct
-                continue
-            matches = sorted(
-                p for p in self.bases_dir.glob(f"*{d.name}*") if (p / "svd_basis.safetensors").exists()
-            )
-            if not matches:
-                raise FileNotFoundError(f"No cached SVD basis matching donor {d.name!r} in {self.bases_dir}.")
-            out[d.name] = matches[0]
-        return out
-
     def _compile_cpu(self, recipe: RecipeSpec, out_dir: Path) -> Path:
         if self.compile_fn is not None:
             return Path(self.compile_fn(recipe, out_dir))
-        donor_bases = self._match_bases(recipe)
+        if self.bases_dir is None or not self.bases_dir.exists():
+            raise ValueError("LiveRecipeSteward requires bases_dir when compile_fn is not supplied.")
+        donor_bases = resolve_donor_bases(recipe, self.bases_dir)
         delta = compile_delta(recipe, donor_bases, device="cpu")
         return Path(get_exporter("peft").export(delta, out_dir, lora_dtype=delta.lora_dtype))
 
-    def _do_swap(self, route_name: str, cartridge_path: Path) -> dict[str, Any]:
+    def _do_swap(
+        self,
+        route_name: str,
+        cartridge_path: Path,
+        *,
+        expected_lora_name: str | None = None,
+        allow_unchanged: bool = False,
+        require_lora_name: bool = True,
+    ) -> dict[str, Any]:
         if self.swap_fn is not None:
-            return self.swap_fn(route_name, cartridge_path)
-        payload = json.dumps({"route": route_name, "path": str(cartridge_path.resolve())}).encode("utf-8")
-        headers = {
-            "Content-Type": "application/json",
-            "Content-Length": str(len(payload)),
-        }
-        if self._admin_token:
-            headers["Authorization"] = f"Bearer {self._admin_token}"
-        req = urllib.request.Request(
-            f"{self.proxy_admin_url}/admin/swap",
-            data=payload,
-            headers=headers,
-            method="POST",
+            raw = self.swap_fn(route_name, cartridge_path)
+        else:
+            if self.admin_client is None:
+                self.admin_client = HttpCartridgeAdminClient(
+                    self.proxy_admin_url,
+                    admin_token=self._admin_token,
+                )
+            raw = self.admin_client.swap(
+                route_name,
+                path=cartridge_path,
+                expected_lora_name=expected_lora_name,
+                allow_unchanged=allow_unchanged,
+                require_lora_name=require_lora_name,
+            )
+        return validate_swap_response(
+            raw,
+            expected_route=route_name,
+            allow_unchanged=allow_unchanged,
+            expected_lora_name=expected_lora_name,
+            require_lora_name=require_lora_name,
         )
-        with urllib.request.urlopen(req, timeout=60.0) as resp:
-            raw = resp.read().decode("utf-8")
-            code = int(getattr(resp, "status", 200))
-            if not (200 <= code < 300):
-                raise RuntimeError(f"Admin swap returned HTTP {code}: {raw}")
-            return json.loads(raw)
 
     @staticmethod
     def _validate_swap_response(
@@ -934,39 +943,13 @@ class LiveRecipeSteward:
         expected_lora_name: str | None = None,
         require_lora_name: bool = True,
     ) -> dict[str, Any]:
-        if not isinstance(res, dict):
-            raise RuntimeError(f"Swap returned non-object response: {type(res).__name__}")
-        if res.get("error"):
-            raise RuntimeError(f"Swap returned error: {res.get('error')}")
-        if "ok" in res and res.get("ok") is not True:
-            raise RuntimeError(f"Swap returned non-true ok field: {res.get('ok')!r}")
-        ack_route = res.get("route")
-        if not isinstance(ack_route, str) or ack_route != expected_route:
-            raise RuntimeError(f"Swap route mismatch: expected {expected_route!r}, got {ack_route!r}")
-        swapped = res.get("swapped")
-        if not isinstance(swapped, bool):
-            raise RuntimeError(f"Swap must return boolean 'swapped', got {type(swapped).__name__}")
-        if swapped is True:
-            if require_lora_name and not expected_lora_name:
-                raise RuntimeError("Cannot validate swap acknowledgment without a known expected lora_name.")
-            new_lora = res.get("new_lora")
-            if require_lora_name and (not isinstance(new_lora, str) or not new_lora.strip()):
-                raise RuntimeError("Swap acknowledgment missing required 'new_lora' identity.")
-            if expected_lora_name is not None and new_lora != expected_lora_name:
-                raise RuntimeError(
-                    f"Swap new_lora mismatch: expected {expected_lora_name!r}, got {new_lora!r}"
-                )
-            return res
-        if allow_unchanged and res.get("reason") == "unchanged":
-            if not expected_lora_name:
-                raise RuntimeError("Cannot validate unchanged rollback without a known baseline lora_name.")
-            lora_name = res.get("lora_name")
-            if not isinstance(lora_name, str) or lora_name != expected_lora_name:
-                raise RuntimeError(
-                    f"Unchanged rollback lora_name mismatch: expected {expected_lora_name!r}, got {lora_name!r}"
-                )
-            return res
-        raise RuntimeError(f"Swap did not apply (reason={res.get('reason')!r})")
+        return validate_swap_response(
+            res,
+            expected_route=expected_route,
+            allow_unchanged=allow_unchanged,
+            expected_lora_name=expected_lora_name,
+            require_lora_name=require_lora_name,
+        )
 
     @staticmethod
     def _normalize_canary(raw: CanaryResult | dict[str, Any]) -> CanaryResult:
@@ -1006,12 +989,11 @@ class LiveRecipeSteward:
             logger.error("Rollback failed for route %r: unknown baseline lora_name.", self.route_name)
             return False
         try:
-            rb_res = self._do_swap(self.route_name, prev_path)
-            self._validate_swap_response(
-                rb_res,
-                expected_route=self.route_name,
-                allow_unchanged=True,
+            self._do_swap(
+                self.route_name,
+                prev_path,
                 expected_lora_name=self._current_lora_name,
+                allow_unchanged=True,
                 require_lora_name=True,
             )
             return True
@@ -1023,6 +1005,56 @@ class LiveRecipeSteward:
         report_path = self.report_dir / f"canary-{seq:04d}-{decision}.json"
         return _atomic_write_json(report_path, payload)
 
+    def _finalize_decision(
+        self,
+        *,
+        decision: str,
+        reason: str,
+        seq: int,
+        baseline_sha: str,
+        candidate_sha: str,
+        canary: dict[str, Any],
+        trigger: dict[str, Any],
+        candidate_path: Path | None = None,
+        swap_result: dict[str, Any] | None = None,
+        rollback_ok: bool | None = None,
+        extra_fields: dict[str, Any] | None = None,
+    ) -> StewardDecision:
+        payload: dict[str, Any] = {
+            "decision": decision,
+            "reason": reason,
+            "version": self.version,
+            "route": self.route_name,
+            "baseline_sha256": baseline_sha,
+            "candidate_sha256": candidate_sha,
+            "canary": canary,
+            "trigger": trigger,
+            "timestamp": time.time(),
+        }
+        if candidate_path is not None:
+            payload["candidate_path"] = str(candidate_path)
+        if swap_result is not None:
+            payload["swap_result"] = swap_result
+        if rollback_ok is not None:
+            payload["rollback_ok"] = rollback_ok
+            payload["suspended"] = self.suspended
+        if extra_fields:
+            payload.update(extra_fields)
+        report_path = self._persist_report(decision, seq, payload)
+        return StewardDecision(
+            decision=decision,
+            reason=reason,
+            version=self.version,
+            route_name=self.route_name,
+            report_path=report_path,
+            candidate_sha256=candidate_sha,
+            baseline_sha256=baseline_sha,
+            canary=canary,
+            swap_result=swap_result,
+            rollback_ok=rollback_ok,
+            trigger=trigger,
+        )
+
     def step(self, trigger: dict[str, Any]) -> StewardDecision:
         """Execute one gated proposal -> compile -> canary -> optional swap/rollback cycle."""
         with self._lock:
@@ -1033,30 +1065,12 @@ class LiveRecipeSteward:
             prev_path = self.current_cartridge_path
 
             if self.suspended:
-                reason = self.suspension_reason or "steward_suspended"
-                report_path = self._persist_report(
-                    "suspended",
-                    seq,
-                    {
-                        "decision": "suspended",
-                        "reason": reason,
-                        "version": self.version,
-                        "route": self.route_name,
-                        "baseline_sha256": baseline_sha,
-                        "candidate_sha256": "",
-                        "canary": {},
-                        "trigger": trigger,
-                        "timestamp": time.time(),
-                    },
-                )
-                return StewardDecision(
+                return self._finalize_decision(
                     decision="suspended",
-                    reason=reason,
-                    version=self.version,
-                    route_name=self.route_name,
-                    report_path=report_path,
-                    candidate_sha256="",
-                    baseline_sha256=baseline_sha,
+                    reason=self.suspension_reason or "steward_suspended",
+                    seq=seq,
+                    baseline_sha=baseline_sha,
+                    candidate_sha="",
                     canary={},
                     trigger=trigger,
                 )
@@ -1083,29 +1097,12 @@ class LiveRecipeSteward:
                     missing_reason = "missing_baseline_identity"
                 else:
                     missing_reason = "baseline_identity_mismatch"
-                report_path = self._persist_report(
-                    "rejected",
-                    seq,
-                    {
-                        "decision": "rejected",
-                        "reason": missing_reason,
-                        "version": self.version,
-                        "route": self.route_name,
-                        "baseline_sha256": baseline_sha,
-                        "candidate_sha256": "",
-                        "canary": {"accepted": False, "error": missing_reason},
-                        "trigger": trigger,
-                        "timestamp": time.time(),
-                    },
-                )
-                return StewardDecision(
+                return self._finalize_decision(
                     decision="rejected",
                     reason=missing_reason,
-                    version=self.version,
-                    route_name=self.route_name,
-                    report_path=report_path,
-                    candidate_sha256="",
-                    baseline_sha256=baseline_sha,
+                    seq=seq,
+                    baseline_sha=baseline_sha,
+                    candidate_sha="",
                     canary={"accepted": False, "error": missing_reason},
                     trigger=trigger,
                 )
@@ -1118,32 +1115,14 @@ class LiveRecipeSteward:
             try:
                 canary = self._normalize_canary(self.canary_fn(baseline_recipe, candidate_recipe, compiled_dir))
             except Exception as exc:  # noqa: BLE001 - failed canary never promotes
-                canary_dict = {"accepted": False, "error": f"{type(exc).__name__}: {exc}"}
-                report_path = self._persist_report(
-                    "rejected",
-                    seq,
-                    {
-                        "decision": "rejected",
-                        "reason": "canary_exception",
-                        "version": self.version,
-                        "route": self.route_name,
-                        "baseline_sha256": baseline_sha,
-                        "candidate_sha256": candidate_sha,
-                        "candidate_path": str(compiled_dir),
-                        "canary": canary_dict,
-                        "trigger": trigger,
-                        "timestamp": time.time(),
-                    },
-                )
-                return StewardDecision(
+                return self._finalize_decision(
                     decision="rejected",
                     reason="canary_exception",
-                    version=self.version,
-                    route_name=self.route_name,
-                    report_path=report_path,
-                    candidate_sha256=candidate_sha,
-                    baseline_sha256=baseline_sha,
-                    canary=canary_dict,
+                    seq=seq,
+                    baseline_sha=baseline_sha,
+                    candidate_sha=candidate_sha,
+                    candidate_path=compiled_dir,
+                    canary={"accepted": False, "error": f"{type(exc).__name__}: {exc}"},
                     trigger=trigger,
                 )
 
@@ -1157,100 +1136,47 @@ class LiveRecipeSteward:
 
             if not canary.accepted:
                 reason = "guardrails_failed" if not canary.guardrails_passed else "canary_did_not_beat_baseline"
-                report_path = self._persist_report(
-                    "rejected",
-                    seq,
-                    {
-                        "decision": "rejected",
-                        "reason": reason,
-                        "version": self.version,
-                        "route": self.route_name,
-                        "baseline_sha256": baseline_sha,
-                        "candidate_sha256": candidate_sha,
-                        "candidate_path": str(compiled_dir),
-                        "canary": canary_dict,
-                        "trigger": trigger,
-                        "timestamp": time.time(),
-                    },
-                )
-                return StewardDecision(
+                return self._finalize_decision(
                     decision="rejected",
                     reason=reason,
-                    version=self.version,
-                    route_name=self.route_name,
-                    report_path=report_path,
-                    candidate_sha256=candidate_sha,
-                    baseline_sha256=baseline_sha,
+                    seq=seq,
+                    baseline_sha=baseline_sha,
+                    candidate_sha=candidate_sha,
+                    candidate_path=compiled_dir,
                     canary=canary_dict,
                     trigger=trigger,
                 )
 
-            swap_res: dict[str, Any] | None = None
             rechecked_baseline_lora = _try_expected_lora_name(self.route_name, prev_path)
             if rechecked_baseline_lora != self._current_lora_name:
-                report_path = self._persist_report(
-                    "rejected",
-                    seq,
-                    {
-                        "decision": "rejected",
-                        "reason": "baseline_identity_mismatch",
-                        "version": self.version,
-                        "route": self.route_name,
-                        "baseline_sha256": baseline_sha,
-                        "candidate_sha256": candidate_sha,
-                        "candidate_path": str(compiled_dir),
-                        "canary": canary_dict,
-                        "trigger": trigger,
-                        "timestamp": time.time(),
-                    },
-                )
-                return StewardDecision(
+                return self._finalize_decision(
                     decision="rejected",
                     reason="baseline_identity_mismatch",
-                    version=self.version,
-                    route_name=self.route_name,
-                    report_path=report_path,
-                    candidate_sha256=candidate_sha,
-                    baseline_sha256=baseline_sha,
+                    seq=seq,
+                    baseline_sha=baseline_sha,
+                    candidate_sha=candidate_sha,
+                    candidate_path=compiled_dir,
                     canary=canary_dict,
                     trigger=trigger,
                 )
             cand_expected_lora = _try_expected_lora_name(self.route_name, compiled_dir)
             if not cand_expected_lora:
-                report_path = self._persist_report(
-                    "rejected",
-                    seq,
-                    {
-                        "decision": "rejected",
-                        "reason": "unverifiable_candidate_identity",
-                        "version": self.version,
-                        "route": self.route_name,
-                        "baseline_sha256": baseline_sha,
-                        "candidate_sha256": candidate_sha,
-                        "candidate_path": str(compiled_dir),
-                        "canary": canary_dict,
-                        "trigger": trigger,
-                        "timestamp": time.time(),
-                    },
-                )
-                return StewardDecision(
+                return self._finalize_decision(
                     decision="rejected",
                     reason="unverifiable_candidate_identity",
-                    version=self.version,
-                    route_name=self.route_name,
-                    report_path=report_path,
-                    candidate_sha256=candidate_sha,
-                    baseline_sha256=baseline_sha,
+                    seq=seq,
+                    baseline_sha=baseline_sha,
+                    candidate_sha=candidate_sha,
+                    candidate_path=compiled_dir,
                     canary=canary_dict,
                     trigger=trigger,
                 )
             try:
-                raw_swap_res = self._do_swap(self.route_name, compiled_dir)
-                swap_res = self._validate_swap_response(
-                    raw_swap_res,
-                    expected_route=self.route_name,
-                    allow_unchanged=False,
+                swap_res = self._do_swap(
+                    self.route_name,
+                    compiled_dir,
                     expected_lora_name=cand_expected_lora,
+                    allow_unchanged=False,
                     require_lora_name=True,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -1259,37 +1185,17 @@ class LiveRecipeSteward:
                 if not rollback_ok:
                     self.suspended = True
                     self.suspension_reason = "swap_and_rollback_failed"
-                report_path = self._persist_report(
-                    decision,
-                    seq,
-                    {
-                        "decision": decision,
-                        "reason": "swap_failed",
-                        "error": f"{type(exc).__name__}: {exc}",
-                        "rollback_ok": rollback_ok,
-                        "suspended": self.suspended,
-                        "version": self.version,
-                        "route": self.route_name,
-                        "baseline_sha256": baseline_sha,
-                        "candidate_sha256": candidate_sha,
-                        "candidate_path": str(compiled_dir),
-                        "canary": canary_dict,
-                        "trigger": trigger,
-                        "timestamp": time.time(),
-                    },
-                )
-                return StewardDecision(
+                return self._finalize_decision(
                     decision=decision,
                     reason="swap_failed",
-                    version=self.version,
-                    route_name=self.route_name,
-                    report_path=report_path,
-                    candidate_sha256=candidate_sha,
-                    baseline_sha256=baseline_sha,
+                    seq=seq,
+                    baseline_sha=baseline_sha,
+                    candidate_sha=candidate_sha,
+                    candidate_path=compiled_dir,
                     canary=canary_dict,
-                    swap_result=swap_res,
                     rollback_ok=rollback_ok,
                     trigger=trigger,
+                    extra_fields={"error": f"{type(exc).__name__}: {exc}"},
                 )
 
             if self.smoke_fn is not None:
@@ -1305,67 +1211,32 @@ class LiveRecipeSteward:
                     if not rollback_ok:
                         self.suspended = True
                         self.suspension_reason = "smoke_and_rollback_failed"
-                    payload: dict[str, Any] = {
-                        "decision": decision,
-                        "reason": "post_swap_smoke_failed",
-                        "rollback_ok": rollback_ok,
-                        "suspended": self.suspended,
-                        "version": self.version,
-                        "route": self.route_name,
-                        "baseline_sha256": baseline_sha,
-                        "candidate_sha256": candidate_sha,
-                        "candidate_path": str(compiled_dir),
-                        "canary": canary_dict,
-                        "swap_result": swap_res,
-                        "trigger": trigger,
-                        "timestamp": time.time(),
-                    }
-                    if smoke_err:
-                        payload["smoke_error"] = smoke_err
-                    report_path = self._persist_report(decision, seq, payload)
-                    return StewardDecision(
+                    extra = {"smoke_error": smoke_err} if smoke_err else None
+                    return self._finalize_decision(
                         decision=decision,
                         reason="post_swap_smoke_failed",
-                        version=self.version,
-                        route_name=self.route_name,
-                        report_path=report_path,
-                        candidate_sha256=candidate_sha,
-                        baseline_sha256=baseline_sha,
+                        seq=seq,
+                        baseline_sha=baseline_sha,
+                        candidate_sha=candidate_sha,
+                        candidate_path=compiled_dir,
                         canary=canary_dict,
                         swap_result=swap_res,
                         rollback_ok=rollback_ok,
                         trigger=trigger,
+                        extra_fields=extra,
                     )
 
             self.current_recipe = candidate_recipe
             self.current_cartridge_path = compiled_dir
             self._current_lora_name = str(swap_res["new_lora"]).strip()
             self.version += 1
-            report_path = self._persist_report(
-                "accepted",
-                seq,
-                {
-                    "decision": "accepted",
-                    "reason": "canary_passed",
-                    "version": self.version,
-                    "route": self.route_name,
-                    "baseline_sha256": baseline_sha,
-                    "candidate_sha256": candidate_sha,
-                    "candidate_path": str(compiled_dir),
-                    "canary": canary_dict,
-                    "swap_result": swap_res,
-                    "trigger": trigger,
-                    "timestamp": time.time(),
-                },
-            )
-            return StewardDecision(
+            return self._finalize_decision(
                 decision="accepted",
                 reason="canary_passed",
-                version=self.version,
-                route_name=self.route_name,
-                report_path=report_path,
-                candidate_sha256=candidate_sha,
-                baseline_sha256=baseline_sha,
+                seq=seq,
+                baseline_sha=baseline_sha,
+                candidate_sha=candidate_sha,
+                candidate_path=compiled_dir,
                 canary=canary_dict,
                 swap_result=swap_res,
                 trigger=trigger,

@@ -13,6 +13,7 @@ from wsp_evolve.core import (
     check_compatibility,
     compile_delta,
     generate_spectrum_matched_randctrl,
+    resolve_donor_bases,
     resolve_model_dir,
 )
 from wsp_evolve.evoswarm_bridge import scaffold_evoswarm_project
@@ -113,15 +114,7 @@ def _cmd_build(args: argparse.Namespace) -> int:
     donor_bases = _parse_donor_basis_args(args.donor_basis)
 
     if args.bases_dir:
-        broot = Path(args.bases_dir)
-        for d in recipe.donors:
-            if d.name not in donor_bases:
-                direct = broot / d.name
-                matches = sorted(broot.glob(f"*{d.name}*"))
-                if direct.is_dir() and (direct / "svd_basis.safetensors").exists():
-                    donor_bases[d.name] = direct
-                elif matches:
-                    donor_bases[d.name] = matches[0]
+        donor_bases = resolve_donor_bases(recipe, args.bases_dir, explicit=donor_bases)
 
     delta = compile_delta(recipe, donor_bases, device=args.device)
     if args.randctrl_seed is not None:
