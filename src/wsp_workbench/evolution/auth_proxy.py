@@ -85,6 +85,7 @@ class HostLLMProxy:
         self._lock = threading.Lock()
         self._in_flight_cond = threading.Condition(self._lock)
         self._in_flight = 0
+        self._shutting_down = False
         self._requests = 0
         self._prompt_tokens = 0
         self._completion_tokens = 0
@@ -203,15 +204,7 @@ class HostLLMProxy:
                 self.wfile.write(raw)
 
             def _forward(self, method: str) -> None:
-                with proxy._in_flight_cond:
-                    proxy._in_flight += 1
-                try:
-                    self._forward_inner(method)
-                finally:
-                    with proxy._in_flight_cond:
-                        proxy._in_flight -= 1
-                        if proxy._in_flight == 0:
-                            proxy._in_flight_cond.notify_all()
+                self._forward_inner(method)
 
             def _forward_inner(self, method: str) -> None:
                 start_ns = time.time_ns()
@@ -494,8 +487,44 @@ class HostLLMProxy:
             attributes=attrs,
         )
 
+    def _make_server(self) -> ThreadingHTTPServer:
+        proxy = self
+
+        class _DrainingHTTPServer(ThreadingHTTPServer):
+            def process_request(self, request: Any, client_address: Any) -> None:
+                with proxy._in_flight_cond:
+                    if proxy._shutting_down:
+                        should_drop = True
+                    else:
+                        proxy._in_flight += 1
+                        should_drop = False
+                if should_drop:
+                    self.shutdown_request(request)
+                    return
+                try:
+                    super().process_request(request, client_address)
+                except BaseException:
+                    with proxy._in_flight_cond:
+                        proxy._in_flight -= 1
+                        if proxy._in_flight == 0:
+                            proxy._in_flight_cond.notify_all()
+                    raise
+
+            def process_request_thread(self, request: Any, client_address: Any) -> None:
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    with proxy._in_flight_cond:
+                        proxy._in_flight -= 1
+                        if proxy._in_flight == 0:
+                            proxy._in_flight_cond.notify_all()
+
+        return _DrainingHTTPServer((self.host, self.port), self._make_handler())
+
     def __enter__(self) -> Self:
-        self._server = ThreadingHTTPServer((self.host, self.port), self._make_handler())
+        with self._in_flight_cond:
+            self._shutting_down = False
+        self._server = self._make_server()
         self._thread = threading.Thread(
             target=self._server.serve_forever, name="evoswarm-llm-proxy", daemon=True
         )
@@ -504,6 +533,8 @@ class HostLLMProxy:
 
     def __exit__(self, *exc: object) -> None:
         del exc
+        with self._in_flight_cond:
+            self._shutting_down = True
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()

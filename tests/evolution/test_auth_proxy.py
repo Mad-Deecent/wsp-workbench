@@ -1052,3 +1052,166 @@ def test_host_llm_proxy_stop_raises_timeout_when_in_flight_handler_hangs(
         upstream.shutdown()
         upstream.server_close()
         u_thread.join(timeout=5)
+
+
+def test_host_llm_proxy_stop_drains_accepted_handler_before_forward(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Handlers accepted before shutdown must be counted and drained even before `_forward`."""
+    events_path = tmp_path / "events-pre-forward.jsonl"
+    entered_do_post = threading.Event()
+    release_do_post = threading.Event()
+    client_statuses: list[int] = []
+    client_errors: list[BaseException] = []
+
+    class _FastStub(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            body = json.dumps(
+                {
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 40, "completion_tokens": 25, "total_tokens": 65},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _FastStub)
+    u_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    u_thread.start()
+    client_thread: threading.Thread | None = None
+    try:
+        proxy = HostLLMProxy(
+            upstream_base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+            events_jsonl=events_path,
+            run_id="pre-forward-drain-test",
+        )
+        orig_make_handler = proxy._make_handler
+
+        def _gated_make_handler() -> type[BaseHTTPRequestHandler]:
+            base_cls = orig_make_handler()
+
+            class _GatedHandler(base_cls):  # type: ignore[valid-type, misc]
+                def do_POST(self) -> None:
+                    entered_do_post.set()
+                    assert release_do_post.wait(timeout=5.0), "test gate was never released"
+                    super().do_POST()
+
+            return _GatedHandler
+
+        monkeypatch.setattr(proxy, "_make_handler", _gated_make_handler)
+        proxy.__enter__()
+        serve_thread = proxy._thread
+        assert serve_thread is not None
+
+        def _send() -> None:
+            try:
+                resp = httpx.post(
+                    f"{proxy.url}/chat/completions",
+                    json={"model": "stub", "messages": [{"role": "user", "content": "hi"}]},
+                    timeout=10.0,
+                )
+                client_statuses.append(resp.status_code)
+            except BaseException as exc:  # pragma: no cover - asserted empty below
+                client_errors.append(exc)
+
+        client_thread = threading.Thread(target=_send, daemon=True)
+        client_thread.start()
+        assert entered_do_post.wait(timeout=5.0), "handler never reached do_POST"
+
+        exit_done = threading.Event()
+
+        def _exit_proxy() -> None:
+            try:
+                proxy.__exit__(None, None, None)
+            finally:
+                exit_done.set()
+
+        closer = threading.Thread(target=_exit_proxy, daemon=True)
+        closer.start()
+        serve_thread.join(timeout=5.0)
+        assert not serve_thread.is_alive(), "serve_forever thread did not stop"
+        assert not exit_done.wait(timeout=0.15), "shutdown exited before pre-_forward handler finished"
+        release_do_post.set()
+        assert exit_done.wait(timeout=5.0)
+        closer.join(timeout=5.0)
+        client_thread.join(timeout=5.0)
+
+        assert not client_errors
+        assert client_statuses == [200]
+        assert proxy.stats() == {
+            "requests": 1,
+            "prompt_tokens": 40,
+            "completion_tokens": 25,
+            "total_tokens": 65,
+            "blocked": 0,
+            "estimated_usage_requests": 0,
+        }
+    finally:
+        release_do_post.set()
+        if client_thread is not None:
+            client_thread.join(timeout=5.0)
+        upstream.shutdown()
+        upstream.server_close()
+        u_thread.join(timeout=5)
+
+
+def test_host_llm_proxy_seals_admission_after_shutdown_begins(tmp_path: Path) -> None:
+    """Connections dispatched after `_shutting_down` is sealed must be dropped without forwarding."""
+    import socket
+
+    upstream_hits = 0
+
+    class _CountingStub(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            nonlocal upstream_hits
+            upstream_hits += 1
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _CountingStub)
+    u_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    u_thread.start()
+    proxy = HostLLMProxy(
+        upstream_base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+        events_jsonl=tmp_path / "events-sealed.jsonl",
+        run_id="sealed-admission-test",
+    )
+    proxy.__enter__()
+    server = proxy._server
+    assert server is not None
+    try:
+        with proxy._in_flight_cond:
+            proxy._shutting_down = True
+        s1, s2 = socket.socketpair()
+        try:
+            s2.sendall(
+                b"POST /v1/chat/completions HTTP/1.0\r\n"
+                b"Content-Length: 2\r\n\r\n{}"
+            )
+            server.process_request(s1, ("127.0.0.1", 0))
+            try:
+                assert s2.recv(1024) == b""
+            except ConnectionResetError:
+                pass
+        finally:
+            s2.close()
+        with proxy._in_flight_cond:
+            assert proxy._in_flight == 0
+        assert upstream_hits == 0
+        assert proxy.stats()["requests"] == 0
+        assert proxy.stats()["total_tokens"] == 0
+    finally:
+        proxy.__exit__(None, None, None)
+        upstream.shutdown()
+        upstream.server_close()
+        u_thread.join(timeout=5)
