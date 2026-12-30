@@ -17,6 +17,7 @@ import os
 import posixpath
 import secrets
 import shlex
+import socket
 import sys
 import time
 import uuid
@@ -135,6 +136,9 @@ def _build_prompt(
         "  - `lwe-ledger list-snippets`\n"
         "  - `lwe-ledger get-snippet <name> --out <file>`\n\n"
         "Strategy tips:\n"
+        "- Keep tool outputs compact (do not dump full source files or the whole catalog); "
+        "run `lwe-ledger status` first, post a 1-line plan on your channel in turn 1-2, and "
+        "start solving low-`n` instances immediately.\n"
         "- Check `lwe-ledger status` first and attack the easiest instances (smallest `n`, sparse "
         "matrices, small `error_bound`, or `mod_q` secrets with clean linear algebra) first to bank "
         "verified witnesses immediately.\n"
@@ -164,7 +168,7 @@ async def _upload_tarball(sandbox: SubstrateSandbox, tar_bytes: bytes, dest_dir:
         f"base64 -d {tmp_b64} > {tmp_tgz} && "
         f"rm -f {tmp_b64} && "
         f"mkdir -p {shlex.quote(dest_dir)} && "
-        f"tar -xzf {tmp_tgz} -C {shlex.quote(dest_dir)} && "
+        f"tar --no-same-owner --no-same-permissions -xzf {tmp_tgz} -C {shlex.quote(dest_dir)} && "
         f"rm -f {tmp_tgz} && "
         f"sha256sum {shlex.quote(posixpath.join(dest_dir, 'repo/catalog.jsonl'))}"
     )
@@ -291,15 +295,78 @@ async def _run_one_agent(
         if setup_res.return_code != 0:
             raise RuntimeError(f"Setup failed (rc={setup_res.return_code}): {setup_res.stderr}")
 
-        pi_cmd = (
+        # Launch Pi detached so kubectl-ate proxy's ~300s HTTP timeout cannot cut off long runs.
+        pi_inner = (
             f"PI_OFFLINE=1 pi --print --mode json --no-session "
             f"--provider local --model {shlex.quote(model_id)} "
-            f'"$(cat {workdir}/.swarm/_prompt.txt)"'
+            f'"$(cat {workdir}/.swarm/_prompt.txt)" '
+            f"> /tmp/pi.jsonl 2> /tmp/pi.stderr; echo $? > /tmp/pi.rc"
         )
-        res = await sandbox.exec(pi_cmd, cwd=workdir, env=exec_env, timeout_sec=wall_clock_s)
-        rc = res.return_code
-        raw_stdout = res.stdout or ""
-        raw_stderr = res.stderr or ""
+        launch_cmd = (
+            "rm -f /tmp/pi.jsonl /tmp/pi.stderr /tmp/pi.rc /tmp/pi.pid && "
+            f"nohup sh -c {shlex.quote(pi_inner)} </dev/null >/dev/null 2>&1 & "
+            "echo $! > /tmp/pi.pid && cat /tmp/pi.pid"
+        )
+        launch_res = await sandbox.exec(launch_cmd, cwd=workdir, env=exec_env, timeout_sec=30)
+        if launch_res.return_code != 0:
+            raise RuntimeError(
+                f"Failed to launch detached pi (rc={launch_res.return_code}): {launch_res.stderr}"
+            )
+
+        deadline = time.monotonic() + float(wall_clock_s)
+        timed_out = False
+        while True:
+            poll = await sandbox.exec(
+                "if [ -f /tmp/pi.rc ]; then echo DONE:$(cat /tmp/pi.rc); else echo RUNNING; fi",
+                cwd=workdir,
+                timeout_sec=15,
+            )
+            out_txt = (poll.stdout or "").strip()
+            if out_txt.startswith("DONE:"):
+                rc_str = out_txt.split(":", 1)[1].strip()
+                rc = int(rc_str) if rc_str.lstrip("-").isdigit() else 1
+                break
+            if time.monotonic() >= deadline:
+                timed_out = True
+                await sandbox.exec(
+                    "if [ -f /tmp/pi.pid ]; then "
+                    "PID=$(cat /tmp/pi.pid); kill -TERM \"$PID\" 2>/dev/null || true; "
+                    "sleep 2; kill -KILL \"$PID\" 2>/dev/null || true; fi",
+                    cwd=workdir,
+                    timeout_sec=20,
+                )
+                rc = 124
+                break
+            await asyncio.sleep(15.0)
+
+        # Read /tmp/pi.jsonl in fast bounded byte slices (base64-framed to avoid split UTF-8).
+        size_res = await sandbox.exec(
+            "wc -c < /tmp/pi.jsonl 2>/dev/null || echo 0", cwd=workdir, timeout_sec=15
+        )
+        total_bytes = int((size_res.stdout or "0").strip() or 0)
+        chunk_bytes = 300_000
+        raw_bytes = bytearray()
+        max_read_bytes = min(total_bytes, 16_000_000)
+        offset = 0
+        while offset < max_read_bytes:
+            count = min(chunk_bytes, max_read_bytes - offset)
+            ch_res = await sandbox.exec(
+                f"python3 -c \"import base64,sys; f=open('/tmp/pi.jsonl','rb'); "
+                f"f.seek({offset}); sys.stdout.write(base64.b64encode(f.read({count})).decode('ascii'))\"",
+                cwd=workdir,
+                timeout_sec=30,
+            )
+            if ch_res.return_code != 0 or not ch_res.stdout:
+                break
+            raw_bytes.extend(base64.b64decode(ch_res.stdout))
+            offset += count
+        raw_stdout = raw_bytes.decode("utf-8", errors="replace")
+        err_res = await sandbox.exec(
+            "head -c 200000 /tmp/pi.stderr 2>/dev/null || true", cwd=workdir, timeout_sec=15
+        )
+        raw_stderr = err_res.stdout or ""
+        if timed_out:
+            error_str = f"wall_clock_timeout_{wall_clock_s}s"
     except Exception as exc:  # noqa: BLE001 - isolate per-agent failures & record honestly
         error_str = f"{type(exc).__name__}: {exc}"
         logger.warning("Agent %s failed: %s", name, error_str)
@@ -336,6 +403,25 @@ def _parse_thinking_mode(raw: str) -> bool | None:
     if val == "false":
         return False
     return None
+
+
+def _pick_free_port(port_range: str, *, used: set[int]) -> int:
+    if not port_range or "-" not in port_range:
+        return 0
+    lo_s, hi_s = port_range.split("-", 1)
+    lo, hi = int(lo_s.strip()), int(hi_s.strip())
+    for port in range(lo, hi + 1):
+        if port in used:
+            continue
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind(("0.0.0.0", port))
+            except OSError:
+                continue
+        used.add(port)
+        return port
+    raise RuntimeError(f"No free TCP port available in range {port_range!r}")
 
 
 async def _progress_poller(
@@ -381,12 +467,17 @@ async def run_experiment(args: argparse.Namespace) -> dict[str, Any]:
     summary: dict[str, Any] = {}
     t_start = time.monotonic()
 
+    used_ports: set[int] = set()
+    board_listen_port = _pick_free_port(args.host_port_range, used=used_ports)
+    ledger_listen_port = _pick_free_port(args.host_port_range, used=used_ports)
+    proxy_listen_port = _pick_free_port(args.host_port_range, used=used_ports)
+
     with (
         MultiChannelBoard(
             out_dir / "msgboard",
             channel_names=extra_channels,
             host="0.0.0.0",
-            port=0,
+            port=board_listen_port,
         ) as board,
     ):
         def _on_solve(ev: dict[str, Any]) -> None:
@@ -407,7 +498,7 @@ async def run_experiment(args: argparse.Namespace) -> dict[str, Any]:
             out_dir=out_dir,
             auth_token=ledger_token,
             host="0.0.0.0",
-            port=0,
+            port=ledger_listen_port,
             on_solve=_on_solve if total_agents > 1 else None,
             on_snippet=_on_snippet if total_agents > 1 else None,
         )
@@ -418,117 +509,121 @@ async def run_experiment(args: argparse.Namespace) -> dict[str, Any]:
             upstream_base_url=args.base_url,
             api_key=os.environ.get(args.api_key_env, ""),
             host="0.0.0.0",
-            port=0,
+            port=proxy_listen_port,
             max_tokens_budget=None,
             timeout_s=float(args.proxy_timeout_s),
         )
-        proxy.start()
-        ledger_port = ledger.start()
-        board_port = board.bound_port
-        proxy_port = int(proxy.url.rsplit(":", 1)[1].split("/", 1)[0])
-        progress_path = out_dir / "progress.jsonl"
-        stop_poll = asyncio.Event()
-        poller = asyncio.create_task(_progress_poller(ledger, progress_path, stop_poll, 30.0))
-
+        proxy_stats: dict[str, int] = {}
+        board_dump: dict[str, list[dict[str, Any]]] = {}
+        ledger_stats: dict[str, Any] = {}
+        swept: dict[str, Any] = {}
         agent_results: list[dict[str, Any]] = []
-        try:
-            config_record = {
-                "run_id": run_id,
-                "swarm_path": str(Path(args.swarm).resolve()),
-                "swarm_name": swarm.name,
-                "swarm_sha256": swarm.canonical_sha256(),
-                "agent_count": total_agents,
-                "model_id": args.model_id,
-                "base_url": args.base_url,
-                "context_window": args.context_window,
-                "max_tokens": args.max_tokens,
-                "max_turns": args.max_turns,
-                "output_budget": args.output_budget,
-                "command_timeout_s": args.command_timeout_s,
-                "wall_clock_s": args.wall_clock_s,
-                "thinking_mode": args.thinking_mode,
-                "preserve_thinking": bool(args.preserve_thinking),
-                "template": args.template,
-                "catalog_sha256": EXPECTED_CATALOG_SHA256,
-            }
-            (out_dir / "config.json").write_text(
-                json.dumps(config_record, indent=2, sort_keys=True), encoding="utf-8"
-            )
+        config_record: dict[str, Any] = {}
+        with proxy:
+            ledger_port = ledger.start()
+            board_port = board.bound_port
+            proxy_port = int(proxy.url.rsplit(":", 1)[1].split("/", 1)[0])
+            progress_path = out_dir / "progress.jsonl"
+            stop_poll = asyncio.Event()
+            poller = asyncio.create_task(_progress_poller(ledger, progress_path, stop_poll, 30.0))
 
-            logger.info(
-                "Starting run_id=%s swarm=%s agents=%d model=%s wall_clock_s=%d",
-                run_id,
-                swarm.name,
-                total_agents,
-                args.model_id,
-                args.wall_clock_s,
-            )
-            results = await asyncio.gather(
-                *(
-                    _run_one_agent(
-                        agent=ag,
-                        total_agents=total_agents,
-                        channels=all_channels,
-                        run_id=run_id,
-                        model_id=args.model_id,
-                        atespace=args.atespace,
-                        template=args.template,
-                        actor_router_host=args.actor_router_host,
-                        advertise_host=args.advertise_host,
-                        proxy_url=proxy.url,
-                        proxy_port=proxy_port,
-                        board=board if total_agents > 1 else None,
-                        board_port=board_port if total_agents > 1 else 0,
-                        ledger_url=ledger.url,
-                        ledger_port=ledger_port,
-                        ledger_token=ledger_token,
-                        tar_bytes=tar_bytes,
-                        max_tokens=args.max_tokens,
-                        context_window=args.context_window,
-                        max_turns=args.max_turns,
-                        output_budget=args.output_budget,
-                        command_timeout_s=args.command_timeout_s,
-                        wall_clock_s=args.wall_clock_s,
-                        enable_thinking=enable_thinking,
-                        preserve_thinking=bool(args.preserve_thinking),
-                        transcripts_dir=transcripts_dir,
-                    )
-                    for ag in agents
-                )
-            )
-            agent_results = list(results)
-        finally:
-            stop_poll.set()
-            await poller
-            # Final snapshot
-            final_snap = ledger.status_snapshot(limit=1)
-            with progress_path.open("a", encoding="utf-8") as fh:
-                fh.write(
-                    json.dumps(
-                        {
-                            "elapsed_s": final_snap["elapsed_s"],
-                            "solved_count": final_snap["solved_count"],
-                            "active_claims": final_snap["active_claims"],
-                            "snippet_count": final_snap["snippet_count"],
-                            "by_matrix_kind": final_snap["by_matrix_kind"],
-                            "final": True,
-                        },
-                        sort_keys=True,
-                    )
-                    + "\n"
-                )
-            board_dump = board.dump_all()
-            (out_dir / "board_dump.json").write_text(
-                json.dumps(board_dump, indent=2), encoding="utf-8"
-            )
-            ledger_stats = ledger.telemetry_summary()
-            proxy_stats = proxy.stats()
-            ledger.stop()
-            proxy.close()
             try:
-                swept = sweep_substrate_actors(atespace=args.atespace, prefix=prefix)
-            except Exception as exc:  # noqa: BLE001
-                swept = {"error": str(exc)}
+                config_record = {
+                    "run_id": run_id,
+                    "swarm_path": str(Path(args.swarm).resolve()),
+                    "swarm_name": swarm.name,
+                    "swarm_sha256": swarm.canonical_sha256(),
+                    "agent_count": total_agents,
+                    "model_id": args.model_id,
+                    "base_url": args.base_url,
+                    "context_window": args.context_window,
+                    "max_tokens": args.max_tokens,
+                    "max_turns": args.max_turns,
+                    "output_budget": args.output_budget,
+                    "command_timeout_s": args.command_timeout_s,
+                    "wall_clock_s": args.wall_clock_s,
+                    "thinking_mode": args.thinking_mode,
+                    "preserve_thinking": bool(args.preserve_thinking),
+                    "template": args.template,
+                    "catalog_sha256": EXPECTED_CATALOG_SHA256,
+                }
+                (out_dir / "config.json").write_text(
+                    json.dumps(config_record, indent=2, sort_keys=True), encoding="utf-8"
+                )
+
+                logger.info(
+                    "Starting run_id=%s swarm=%s agents=%d model=%s wall_clock_s=%d",
+                    run_id,
+                    swarm.name,
+                    total_agents,
+                    args.model_id,
+                    args.wall_clock_s,
+                )
+                results = await asyncio.gather(
+                    *(
+                        _run_one_agent(
+                            agent=ag,
+                            total_agents=total_agents,
+                            channels=all_channels,
+                            run_id=run_id,
+                            model_id=args.model_id,
+                            atespace=args.atespace,
+                            template=args.template,
+                            actor_router_host=args.actor_router_host,
+                            advertise_host=args.advertise_host,
+                            proxy_url=proxy.url,
+                            proxy_port=proxy_port,
+                            board=board if total_agents > 1 else None,
+                            board_port=board_port if total_agents > 1 else 0,
+                            ledger_url=ledger.url,
+                            ledger_port=ledger_port,
+                            ledger_token=ledger_token,
+                            tar_bytes=tar_bytes,
+                            max_tokens=args.max_tokens,
+                            context_window=args.context_window,
+                            max_turns=args.max_turns,
+                            output_budget=args.output_budget,
+                            command_timeout_s=args.command_timeout_s,
+                            wall_clock_s=args.wall_clock_s,
+                            enable_thinking=enable_thinking,
+                            preserve_thinking=bool(args.preserve_thinking),
+                            transcripts_dir=transcripts_dir,
+                        )
+                        for ag in agents
+                    )
+                )
+                agent_results = list(results)
+            finally:
+                stop_poll.set()
+                await poller
+                final_snap = ledger.status_snapshot(limit=1)
+                with progress_path.open("a", encoding="utf-8") as fh:
+                    fh.write(
+                        json.dumps(
+                            {
+                                "elapsed_s": final_snap["elapsed_s"],
+                                "solved_count": final_snap["solved_count"],
+                                "active_claims": final_snap["active_claims"],
+                                "snippet_count": final_snap["snippet_count"],
+                                "by_matrix_kind": final_snap["by_matrix_kind"],
+                                "final": True,
+                            },
+                            sort_keys=True,
+                        )
+                        + "\n"
+                    )
+                board_dump = board.dump_all()
+                (out_dir / "board_dump.json").write_text(
+                    json.dumps(board_dump, indent=2), encoding="utf-8"
+                )
+                ledger_stats = ledger.telemetry_summary()
+                ledger.stop()
+                try:
+                    swept = sweep_substrate_actors(atespace=args.atespace, prefix=prefix)
+                except Exception as exc:  # noqa: BLE001
+                    swept = {"error": str(exc)}
+        # Read proxy stats post-drain so all in-flight completions are accounted for.
+        proxy_stats = proxy.stats()
 
         judge_result = evaluate_with_upstream_judge(cache_dir, out_dir / "solution.json")
         parity_ok = int(judge_result["metrics"]["solved_count"]) == int(
@@ -587,11 +682,16 @@ def main() -> int:
     p.add_argument("--context-window", type=int, default=32768)
     p.add_argument("--max-tokens", type=int, default=16384)
     p.add_argument("--max-turns", type=int, default=60)
-    p.add_argument("--output-budget", type=int, default=32768)
+    p.add_argument("--output-budget", type=int, default=98304)
     p.add_argument("--command-timeout-s", type=float, default=180.0)
     p.add_argument("--proxy-timeout-s", type=float, default=600.0)
     p.add_argument("--wall-clock-s", type=int, default=1800)
     p.add_argument("--thinking-mode", choices=("auto", "true", "false"), default="auto")
+    p.add_argument(
+        "--host-port-range",
+        default="",
+        help="Optional inclusive port range LO-HI for host proxy/board/ledger listeners (empty = ephemeral)",
+    )
     p.add_argument(
         "--preserve-thinking",
         action="store_true",

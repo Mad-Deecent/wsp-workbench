@@ -60,7 +60,7 @@ def main():
     st = sub.add_parser("status", help="Show solved count and per-family unsolved IDs")
     st.add_argument("--family", default="")
     st.add_argument("--matrix-kind", default="")
-    st.add_argument("--limit", type=int, default=20)
+    st.add_argument("--limit", type=int, default=5)
 
     cl = sub.add_parser("claim", help="Soft-claim an instance to avoid duplicate work")
     cl.add_argument("instance_id")
@@ -94,7 +94,7 @@ def main():
         if args.limit:
             q["limit"] = str(args.limit)
         qs = ("?" + urllib.parse.urlencode(q)) if q else ""
-        print(json.dumps(_req("GET", f"/status{qs}"), indent=2))
+        print(json.dumps(_req("GET", f"/status{qs}"), separators=(",", ":")))
     elif args.cmd == "claim":
         print(json.dumps(_req("POST", "/claim", {
             "agent": _agent(),
@@ -258,7 +258,7 @@ class LWELedgerServer:
         *,
         family_filter: str = "",
         matrix_kind_filter: str = "",
-        limit: int = 20,
+        limit: int = 5,
     ) -> dict[str, Any]:
         now = time.monotonic()
         with self._lock:
@@ -266,6 +266,7 @@ class LWELedgerServer:
             solved = set(self._solutions.keys())
             by_family: dict[str, dict[str, Any]] = {}
             by_matrix: dict[str, dict[str, Any]] = {}
+            unsolved_candidates: dict[str, list[tuple[int, int, str, int]]] = {}
             for iid, info in self._meta.items():
                 fam = info["family"]
                 mk = info["matrix_kind"]
@@ -285,15 +286,16 @@ class LWELedgerServer:
                 else:
                     if iid in self._claims:
                         fb["claimed"] += 1
-                    elif len(fb["unsolved_sample"]) < max(1, limit):
-                        fb["unsolved_sample"].append(
-                            {
-                                "id": iid,
-                                "n": info["n"],
-                                "m": info["m"],
-                                "q": info["q"],
-                            }
+                    else:
+                        unsolved_candidates.setdefault(fam, []).append(
+                            (info["n"], info["m"], iid, info["q"])
                         )
+            cap = max(1, int(limit))
+            for fam, cands in unsolved_candidates.items():
+                cands.sort()
+                by_family[fam]["unsolved_sample"] = [
+                    f"{iid}(n={n},m={m},q={q})" for n, m, iid, q in cands[:cap]
+                ]
             return {
                 "solved_count": len(solved),
                 "instance_count": len(self._instance_ids),
@@ -576,9 +578,9 @@ class LWELedgerServer:
                     fam = (q.get("family") or [""])[0]
                     mk = (q.get("matrix_kind") or [""])[0]
                     try:
-                        lim = int((q.get("limit") or ["20"])[0])
+                        lim = int((q.get("limit") or ["5"])[0])
                     except ValueError:
-                        lim = 20
+                        lim = 5
                     self._send(
                         200,
                         ledger.status_snapshot(

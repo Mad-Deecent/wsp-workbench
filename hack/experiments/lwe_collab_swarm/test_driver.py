@@ -138,7 +138,15 @@ def test_ledger_rejects_invalid_and_matches_upstream_judge(tmp_path: Path) -> No
     got = ledger.get_snippet("solve_demo.py")
     assert got is not None and "hello solver" in got["content"]
 
-    # Clean empty ledger matches upstream judge (0/200)
+    # Empty ledger matches upstream judge (0/200) and status_snapshot stays compact & sorted by n.
+    snap = ledger.status_snapshot()
+    assert len(json.dumps(snap, separators=(",", ":"))) < 4000
+    for fam_data in snap["by_family"].values():
+        sample = fam_data["unsolved_sample"]
+        assert 1 <= len(sample) <= 5
+        assert all(isinstance(item, str) and "(n=" in item for item in sample)
+        ns = [int(item.split("(n=", 1)[1].split(",", 1)[0]) for item in sample]
+        assert ns == sorted(ns)
     empty_judge = evaluate_with_upstream_judge(cache, ledger.solution_path)
     assert empty_judge["metrics"]["solved_count"] == 0
     assert empty_judge["metrics"]["invalid_count"] == 0
