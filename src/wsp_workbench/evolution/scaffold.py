@@ -1,11 +1,12 @@
 """Multi-cartridge evolution & Hugging Face Legion project scaffolder."""
 from __future__ import annotations
 
+import errno
 import os
 import pprint
-import tempfile
-from collections.abc import Mapping, Sequence
-from contextlib import suppress
+import secrets
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import yaml
@@ -13,18 +14,53 @@ import yaml
 from wsp_workbench.weights.schema import RecipeSpec
 
 
-def preflight_scaffold_paths(root: Path, names: Sequence[str], *, force: bool = False) -> None:
-    """Fail closed before creating directories or writing any scaffold file.
-
-    Uses ``exists() or is_symlink()`` so dangling symlinks are detected alongside
-    existing regular files, and refuses to write into a symlinked target directory.
-    """
+@contextmanager
+def open_scaffold_dir(root: Path) -> Iterator[int]:
+    """Create (if absent) and pin ``root`` via ``O_DIRECTORY | O_NOFOLLOW``."""
     if root.is_symlink():
+        raise FileExistsError(f"Refusing to scaffold into symlink directory: {root}")
+    root.mkdir(parents=True, exist_ok=True)
+    open_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        dir_fd = os.open(root, open_flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise FileExistsError(f"Refusing to scaffold into symlink directory: {root}") from exc
+        raise
+    try:
+        yield dir_fd
+    finally:
+        os.close(dir_fd)
+
+
+def _lexists(path: Path, *, dir_fd: int | None = None) -> bool:
+    if dir_fd is None:
+        return path.exists() or path.is_symlink()
+    try:
+        os.lstat(path.name, dir_fd=dir_fd)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def preflight_scaffold_paths(
+    root: Path,
+    names: Sequence[str],
+    *,
+    force: bool = False,
+    dir_fd: int | None = None,
+) -> None:
+    """Fail closed before writing any scaffold file.
+
+    Uses ``os.lstat(..., dir_fd=dir_fd)`` when ``dir_fd`` is pinned so dangling
+    symlinks are detected relative to the verified directory descriptor.
+    """
+    if dir_fd is None and root.is_symlink():
         raise FileExistsError(f"Refusing to scaffold into symlink directory: {root}")
     existing = [
         str(root / name)
         for name in names
-        if (root / name).exists() or (root / name).is_symlink()
+        if _lexists(root / name, dir_fd=dir_fd)
     ]
     if existing and not force:
         joined = ", ".join(existing)
@@ -34,37 +70,71 @@ def preflight_scaffold_paths(root: Path, names: Sequence[str], *, force: bool = 
         )
 
 
-def write_scaffold_file(path: Path, text: str, *, force: bool = False) -> None:
-    """Write ``text`` atomically as a regular file without mutating symlinks or hard links.
+def _write_all_and_fsync(fd: int, payload: bytes) -> None:
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(payload)
+        fh.flush()
+        os.fsync(fh.fileno())
 
-    - ``force=False`` uses ``O_CREAT | O_EXCL | O_NOFOLLOW`` so concurrent file creation
-      fails closed with ``FileExistsError`` instead of truncating or following a link.
-    - ``force=True`` writes to a fresh temp file in ``path.parent``, fsyncs, and replaces
-      the directory entry atomically via ``os.replace`` so neither symlinks nor hard links
-      can overwrite an external target.
+
+def write_scaffold_file(
+    path: Path,
+    text: str,
+    *,
+    force: bool = False,
+    dir_fd: int | None = None,
+) -> None:
+    """Write ``text`` atomically as a regular file preserving caller's ``umask``.
+
+    - When ``dir_fd`` is provided, all directory operations are pinned to ``dir_fd``
+      via ``path.name``, preventing directory-swap TOCTOU races.
+    - ``force=False`` uses ``O_CREAT | O_EXCL | O_NOFOLLOW`` with mode ``0o644``
+      (masked by caller's ``umask``) so concurrent creation fails closed.
+    - ``force=True`` creates a unique temp file via ``O_CREAT | O_EXCL | O_NOFOLLOW``
+      with mode ``0o644`` (masked by caller's ``umask``), fsyncs, and replaces the
+      directory entry atomically via ``os.replace`` so neither symlinks nor hard links
+      can mutate an external target.
     """
     payload = text.encode("utf-8")
+    target = path.name if dir_fd is not None else path
+    create_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+
     if not force:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(path, flags, 0o644)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
+        fd = (
+            os.open(target, create_flags, 0o644, dir_fd=dir_fd)
+            if dir_fd is not None
+            else os.open(target, create_flags, 0o644)
+        )
+        _write_all_and_fsync(fd, payload)
         return
 
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    for _ in range(32):
+        tmp_name = f".{path.name}.{secrets.token_hex(8)}.tmp"
+        tmp_target = tmp_name if dir_fd is not None else path.parent / tmp_name
+        try:
+            fd = (
+                os.open(tmp_target, create_flags, 0o644, dir_fd=dir_fd)
+                if dir_fd is not None
+                else os.open(tmp_target, create_flags, 0o644)
+            )
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise FileExistsError(f"Could not allocate unique temp file for {path}")
+
     try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
-        with suppress(OSError):
-            os.chmod(tmp_name, 0o644)
-        os.replace(tmp_name, path)
+        _write_all_and_fsync(fd, payload)
+        if dir_fd is not None:
+            os.replace(tmp_name, path.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+        else:
+            os.replace(tmp_target, path)
     except BaseException:
         with suppress(OSError):
-            os.unlink(tmp_name)
+            if dir_fd is not None:
+                os.unlink(tmp_name, dir_fd=dir_fd)
+            else:
+                os.unlink(tmp_target)
         raise
 
 
@@ -91,35 +161,34 @@ def scaffold_project(
         "rerank_mirage_filter.py",
         "legion_multi_cartridge.yaml",
     )
-    preflight_scaffold_paths(root, target_names, force=force)
-
-    root.mkdir(parents=True, exist_ok=True)
     recipe_yaml = yaml.safe_dump(recipe.model_dump(mode="json", exclude_none=True), sort_keys=False)
-    write_scaffold_file(root / "base_recipe.yaml", recipe_yaml, force=force)
+    with open_scaffold_dir(root) as dir_fd:
+        preflight_scaffold_paths(root, target_names, force=force, dir_fd=dir_fd)
+        write_scaffold_file(root / "base_recipe.yaml", recipe_yaml, force=force, dir_fd=dir_fd)
 
-    bases_map = dict(donor_bases) if donor_bases else {d.name: f"./work/bases/{d.name}_r64" for d in recipe.donors}
-    bases_py = pprint.pformat(bases_map, sort_dicts=False, width=100)
-    donors_py = pprint.pformat(
-        [
-            {
-                "name": d.name,
-                "model_id": d.model_id,
-                "weight": d.weight,
-                "band_weights": d.band_weights,
-                "layer_profile": d.layer_profile.model_dump(mode="json")
-                if hasattr(d.layer_profile, "model_dump")
-                else d.layer_profile,
-                "module_weights": d.module_weights,
-            }
-            for d in recipe.donors
-        ],
-        sort_dicts=False,
-        width=100,
-    )
+        bases_map = dict(donor_bases) if donor_bases else {d.name: f"./work/bases/{d.name}_r64" for d in recipe.donors}
+        bases_py = pprint.pformat(bases_map, sort_dicts=False, width=100)
+        donors_py = pprint.pformat(
+            [
+                {
+                    "name": d.name,
+                    "model_id": d.model_id,
+                    "weight": d.weight,
+                    "band_weights": d.band_weights,
+                    "layer_profile": d.layer_profile.model_dump(mode="json")
+                    if hasattr(d.layer_profile, "model_dump")
+                    else d.layer_profile,
+                    "module_weights": d.module_weights,
+                }
+                for d in recipe.donors
+            ],
+            sort_dicts=False,
+            width=100,
+        )
 
-    write_scaffold_file(
-        root / "initial_program.py",
-        f'''"""Seed WSP cartridge recipe for EvoSwarm / OpenEvolve."""
+        write_scaffold_file(
+            root / "initial_program.py",
+            f'''"""Seed WSP cartridge recipe for EvoSwarm / OpenEvolve."""
 from __future__ import annotations
 
 import json
@@ -148,12 +217,13 @@ def build_recipe() -> dict:
 if __name__ == "__main__":
     print(json.dumps(build_recipe(), indent=2))
 ''',
-        force=force,
-    )
+            force=force,
+            dir_fd=dir_fd,
+        )
 
-    write_scaffold_file(
-        root / "evaluator.py",
-        f'''"""EvoSwarm / OpenEvolve evaluator template (solved-only token bonus + guardrail cliffs).
+        write_scaffold_file(
+            root / "evaluator.py",
+            f'''"""EvoSwarm / OpenEvolve evaluator template (solved-only token bonus + guardrail cliffs).
 
 Set DEV_SUITE_JSONL to your task JSONL. Never point this evaluator at your locked holdout!
 """
@@ -221,26 +291,32 @@ def evaluate(program_path: str) -> dict:
         "solved_stem_med_tokens": med_tok,
     }}
 ''',
-        force=force,
-    )
+            force=force,
+            dir_fd=dir_fd,
+        )
 
-    oe_cfg = {
-        "max_iterations": 20,
-        "checkpoint_interval": 5,
-        "llm": {
-            "api_base": vllm_url,
-            "api_key": "none",
-            "timeout": 240,
-            "models": [{"name": recipe.base_model.model_id, "weight": 1.0, "temperature": 0.7}],
-        },
-        "evaluator": {"timeout": 600, "parallel_evaluations": 1},
-        "diff_based_evolution": True,
-    }
-    write_scaffold_file(root / "config.yaml", yaml.safe_dump(oe_cfg, sort_keys=False), force=force)
+        oe_cfg = {
+            "max_iterations": 20,
+            "checkpoint_interval": 5,
+            "llm": {
+                "api_base": vllm_url,
+                "api_key": "none",
+                "timeout": 240,
+                "models": [{"name": recipe.base_model.model_id, "weight": 1.0, "temperature": 0.7}],
+            },
+            "evaluator": {"timeout": 600, "parallel_evaluations": 1},
+            "diff_based_evolution": True,
+        }
+        write_scaffold_file(
+            root / "config.yaml",
+            yaml.safe_dump(oe_cfg, sort_keys=False),
+            force=force,
+            dir_fd=dir_fd,
+        )
 
-    write_scaffold_file(
-        root / "rerank_mirage_filter.py",
-        '''"""Stage-2 T=0.6 k=4 mirage filter: rerank top-3 greedy candidates before touching holdout."""
+        write_scaffold_file(
+            root / "rerank_mirage_filter.py",
+            '''"""Stage-2 T=0.6 k=4 mirage filter: rerank top-3 greedy candidates before touching holdout."""
 from __future__ import annotations
 
 import argparse
@@ -267,53 +343,55 @@ def main() -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 ''',
-        force=force,
-    )
+            force=force,
+            dir_fd=dir_fd,
+        )
 
-    legion_spec = {
-        "name": "wsp-multi-cartridge-swarm",
-        "compute": {"kind": "local"},
-        "harness": "pi",
-        "model": "cartridge-solver",
-        "naming": "consecutive-id",
-        "inference": {"urls": vllm_url, "reasoning_effort": "off"},
-        "task": {"repo": "HuggingFaceSwarms/smallmath", "selector": "example-task"},
-        "agents": {
-            "roles": {
-                "planner": {"count": 1, "model": "cartridge-planner"},
-                "solver": {"count": 2, "model": "cartridge-solver"},
-                "verifier": {"count": 1, "model": "cartridge-verifier"},
-            }
-        },
-        "resources": {
-            "message_board": {
-                "channels": ["general"],
-                "wake": ["mention", "thread", "channel"],
-                "rules": {"max_len": 4000, "min_post_gap": "5s", "max_posts": 40, "max_channels": 1},
-            }
-        },
-        "tools": ["message_board.post", "message_board.read", "message_board.wait"],
-        "environment": {"backend": "docker"},
-        "workers": {"agents_per_worker": 4, "turn_timeout": "10m"},
-        "loop": {
-            "prompt": (
-                "Collaborate on #general: planner breaks down the task, solvers run independent attempts, "
-                "and verifier checks every result with code/tests before stopping."
-            ),
-            "every": "24h",
-            "notices": True,
-            "on": ["message_board.channel", "message_board.mention", "message_board.thread"],
-            "while": {"until": "20m", "until_from": "first_turn", "quiet": "45s", "max_rounds": 50},
-        },
-        "limits": {"run_timeout_seconds": 1500, "agent_max_turns": 30},
-    }
-    write_scaffold_file(
-        root / "legion_multi_cartridge.yaml",
-        "# 1:1 Hugging Face Legion spec.yaml mapping 3 roles to hot-swapped WSP LoRA cartridges\n"
-        "# on ONE shared vLLM --enable-lora base model.\n"
-        "# Validate: wsp swarm validate legion_multi_cartridge.yaml\n"
-        "# Run:      wsp swarm run legion_multi_cartridge.yaml\n"
-        + yaml.safe_dump(legion_spec, sort_keys=False),
-        force=force,
-    )
+        legion_spec = {
+            "name": "wsp-multi-cartridge-swarm",
+            "compute": {"kind": "local"},
+            "harness": "pi",
+            "model": "cartridge-solver",
+            "naming": "consecutive-id",
+            "inference": {"urls": vllm_url, "reasoning_effort": "off"},
+            "task": {"repo": "HuggingFaceSwarms/smallmath", "selector": "example-task"},
+            "agents": {
+                "roles": {
+                    "planner": {"count": 1, "model": "cartridge-planner"},
+                    "solver": {"count": 2, "model": "cartridge-solver"},
+                    "verifier": {"count": 1, "model": "cartridge-verifier"},
+                }
+            },
+            "resources": {
+                "message_board": {
+                    "channels": ["general"],
+                    "wake": ["mention", "thread", "channel"],
+                    "rules": {"max_len": 4000, "min_post_gap": "5s", "max_posts": 40, "max_channels": 1},
+                }
+            },
+            "tools": ["message_board.post", "message_board.read", "message_board.wait"],
+            "environment": {"backend": "docker"},
+            "workers": {"agents_per_worker": 4, "turn_timeout": "10m"},
+            "loop": {
+                "prompt": (
+                    "Collaborate on #general: planner breaks down the task, solvers run independent attempts, "
+                    "and verifier checks every result with code/tests before stopping."
+                ),
+                "every": "24h",
+                "notices": True,
+                "on": ["message_board.channel", "message_board.mention", "message_board.thread"],
+                "while": {"until": "20m", "until_from": "first_turn", "quiet": "45s", "max_rounds": 50},
+            },
+            "limits": {"run_timeout_seconds": 1500, "agent_max_turns": 30},
+        }
+        write_scaffold_file(
+            root / "legion_multi_cartridge.yaml",
+            "# 1:1 Hugging Face Legion spec.yaml mapping 3 roles to hot-swapped WSP LoRA cartridges\n"
+            "# on ONE shared vLLM --enable-lora base model.\n"
+            "# Validate: wsp swarm validate legion_multi_cartridge.yaml\n"
+            "# Run:      wsp swarm run legion_multi_cartridge.yaml\n"
+            + yaml.safe_dump(legion_spec, sort_keys=False),
+            force=force,
+            dir_fd=dir_fd,
+        )
     return root

@@ -309,4 +309,51 @@ def test_write_scaffold_file_no_force_uses_o_excl(tmp_path: Path) -> None:
     assert not (tmp_path / "missing.py").exists()
 
 
+def test_write_scaffold_file_preserves_caller_umask(tmp_path: Path) -> None:
+    """Both force=False and force=True must respect the caller's umask (e.g. 0o077 -> 0o600)."""
+    import os
+    import stat
+
+    from wsp_workbench.evolution.scaffold import write_scaffold_file
+
+    old_umask = os.umask(0o077)
+    try:
+        p_create = tmp_path / "created.py"
+        write_scaffold_file(p_create, "hello", force=False)
+        assert stat.S_IMODE(p_create.stat().st_mode) == 0o600
+
+        p_force = tmp_path / "forced.py"
+        write_scaffold_file(p_force, "world", force=True)
+        assert stat.S_IMODE(p_force.stat().st_mode) == 0o600
+    finally:
+        os.umask(old_umask)
+
+
+def test_open_scaffold_dir_pins_dir_fd_against_directory_swap(tmp_path: Path) -> None:
+    """Swapping dest with a symlink after opening dir_fd must never redirect writes."""
+    import os
+
+    from wsp_workbench.evolution.scaffold import (
+        open_scaffold_dir,
+        preflight_scaffold_paths,
+        write_scaffold_file,
+    )
+
+    dest = tmp_path / "dest"
+    dest_real = tmp_path / "dest-real"
+    evil_dir = tmp_path / "evil-dir"
+    evil_dir.mkdir()
+
+    with open_scaffold_dir(dest) as dir_fd:
+        preflight_scaffold_paths(dest, ["evaluator.py"], force=False, dir_fd=dir_fd)
+        # Swap dest for a symlink pointing at evil_dir after preflight.
+        os.rename(dest, dest_real)
+        dest.symlink_to(evil_dir)
+        write_scaffold_file(dest / "evaluator.py", "# pinned\n", force=False, dir_fd=dir_fd)
+
+    assert (dest_real / "evaluator.py").read_text(encoding="utf-8") == "# pinned\n"
+    assert list(evil_dir.iterdir()) == []
+
+
+
 

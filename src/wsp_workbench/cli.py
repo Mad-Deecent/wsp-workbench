@@ -782,14 +782,18 @@ def scaffold_cmd(
                 tier="quick",
             )
 
-        from wsp_workbench.evolution.scaffold import preflight_scaffold_paths, write_scaffold_file
+        from wsp_workbench.evolution.scaffold import (
+            open_scaffold_dir,
+            preflight_scaffold_paths,
+            write_scaffold_file,
+        )
 
-        preflight_scaffold_paths(dest, list(files), force=force)
-        dest.mkdir(parents=True, exist_ok=True)
-        for rel, content in files.items():
-            path = dest / rel
-            write_scaffold_file(path, content, force=force)
-            typer.echo(f"Wrote {path}")
+        with open_scaffold_dir(dest) as dir_fd:
+            preflight_scaffold_paths(dest, list(files), force=force, dir_fd=dir_fd)
+            for rel, content in files.items():
+                path = dest / rel
+                write_scaffold_file(path, content, force=force, dir_fd=dir_fd)
+                typer.echo(f"Wrote {path}")
     except typer.Exit:
         raise
     except Exception as exc:
