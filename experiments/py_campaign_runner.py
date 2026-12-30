@@ -2327,49 +2327,61 @@ def _verify_supplied_prereg(
                 f"prereg arms mismatch: prereg={sorted(raw_arms.keys())}, "
                 f"spec={sorted(expected['arms'].keys())}"
             )
-        for aid, exp_arm in expected["arms"].items():
+        norm_arms = {}
+        for aid in expected["arms"]:
             raw_arm = raw_arms[aid]
             if not isinstance(raw_arm, dict):
                 raise ValueError(f"prereg arms[{aid!r}] must be a JSON object.")
-            norm_arm = ArmPolicy.from_dict({**raw_arm, "arm_id": aid}).to_dict()
-            if norm_arm != exp_arm:
-                raise ValueError(
-                    f"prereg arms[{aid!r}] mismatch: prereg={norm_arm!r}, spec={exp_arm!r}"
-                )
+            norm_arms[aid] = ArmPolicy.from_dict({**raw_arm, "arm_id": aid}).to_dict()
     else:
-        # Legacy prereg formats omit `arms`; validate shared top-level fields against every arm.
-        if "cadence_s" in prereg:
-            legacy_cad = [float(x) for x in prereg["cadence_s"]]
-            for aid, policy in spec.arms.items():
-                if list(policy.cadence_s) != legacy_cad:
-                    raise ValueError(
-                        f"prereg cadence_s mismatch for arm {aid!r}: "
-                        f"prereg={legacy_cad!r}, spec={list(policy.cadence_s)!r}"
-                    )
-        if "canary_max_tokens" in prereg:
-            legacy_cmt = int(prereg["canary_max_tokens"])
-            for aid, policy in spec.arms.items():
-                if policy.canary_max_tokens != legacy_cmt:
-                    raise ValueError(
-                        f"prereg canary_max_tokens mismatch for arm {aid!r}: "
-                        f"prereg={legacy_cmt!r}, spec={policy.canary_max_tokens!r}"
-                    )
-        if "max_tokens" in prereg:
-            legacy_mt = int(prereg["max_tokens"])
-            for aid, policy in spec.arms.items():
-                if policy.treatment.max_tokens != legacy_mt:
-                    raise ValueError(
-                        f"prereg max_tokens mismatch for arm {aid!r}: "
-                        f"prereg={legacy_mt!r}, spec={policy.treatment.max_tokens!r}"
-                    )
-        if "enable_thinking" in prereg:
-            legacy_et = bool(prereg["enable_thinking"])
-            for aid, policy in spec.arms.items():
-                if policy.treatment.enable_thinking != legacy_et:
-                    raise ValueError(
-                        f"prereg enable_thinking mismatch for arm {aid!r}: "
-                        f"prereg={legacy_et!r}, spec={policy.treatment.enable_thinking!r}"
-                    )
+        # Normalize legacy prereg formats (which omit `arms`) using exact M4.2 builder defaults,
+        # then compare every arm policy field identically against `spec.arms`.
+        legacy_sched = prereg.get("schedule")
+        if not isinstance(legacy_sched, list):
+            raise ValueError("Legacy prereg without 'arms' must include a schedule list.")
+        legacy_treatment = PromptTreatment(
+            name=str(prereg.get("treatment_name", "standard")),
+            system_prompt=str(prereg.get("system_prompt", "")),
+            system_prompt_suffix=str(prereg.get("system_prompt_suffix", "")),
+            max_tokens=int(prereg.get("max_tokens", 8192)),
+            enable_thinking=bool(prereg.get("enable_thinking", True)),
+            temperature=float(prereg.get("temperature", 0.65)),
+            extra_body=prereg.get("extra_body", {}),
+        )
+        legacy_cadence = tuple(
+            float(x) for x in prereg.get("cadence_s", (360.0, 720.0, 1080.0, 1440.0))
+        )
+        legacy_cmt = int(prereg.get("canary_max_tokens", 512))
+        legacy_coding_uri = str(prereg.get("starting_coding_uri", ""))
+        legacy_orch_uri = str(prereg.get("starting_orch_uri", ""))
+        norm_arms = {}
+        for entry in legacy_sched:
+            if not isinstance(entry, dict):
+                raise ValueError("Legacy prereg schedule entries must be JSON objects.")
+            aid = str(entry.get("arm_id") or entry.get("arm") or "")
+            if aid not in ALLOWED_ARM_MODES:
+                raise ValueError(f"Legacy prereg contains unsupported arm {aid!r}.")
+            if aid not in norm_arms:
+                norm_arms[aid] = ArmPolicy(
+                    arm_id=aid,
+                    mode=aid,  # type: ignore[arg-type]
+                    treatment=legacy_treatment,
+                    starting_coding_uri=legacy_coding_uri,
+                    starting_orch_uri=legacy_orch_uri,
+                    cadence_s=legacy_cadence,
+                    canary_max_tokens=legacy_cmt,
+                ).to_dict()
+        if set(norm_arms.keys()) != set(expected["arms"].keys()):
+            raise ValueError(
+                f"prereg arms mismatch: prereg={sorted(norm_arms.keys())}, "
+                f"spec={sorted(expected['arms'].keys())}"
+            )
+
+    for aid, exp_arm in expected["arms"].items():
+        if norm_arms[aid] != exp_arm:
+            raise ValueError(
+                f"prereg arms[{aid!r}] mismatch: prereg={norm_arms[aid]!r}, spec={exp_arm!r}"
+            )
 
     if "schedule" in prereg:
         raw_sched = prereg["schedule"]

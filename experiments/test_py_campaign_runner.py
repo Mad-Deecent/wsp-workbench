@@ -1458,3 +1458,141 @@ def test_run_campaign_rejects_effective_contract_drift_against_prereg(tmp_path: 
                 placebo_bank=bank,
                 placebo_bank_sha256=bank_sha,
             )
+
+
+def test_legacy_prereg_normalizes_and_rejects_treatment_or_uri_drift(tmp_path: Path) -> None:
+    import run_placebo_replication as rpr
+
+    repo = tmp_path / "repo"
+    _init_git_repo(repo)
+    init_code = "def solve():\n    return 0\n"
+    eval_src = "def evaluate(p): return {'combined_score': 0.37}\n"
+    bank = {"sources": {"A1": []}}
+    bank_sha = hashlib.sha256(json.dumps(bank, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    legacy_prereg = {
+        "schema": "wsp-m42-placebo-replication/v1",
+        "task_name": "circle_packing",
+        "block_wall_s": 0.1,
+        "worker_count": 1,
+        "stock_baseline_score": 0.37,
+        "cadence_s": [360.0, 720.0, 1080.0, 1440.0],
+        "canary_max_tokens": 512,
+        "max_tokens": 8192,
+        "enable_thinking": True,
+        "pair_base_seeds": [41000],
+        "initial_program_sha256": hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
+        "evaluator_sha256": hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
+        "placebo_bank_sha256": bank_sha,
+        "schedule": [
+            {
+                "block_id": "B1",
+                "arm": "aligned_telemetry",
+                "pair_idx": 0,
+                "within_pair_pos": 0,
+                "pair_order": "BP",
+                "placebo_source": "A1",
+            },
+            {
+                "block_id": "P1",
+                "arm": "placebo_telemetry",
+                "pair_idx": 0,
+                "within_pair_pos": 1,
+                "pair_order": "BP",
+                "placebo_source": "A1",
+            },
+        ],
+    }
+    legacy_prereg["config_sha256"] = rpr.canonical_config_sha256(legacy_prereg)
+    session = CampaignSession.open(
+        out_dir=tmp_path / "out",
+        config=legacy_prereg,
+        repo_dir=repo,
+        model_revision="m@1",
+        image_digest="sha256:1",
+        seed=41000,
+    )
+    ports = _make_ports()
+
+    base_spec = rpr.build_campaign_spec_from_prereg(legacy_prereg)
+
+    # 1. Aligned arm temperature drift (0.65 -> 1.2) rejected.
+    temp_drift = CampaignSpec(
+        schema=base_spec.schema,
+        campaign_name=base_spec.campaign_name,
+        task_name=base_spec.task_name,
+        block_wall_s=base_spec.block_wall_s,
+        worker_count=base_spec.worker_count,
+        stock_baseline_score=base_spec.stock_baseline_score,
+        arms={
+            **base_spec.arms,
+            "aligned_telemetry": ArmPolicy(
+                arm_id="aligned_telemetry",
+                mode="aligned_telemetry",
+                treatment=PromptTreatment(name="standard", max_tokens=8192, enable_thinking=True, temperature=1.2),
+                cadence_s=base_spec.arms["aligned_telemetry"].cadence_s,
+                canary_max_tokens=512,
+            ),
+        },
+        schedule=base_spec.schedule,
+    )
+    with pytest.raises(ValueError, match="arms\\['aligned_telemetry'\\] mismatch"):
+        run_campaign(
+            spec=temp_drift,
+            session=session,
+            init_code=init_code,
+            eval_src=eval_src,
+            ports=ports,
+            prereg=legacy_prereg,
+            placebo_bank=bank,
+            placebo_bank_sha256=bank_sha,
+        )
+
+    # 2. Aligned arm starting_coding_uri drift rejected.
+    uri_drift = CampaignSpec(
+        schema=base_spec.schema,
+        campaign_name=base_spec.campaign_name,
+        task_name=base_spec.task_name,
+        block_wall_s=base_spec.block_wall_s,
+        worker_count=base_spec.worker_count,
+        stock_baseline_score=base_spec.stock_baseline_score,
+        arms={
+            **base_spec.arms,
+            "aligned_telemetry": ArmPolicy(
+                arm_id="aligned_telemetry",
+                mode="aligned_telemetry",
+                treatment=base_spec.arms["aligned_telemetry"].treatment,
+                starting_coding_uri="hf://org/other-adapter",
+                cadence_s=base_spec.arms["aligned_telemetry"].cadence_s,
+                canary_max_tokens=512,
+            ),
+        },
+        schedule=base_spec.schedule,
+    )
+    with pytest.raises(ValueError, match="arms\\['aligned_telemetry'\\] mismatch"):
+        run_campaign(
+            spec=uri_drift,
+            session=session,
+            init_code=init_code,
+            eval_src=eval_src,
+            ports=ports,
+            prereg=legacy_prereg,
+            placebo_bank=bank,
+            placebo_bank_sha256=bank_sha,
+        )
+
+    # 3. Unmodified legacy M4.2 preregistration matching effective CampaignSpec passes cleanly.
+    summary = run_campaign(
+        spec=base_spec,
+        session=session,
+        init_code=init_code,
+        eval_src=eval_src,
+        ports=ports,
+        prereg=legacy_prereg,
+        placebo_bank=bank,
+        placebo_bank_sha256=bank_sha,
+        base_system_prompt="SYS",
+        submit_tool=_dummy_submit_tool(),
+        user_prompt_builder=_dummy_prompt_builder,
+        starting_recipe=_dummy_recipe(),
+    )
+    assert len(summary["blocks"]) == 2
