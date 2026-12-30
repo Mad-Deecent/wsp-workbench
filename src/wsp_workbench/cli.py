@@ -802,7 +802,21 @@ def evolve_cmd(
     run_id: Annotated[
         str, typer.Option(help="Optional run identifier used to scope Substrate actor names")
     ] = "",
-    out_dir: Annotated[Path, typer.Option()] = Path("runs/evolve"),
+    resume: Annotated[
+        Path | None,
+        typer.Option(
+            "--resume",
+            help="Resume an interrupted Run Session from <session-dir>/session.json.",
+        ),
+    ] = None,
+    strict_resume: Annotated[
+        bool,
+        typer.Option(
+            "--strict-resume",
+            help="Require exact clean git_sha/dirty provenance when resuming a Run Session.",
+        ),
+    ] = False,
+    out_dir: Annotated[Path | None, typer.Option()] = None,
 ) -> None:
     """Run OpenEvolve on any `initial_program` + `evaluator.py` (requires `[evolve]`)."""
     try:
@@ -820,6 +834,15 @@ def evolve_cmd(
         )
         from wsp_workbench.runtime.sandboxes.docker import DEFAULT_DOCKER_IMAGE
 
+        if strict_resume and resume is None:
+            raise ValueError("--strict-resume requires --resume <session-dir>.")
+        if resume is not None:
+            if out_dir is not None and out_dir.resolve() != resume.resolve():
+                raise ValueError("--out-dir must match --resume when resuming a Run Session.")
+            eff_out_dir = resume
+        else:
+            eff_out_dir = out_dir if out_dir is not None else Path("runs/evolve")
+
         spec = RunSpec(
             initial_program=initial_program,
             evaluator=evaluator,
@@ -827,7 +850,10 @@ def evolve_cmd(
             iterations=iterations,
             seed=seed,
             parallel_evaluations=parallel_evaluations,
-            out_dir=out_dir,
+            out_dir=eff_out_dir,
+            session_dir=eff_out_dir,
+            resume_from=resume,
+            strict_resume=strict_resume,
             sandbox=SandboxSpec(
                 backend=sandbox,
                 eval_sandbox=eval_sandbox,

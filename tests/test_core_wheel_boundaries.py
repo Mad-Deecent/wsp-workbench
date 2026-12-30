@@ -30,6 +30,7 @@ def test_core_modules_import_without_heavy_extras() -> None:
         "wsp_workbench.evolution.legion",
         "wsp_workbench.evolution.mcp",
         "wsp_workbench.evolution.scaffold",
+        "wsp_workbench.evolution.session",
         "wsp_workbench.runtime.sandboxes",
     )
     for mod_name in modules:
