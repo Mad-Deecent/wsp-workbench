@@ -572,3 +572,86 @@ def test_run_evolve_uses_single_swarm_snapshot_across_hashing_and_execution(
     assert fac.roles == sw_orig.compile_role_prompts()
     assert fac.role_models == sw_orig.role_route_map()
     assert "mutated" not in str(fac.roles)
+
+
+def test_run_ensemble_eval_freezes_swarm_snapshot_across_campaign_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    exp_dir = str(Path(__file__).resolve().parents[2] / "experiments")
+    if exp_dir not in sys.path:
+        sys.path.insert(0, exp_dir)
+    import run_ensemble_eval as ree
+
+    from wsp_workbench.evolution import runner as runner_mod
+    from wsp_workbench.serving.swarm import load_swarm
+
+    ens_a = _make_ensemble("alpha")
+    ens_b = _make_ensemble("beta")
+    sw_orig = SwarmSpec(name="dual", ensembles=[ens_a, ens_b])
+
+    # Mutate only a role prompt summary (same names, same routes, different SHA).
+    ens_a_mut = ens_a.model_copy(
+        update={
+            "roles": {
+                **ens_a.roles,
+                "coding": ens_a.roles["coding"].model_copy(
+                    update={"summary": "POST-OPEN MUTATED PROMPT"}
+                ),
+            }
+        }
+    )
+    sw_mutated = SwarmSpec(name="dual", ensembles=[ens_a_mut, ens_b])
+    assert sw_mutated.canonical_sha256() != sw_orig.canonical_sha256()
+
+    swarm_path = tmp_path / "dual_swarm.yaml"
+    save_swarm(sw_orig, swarm_path)
+    prog = tmp_path / "sol.py"
+    prog.write_text("def solve(): return 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+
+    # Mutate swarm.yaml on disk immediately after CampaignSession.open() writes manifest.json.
+    orig_open = ree.CampaignSession.open
+
+    def _mutating_open(**kwargs: Any) -> Any:
+        session = orig_open(**kwargs)
+        save_swarm(sw_mutated, swarm_path)
+        return session
+
+    captured_cfg: list[Any] = []
+
+    def _fake_run_evolution(**kwargs: Any) -> Any:
+        captured_cfg.append(kwargs["config"])
+        return SimpleNamespace(best_score=2.0, metrics={"combined_score": 2.0}, best_program=None)
+
+    monkeypatch.setattr(ree.CampaignSession, "open", _mutating_open)
+    monkeypatch.setattr(runner_mod, "run_evolution", _fake_run_evolution)
+
+    out_dir = tmp_path / "campaign_out"
+    rec = ree.run_ensemble_eval(
+        swarm_path=swarm_path,
+        initial_program=prog,
+        evaluator=ev,
+        out_dir=out_dir,
+        model_revision="rev-1",
+        image_digest="sha256:x",
+        sandbox="local",
+        eval_sandbox="none",
+        iterations=1,
+        allow_dirty=True,
+        require_trace_verification=False,
+    )
+
+    assert rec["manifest"]["config"]["swarm_sha256"] == sw_orig.canonical_sha256()
+    assert rec["run_summary"]["swarm_sha256"] == sw_orig.canonical_sha256()
+    assert rec["run_summary"]["swarm_sha256"] != sw_mutated.canonical_sha256()
+    fac = captured_cfg[0].llm.models[0].init_client
+    assert fac.roles == sw_orig.compile_role_prompts()
+    assert "POST-OPEN MUTATED PROMPT" not in str(fac.roles)
+
+    # Auditable frozen snapshot persisted under traces/*/preregistered_swarm.yaml matches preregistered SHA.
+    frozen_files = list((out_dir / "traces").glob("*/preregistered_swarm.yaml"))
+    assert len(frozen_files) == 1
+    assert load_swarm(frozen_files[0]).canonical_sha256() == sw_orig.canonical_sha256()

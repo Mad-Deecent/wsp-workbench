@@ -412,6 +412,7 @@ def run_ensemble_eval(
         SwarmSpec,
         load_swarm_input,
         resolve_role_roster,
+        save_swarm,
     )
 
     clean_base_model = (base_model or "").strip()
@@ -432,6 +433,7 @@ def run_ensemble_eval(
     swarm: SwarmSpec | None = None
     ens: EnsembleSpec | None = None
     tmpl_ens: EnsembleSpec | None = None
+    tmpl_swarm: SwarmSpec | None = None
     gen_swarm_path: Path | None = None
     gen_ensemble_path: Path | None = None
     gen_model: str | None = None
@@ -623,6 +625,13 @@ def run_ensemble_eval(
             swarm, remote_hf_passthrough=bool(proxy_remote_hf_passthrough)
         )
 
+    # Freeze the exact preregistered SwarmSpec snapshot (and persist an auditable copy
+    # inside this invocation's directory) so edits to external YAML files after
+    # CampaignSession.open() cannot diverge from executed prompts/routes.
+    active_swarm: SwarmSpec | None = swarm if swarm is not None else tmpl_swarm
+    if active_swarm is not None:
+        save_swarm(active_swarm, inv_trace_dir / "preregistered_swarm.yaml")
+
     run_summary = run_evolve(
         RunSpec(
             initial_program=prog_p,
@@ -650,6 +659,7 @@ def run_ensemble_eval(
                 synthesizer_role=synthesizer_role,
                 swarm_path=gen_swarm_path,
                 ensemble_path=gen_ensemble_path,
+                resolved_swarm=active_swarm,
                 manage_proxy=manage_proxy,
                 proxy_cache_dir=proxy_cache_dir,
                 proxy_remote_hf_passthrough=proxy_remote_hf_passthrough,
@@ -661,6 +671,16 @@ def run_ensemble_eval(
             preserve_zero_candidate_outcome=True,
         )
     )
+    if (
+        active_swarm is not None
+        and "swarm_sha256" in run_summary
+        and run_summary["swarm_sha256"] != active_swarm.canonical_sha256()
+    ):
+        raise RuntimeError(
+            "Executed swarm_sha256 diverged from preregistered SwarmSpec: "
+            f"executed={str(run_summary['swarm_sha256'])[:12]!r} "
+            f"vs preregistered={active_swarm.canonical_sha256()[:12]!r}."
+        )
     mutable_route_set = (
         {swarm.role_route_map()[r] for r in swarm.mutable_roles()}
         if (swarm is not None and adaptation_arm != "static")

@@ -190,6 +190,7 @@ class GeneratorSpec:
     max_token_budget: int | None = None
     swarm_path: Path | str | None = None
     ensemble_path: Path | str | None = None
+    resolved_swarm: SwarmSpec | None = None
     manage_proxy: bool = False
     synthesizer_role: str = ""
     preflight_evaluator: bool = True
@@ -598,10 +599,17 @@ def _resolve_swarm_overrides(
     gen: GeneratorSpec,
 ) -> tuple[SwarmSpec | None, ResolvedRoleRoster | None, dict[str, str], str, str]:
     """Resolve optional `wsp-swarm/v1` or `wsp-ensemble/v1` via one unified roster path."""
-    swarm, _input_kind = load_swarm_input(
-        swarm_path=gen.swarm_path,
-        ensemble_path=gen.ensemble_path,
-    )
+    if gen.resolved_swarm is not None:
+        if gen.swarm_path is not None and gen.ensemble_path is not None:
+            raise ValueError(
+                "Provide at most one of swarm_path (--swarm) or ensemble_path (--ensemble)."
+            )
+        swarm: SwarmSpec | None = gen.resolved_swarm
+    else:
+        swarm, _input_kind = load_swarm_input(
+            swarm_path=gen.swarm_path,
+            ensemble_path=gen.ensemble_path,
+        )
     if swarm is None:
         if gen.synthesizer_role.strip():
             raise ValueError(
