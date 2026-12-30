@@ -1229,3 +1229,232 @@ def test_local_reference_vs_substrate_evaluator_parity(tmp_path: Path) -> None:
         )
     ).evaluate(eval_src, valid_src)
     assert bad_json.failed is True and "no_eval_marker" in bad_json.error
+
+
+def test_keyboard_interrupt_in_evaluate_challenger_restores_or_retains_repo(tmp_path: Path) -> None:
+    spec = CampaignSpec(
+        schema="s/v1",
+        campaign_name="ki-test",
+        task_name="circle_packing",
+        block_wall_s=0.5,
+        worker_count=1,
+        stock_baseline_score=0.3,
+        arms={
+            "evo": ArmPolicy(
+                arm_id="evo",
+                mode="aligned_telemetry",
+                starting_coding_uri="hf://org/base-code",
+                starting_orch_uri="hf://org/base-orch",
+                cadence_s=(0.02,),
+            )
+        },
+        schedule=(
+            BlockSpec(block_id="B1", arm_id="evo", pair_idx=0, within_pair_pos=0, pair_order="B", base_seed=42),
+        ),
+    )
+    init_code = "def solve():\n    return 0\n"
+    eval_src = "def evaluate(p): return {'combined_score': 0.3}\n"
+    prereg = spec.to_prereg_dict(
+        initial_program_sha256=hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
+        evaluator_sha256=hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
+    )
+
+    class _InterruptCanary(InMemoryCanaryPanelAdapter):
+        def evaluate_challenger(self, **kwargs: Any) -> tuple[Any, float]:
+            raise KeyboardInterrupt("user interrupt during challenger canary")
+
+    # Case A: baseline restoration succeeds -> challenger repo deleted & KeyboardInterrupt re-raised.
+    admin_ok = InMemoryCartridgeAdminClient()
+    staging_ok = InMemoryStagingRepoStore()
+    with pytest.raises(KeyboardInterrupt, match="user interrupt"):
+        run_block(
+            spec=spec,
+            block=spec.schedule[0],
+            init_code=init_code,
+            eval_src=eval_src,
+            prereg=prereg,
+            ports=_make_ports(admin=admin_ok, staging=staging_ok, canary=_InterruptCanary()),
+            out_dir=tmp_path / "ki_ok",
+            staging_prefix="org/stage-",
+            base_system_prompt="SYS",
+            submit_tool=_dummy_submit_tool(),
+            user_prompt_builder=_dummy_prompt_builder,
+            starting_recipe=_dummy_recipe(),
+        )
+    assert len(staging_ok.created) == 1
+    assert staging_ok.deleted == staging_ok.created
+    assert [c["uri"] for c in admin_ok.calls if c["route"] == "role/coding"] == [
+        "hf://org/base-code",
+        f"hf://{staging_ok.created[0]}",
+        "hf://org/base-code",
+    ]
+
+    # Case B: baseline restoration fails -> challenger repo RETAINED (never deleted!).
+    admin_fail = InMemoryCartridgeAdminClient(
+        responses=[
+            {"swapped": True, "route": "role/coding", "new_lora": "base"},
+            {"swapped": True, "route": "role/orch", "new_lora": "orch"},
+            {"swapped": True, "route": "role/coding", "new_lora": "challenger"},
+            RuntimeError("proxy unreachable during interrupt restore"),
+        ]
+    )
+    staging_fail = InMemoryStagingRepoStore()
+    with pytest.raises(RuntimeError, match="final route reset to hf://org/base-code failed"):
+        run_block(
+            spec=spec,
+            block=spec.schedule[0],
+            init_code=init_code,
+            eval_src=eval_src,
+            prereg=prereg,
+            ports=_make_ports(admin=admin_fail, staging=staging_fail, canary=_InterruptCanary()),
+            out_dir=tmp_path / "ki_fail",
+            staging_prefix="org/stage-",
+            base_system_prompt="SYS",
+            submit_tool=_dummy_submit_tool(),
+            user_prompt_builder=_dummy_prompt_builder,
+            starting_recipe=_dummy_recipe(),
+        )
+    assert len(staging_fail.created) == 1
+    assert staging_fail.deleted == []
+
+
+def test_run_campaign_rejects_effective_contract_drift_against_prereg(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_git_repo(repo)
+    base_spec = CampaignSpec(
+        schema="s/v1",
+        campaign_name="contract-drift",
+        task_name="circle_packing",
+        block_wall_s=0.1,
+        worker_count=1,
+        stock_baseline_score=0.3,
+        arms={
+            "a": ArmPolicy(
+                arm_id="a",
+                mode="static",
+                treatment=PromptTreatment(name="std", system_prompt_suffix="ORIG"),
+                cadence_s=(0.05,),
+            ),
+            "p": ArmPolicy(
+                arm_id="p",
+                mode="placebo_telemetry",
+                treatment=PromptTreatment(name="std", system_prompt_suffix="ORIG"),
+                cadence_s=(0.05,),
+            ),
+        },
+        schedule=(
+            BlockSpec(block_id="A0", arm_id="a", pair_idx=0, within_pair_pos=0, pair_order="AP", base_seed=11),
+            BlockSpec(
+                block_id="P0",
+                arm_id="p",
+                pair_idx=0,
+                within_pair_pos=1,
+                pair_order="AP",
+                base_seed=11,
+                placebo_source="S1",
+            ),
+        ),
+    )
+    init_code = "def solve():\n    return 0\n"
+    eval_src = "def evaluate(p): return {'combined_score': 0.3}\n"
+    bank = {"sources": {"S1": []}}
+    bank_sha = hashlib.sha256(json.dumps(bank, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    prereg = base_spec.to_prereg_dict(
+        initial_program_sha256=hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
+        evaluator_sha256=hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
+        placebo_bank_sha256=bank_sha,
+    )
+    session = CampaignSession.open(
+        out_dir=tmp_path / "out",
+        config=prereg,
+        repo_dir=repo,
+        model_revision="m@1",
+        image_digest="sha256:1",
+        seed=11,
+    )
+    ports = _make_ports()
+
+    def _clone_spec(**overrides: Any) -> CampaignSpec:
+        return CampaignSpec(
+            schema=overrides.get("schema", base_spec.schema),
+            campaign_name=overrides.get("campaign_name", base_spec.campaign_name),
+            task_name=overrides.get("task_name", base_spec.task_name),
+            block_wall_s=overrides.get("block_wall_s", base_spec.block_wall_s),
+            worker_count=overrides.get("worker_count", base_spec.worker_count),
+            stock_baseline_score=overrides.get("stock_baseline_score", base_spec.stock_baseline_score),
+            arms=overrides.get("arms", base_spec.arms),
+            schedule=overrides.get("schedule", base_spec.schedule),
+        )
+
+    # (a) static -> aligned_telemetry
+    spec_mode = _clone_spec(
+        arms={
+            **base_spec.arms,
+            "a": ArmPolicy(
+                arm_id="a",
+                mode="aligned_telemetry",
+                treatment=base_spec.arms["a"].treatment,
+                cadence_s=(0.05,),
+            ),
+        }
+    )
+    # (b) PromptTreatment.system_prompt_suffix
+    spec_suffix = _clone_spec(
+        arms={
+            **base_spec.arms,
+            "a": ArmPolicy(
+                arm_id="a",
+                mode="static",
+                treatment=PromptTreatment(name="std", system_prompt_suffix="DRIFT"),
+                cadence_s=(0.05,),
+            ),
+        }
+    )
+    # (c) cadence_s
+    spec_cadence = _clone_spec(
+        arms={
+            **base_spec.arms,
+            "a": ArmPolicy(
+                arm_id="a",
+                mode="static",
+                treatment=base_spec.arms["a"].treatment,
+                cadence_s=(0.02, 0.05),
+            ),
+        }
+    )
+    # (d) stock_baseline_score
+    spec_baseline = _clone_spec(stock_baseline_score=0.5)
+    # (e) placebo_source
+    spec_placebo = _clone_spec(
+        schedule=(
+            base_spec.schedule[0],
+            BlockSpec(
+                block_id="P0",
+                arm_id="p",
+                pair_idx=0,
+                within_pair_pos=1,
+                pair_order="AP",
+                base_seed=11,
+                placebo_source="S2",
+            ),
+        )
+    )
+
+    for bad_spec, match in (
+        (spec_mode, "arms\\['a'\\] mismatch"),
+        (spec_suffix, "arms\\['a'\\] mismatch"),
+        (spec_cadence, "arms\\['a'\\] mismatch"),
+        (spec_baseline, "stock_baseline_score mismatch"),
+        (spec_placebo, "placebo_source mismatch"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            run_campaign(
+                spec=bad_spec,
+                session=session,
+                init_code=init_code,
+                eval_src=eval_src,
+                ports=ports,
+                prereg=prereg,
+                placebo_bank=bank,
+                placebo_bank_sha256=bank_sha,
+            )

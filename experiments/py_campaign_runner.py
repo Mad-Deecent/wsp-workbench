@@ -1650,7 +1650,8 @@ def run_block(
     current_uri = starting_coding_uri
     current_sha = "initial"
     rollback_unconfirmed = False
-    active_unconfirmed_repo: str | None = None
+    active_unconfirmed_repos: set[str] = set()
+    route_may_be_dirty = False
     incumbent_cache = IncumbentCanaryCache()
     swaps_attempted = 0
     swaps_accepted = 0
@@ -1904,7 +1905,7 @@ def run_block(
     def _run_steward_tick(tick_idx: int, tick_s: float) -> None:
         nonlocal current_recipe, current_uri, current_sha
         nonlocal swaps_attempted, swaps_accepted, swaps_rejected, swap_errors
-        nonlocal rollback_unconfirmed, active_unconfirmed_repo
+        nonlocal rollback_unconfirmed, route_may_be_dirty
         live_stats = _live_window_stats()
         panel_id = (block.pair_idx + tick_idx) % 6
         if arm_policy.mode == "static":
@@ -1971,6 +1972,9 @@ def run_block(
             staging_created = staging_repo in created_staging_repos
             budget.steward_compile_s += compile_s + upload_s
 
+            # Mark the route dirty and protect the challenger repo BEFORE dispatching swap.
+            route_may_be_dirty = True
+            active_unconfirmed_repos.add(staging_repo)
             t_sw = time.monotonic()
             swap_res = guarded_swap("role/coding", f"hf://{staging_repo}", require_lora_name=False)
             swap_s = round(time.monotonic() - t_sw, 3)
@@ -1995,6 +1999,7 @@ def run_block(
                 current_recipe = cand_recipe
                 current_uri = f"hf://{staging_repo}"
                 current_sha = cand_sha
+                route_may_be_dirty = current_uri != starting_coding_uri
                 incumbent_cache.put(
                     panel_id,
                     current_sha,
@@ -2003,6 +2008,7 @@ def run_block(
                 decision = "accepted"
                 if eff_staging_prefix and prev_uri.startswith(f"hf://{eff_staging_prefix}"):
                     prev_repo = prev_uri[len("hf://") :]
+                    active_unconfirmed_repos.discard(prev_repo)
                     if prev_repo in created_staging_repos and ports.staging.delete(prev_repo):
                         created_staging_repos.discard(prev_repo)
             else:
@@ -2011,6 +2017,8 @@ def run_block(
                 guarded_swap("role/coding", prev_uri, require_lora_name=False)
                 rb_s = round(time.monotonic() - t_rb, 3)
                 budget.steward_rollback_s += rb_s
+                active_unconfirmed_repos.discard(staging_repo)
+                route_may_be_dirty = prev_uri != starting_coding_uri
                 if staging_created:
                     if ports.staging.delete(staging_repo):
                         created_staging_repos.discard(staging_repo)
@@ -2058,19 +2066,26 @@ def run_block(
                     f"branch={prov.get('branch_taken')} tick={rec['total_tick_s']}s",
                     ["telemetry", spec.campaign_name, arm_policy.mode],
                 )
+        except (KeyboardInterrupt, SystemExit):
+            abort_event.set()
+            pause_event.set()
+            raise
         except Exception as exc:  # noqa: BLE001
             swap_errors += 1
             rollback_ok = True
             rollback_err = ""
             try:
                 ports.admin.swap("role/coding", uri=current_uri, require_lora_name=False)
-            except Exception as rb_exc:  # noqa: BLE001
+                if f"hf://{staging_repo}" != current_uri:
+                    active_unconfirmed_repos.discard(staging_repo)
+                route_may_be_dirty = current_uri != starting_coding_uri
+            except BaseException as rb_exc:  # noqa: BLE001
                 rollback_ok = False
                 rollback_err = f"{type(rb_exc).__name__}: {rb_exc}"
             if not rollback_ok:
                 rollback_unconfirmed = True
                 if staging_repo in created_staging_repos:
-                    active_unconfirmed_repo = staging_repo
+                    active_unconfirmed_repos.add(staging_repo)
                 abort_event.set()
                 rec = {
                     "t_s": round(budget.elapsed_s, 2),
@@ -2144,10 +2159,14 @@ def run_block(
             if block_exc is None and worker_exc is not None:
                 block_exc = worker_exc
 
+    needs_restore = (
+        route_may_be_dirty
+        or (bool(eff_staging_prefix) and current_uri.startswith(f"hf://{eff_staging_prefix}"))
+    )
     if rollback_unconfirmed:
-        protected = {r for r in created_staging_repos if f"hf://{r}" == current_uri}
-        if active_unconfirmed_repo:
-            protected.add(active_unconfirmed_repo)
+        protected = set(active_unconfirmed_repos)
+        if eff_staging_prefix and current_uri.startswith(f"hf://{eff_staging_prefix}"):
+            protected.add(current_uri[len("hf://") :])
         delete_tracked_staging_repos(
             created_staging_repos,
             delete_fn=ports.staging.delete,
@@ -2157,13 +2176,24 @@ def run_block(
             raise block_exc
         raise RuntimeError(f"Block {block_id} aborted due to unconfirmed rollback.")
 
-    rollback_ok, cleaned_repos, cleanup_errors, reset_err = finalize_block_repos(
-        current_uri=current_uri,
-        starting_uri=starting_coding_uri,
-        staging_prefix=eff_staging_prefix,
-        tracked_repos=created_staging_repos,
-        reset_fn=lambda uri: ports.admin.swap("role/coding", uri=uri, require_lora_name=False),
+    protected_on_fail: set[str] = set()
+    rollback_ok = True
+    reset_err = ""
+    if needs_restore:
+        try:
+            ports.admin.swap("role/coding", uri=starting_coding_uri, require_lora_name=False)
+            active_unconfirmed_repos.clear()
+            route_may_be_dirty = False
+        except BaseException as exc:  # noqa: BLE001
+            rollback_ok = False
+            reset_err = f"{type(exc).__name__}: {exc}"
+            protected_on_fail.update(active_unconfirmed_repos)
+            if eff_staging_prefix and current_uri.startswith(f"hf://{eff_staging_prefix}"):
+                protected_on_fail.add(current_uri[len("hf://") :])
+    cleaned_repos, cleanup_errors = delete_tracked_staging_repos(
+        created_staging_repos,
         delete_fn=ports.staging.delete,
+        protected_repos=protected_on_fail,
     )
     if block_exc is not None:
         if not rollback_ok:
@@ -2238,7 +2268,12 @@ def _verify_supplied_prereg(
     bank_sha: str,
     has_placebo_bank: bool,
 ) -> None:
-    """Verify actual input hashes, config hash, and schedule fields against supplied `prereg`."""
+    """Verify input hashes, config hash, and full normalized contract against supplied `prereg`."""
+    expected = spec.to_prereg_dict(
+        initial_program_sha256=init_sha,
+        evaluator_sha256=eval_sha,
+        placebo_bank_sha256=bank_sha,
+    )
     if prereg.get("initial_program_sha256") != init_sha:
         raise ValueError(
             f"prereg initial_program_sha256 mismatch: "
@@ -2275,6 +2310,67 @@ def _verify_supplied_prereg(
         raise ValueError(
             f"prereg worker_count mismatch: prereg={prereg['worker_count']!r}, spec={spec.worker_count!r}"
         )
+    if "stock_baseline_score" in prereg:
+        raw_base = float(prereg["stock_baseline_score"])
+        if not math.isclose(raw_base, spec.stock_baseline_score, rel_tol=0.0, abs_tol=1e-12):
+            raise ValueError(
+                f"prereg stock_baseline_score mismatch: "
+                f"prereg={raw_base!r}, spec={spec.stock_baseline_score!r}"
+            )
+
+    if "arms" in prereg:
+        raw_arms = prereg["arms"]
+        if not isinstance(raw_arms, dict):
+            raise ValueError("prereg arms must be a JSON object.")
+        if set(raw_arms.keys()) != set(expected["arms"].keys()):
+            raise ValueError(
+                f"prereg arms mismatch: prereg={sorted(raw_arms.keys())}, "
+                f"spec={sorted(expected['arms'].keys())}"
+            )
+        for aid, exp_arm in expected["arms"].items():
+            raw_arm = raw_arms[aid]
+            if not isinstance(raw_arm, dict):
+                raise ValueError(f"prereg arms[{aid!r}] must be a JSON object.")
+            norm_arm = ArmPolicy.from_dict({**raw_arm, "arm_id": aid}).to_dict()
+            if norm_arm != exp_arm:
+                raise ValueError(
+                    f"prereg arms[{aid!r}] mismatch: prereg={norm_arm!r}, spec={exp_arm!r}"
+                )
+    else:
+        # Legacy prereg formats omit `arms`; validate shared top-level fields against every arm.
+        if "cadence_s" in prereg:
+            legacy_cad = [float(x) for x in prereg["cadence_s"]]
+            for aid, policy in spec.arms.items():
+                if list(policy.cadence_s) != legacy_cad:
+                    raise ValueError(
+                        f"prereg cadence_s mismatch for arm {aid!r}: "
+                        f"prereg={legacy_cad!r}, spec={list(policy.cadence_s)!r}"
+                    )
+        if "canary_max_tokens" in prereg:
+            legacy_cmt = int(prereg["canary_max_tokens"])
+            for aid, policy in spec.arms.items():
+                if policy.canary_max_tokens != legacy_cmt:
+                    raise ValueError(
+                        f"prereg canary_max_tokens mismatch for arm {aid!r}: "
+                        f"prereg={legacy_cmt!r}, spec={policy.canary_max_tokens!r}"
+                    )
+        if "max_tokens" in prereg:
+            legacy_mt = int(prereg["max_tokens"])
+            for aid, policy in spec.arms.items():
+                if policy.treatment.max_tokens != legacy_mt:
+                    raise ValueError(
+                        f"prereg max_tokens mismatch for arm {aid!r}: "
+                        f"prereg={legacy_mt!r}, spec={policy.treatment.max_tokens!r}"
+                    )
+        if "enable_thinking" in prereg:
+            legacy_et = bool(prereg["enable_thinking"])
+            for aid, policy in spec.arms.items():
+                if policy.treatment.enable_thinking != legacy_et:
+                    raise ValueError(
+                        f"prereg enable_thinking mismatch for arm {aid!r}: "
+                        f"prereg={legacy_et!r}, spec={policy.treatment.enable_thinking!r}"
+                    )
+
     if "schedule" in prereg:
         raw_sched = prereg["schedule"]
         if not isinstance(raw_sched, list) or len(raw_sched) != len(spec.schedule):
@@ -2293,11 +2389,27 @@ def _verify_supplied_prereg(
                     f"prereg schedule[{idx}].pair_idx mismatch: "
                     f"{raw_blk.get('pair_idx')!r} != {blk.pair_idx!r}"
                 )
+            if "within_pair_pos" in raw_blk and int(raw_blk["within_pair_pos"]) != blk.within_pair_pos:
+                raise ValueError(
+                    f"prereg schedule[{idx}].within_pair_pos mismatch: "
+                    f"{raw_blk.get('within_pair_pos')!r} != {blk.within_pair_pos!r}"
+                )
+            if "pair_order" in raw_blk and str(raw_blk["pair_order"]) != blk.pair_order:
+                raise ValueError(
+                    f"prereg schedule[{idx}].pair_order mismatch: "
+                    f"{raw_blk.get('pair_order')!r} != {blk.pair_order!r}"
+                )
             raw_arm = str(raw_blk.get("arm_id") or raw_blk.get("arm") or "")
             if raw_arm != blk.arm_id:
                 raise ValueError(
                     f"prereg schedule[{idx}].arm_id mismatch: {raw_arm!r} != {blk.arm_id!r}"
                 )
+            if "arms" not in prereg and raw_arm in ALLOWED_ARM_MODES:
+                if spec.arms[blk.arm_id].mode != raw_arm:
+                    raise ValueError(
+                        f"prereg schedule[{idx}] arm mode mismatch: "
+                        f"{raw_arm!r} != {spec.arms[blk.arm_id].mode!r}"
+                    )
             if "base_seed" in raw_blk:
                 expected_seed = int(raw_blk["base_seed"])
             elif isinstance(pair_seeds, list) and blk.pair_idx < len(pair_seeds):
@@ -2307,6 +2419,13 @@ def _verify_supplied_prereg(
             if expected_seed != blk.base_seed:
                 raise ValueError(
                     f"prereg schedule[{idx}] base_seed mismatch: {expected_seed} != {blk.base_seed}"
+                )
+            raw_psrc_val = raw_blk.get("placebo_source")
+            raw_psrc = (str(raw_psrc_val).strip() or None) if raw_psrc_val is not None else None
+            if raw_psrc != blk.placebo_source:
+                raise ValueError(
+                    f"prereg schedule[{idx}].placebo_source mismatch: "
+                    f"{raw_psrc!r} != {blk.placebo_source!r}"
                 )
 
 
