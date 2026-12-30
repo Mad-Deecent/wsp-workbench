@@ -20,7 +20,13 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from wsp_workbench.serving.proxy import BackendConfig, ProxyConfig, RouteSpec
+from wsp_workbench.serving.routes import (
+    BackendConfig,
+    ProxyConfig,
+    RouteSpec,
+    is_hf_uri,
+    is_local_path,
+)
 from wsp_workbench.weights.arch import resolve_declared_arch
 from wsp_workbench.weights.schema import BaseModelSpec
 
@@ -28,14 +34,6 @@ ENSEMBLE_SCHEMA_VERSION = "wsp-ensemble/v1"
 ENSEMBLE_SCORECARD_SCHEMA_VERSION = "wsp-ensemble-scorecard/v1"
 _ROLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
-
-
-def _is_hf_uri_like(ref: str) -> bool:
-    return ref.startswith(("hf://", "huggingface://"))
-
-
-def _is_local_path_like(ref: str) -> bool:
-    return ref.startswith(("/", "./", "../")) or Path(ref).is_absolute()
 
 
 class LevelABoundsSpec(BaseModel):
@@ -151,9 +149,9 @@ class EnsembleRoleSpec(BaseModel):
         ref = self.adapter_id
         kind = self.adapter_kind
         if kind is None:
-            if _is_hf_uri_like(ref):
+            if is_hf_uri(ref):
                 kind = "uri"
-            elif _is_local_path_like(ref):
+            elif is_local_path(ref):
                 kind = "path"
             else:
                 kind = "recipe"

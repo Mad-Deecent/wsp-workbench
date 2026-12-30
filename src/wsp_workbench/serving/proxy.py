@@ -9,7 +9,6 @@ import http.server
 import ipaddress
 import json
 import logging
-import math
 import os
 import re
 import shutil
@@ -26,8 +25,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
 
-import yaml
-
 from wsp_workbench.serving.backends import VLLMHotSwapBackend
 from wsp_workbench.serving.cartridge_id import (
     ALLOWED_CARTRIDGE_FILES as _ALLOWED_CARTRIDGE_FILES,
@@ -41,6 +38,27 @@ from wsp_workbench.serving.cartridge_id import (
 )
 from wsp_workbench.serving.cartridge_id import (
     safe_slug as _safe_slug,
+)
+from wsp_workbench.serving.routes import (
+    BackendConfig as BackendConfig,
+)
+from wsp_workbench.serving.routes import (
+    CartridgeSecurityError as CartridgeSecurityError,
+)
+from wsp_workbench.serving.routes import (
+    ProxyConfig as ProxyConfig,
+)
+from wsp_workbench.serving.routes import (
+    RouteSpec as RouteSpec,
+)
+from wsp_workbench.serving.routes import (
+    _validate_gh_segment,
+    derive_hf_passthrough_identity,
+    is_hf_uri,
+    normalize_route_uri,
+)
+from wsp_workbench.serving.routes import (
+    load_proxy_config as load_proxy_config,
 )
 from wsp_workbench.telemetry import (
     OTLP_STATUS_ERROR,
@@ -91,89 +109,12 @@ class PoolBusyError(RuntimeError):
     """Raised when every LoRA slot on a backend is actively serving or draining."""
 
 
-class CartridgeSecurityError(ValueError):
-    """Raised when a cartridge directory or downloaded artifact fails validation."""
-
-
 class RouteFrozenError(RuntimeError):
     """Raised when attempting to swap a route declared immutable/frozen at startup."""
 
 
 class RouteNotManagedError(KeyError):
     """Raised when attempting to swap an undeclared route while enforce_declared_routes is enabled."""
-
-
-@dataclass(frozen=True)
-class BackendConfig:
-    """Connection config for one OpenAI-compatible multi-LoRA vLLM backend replica."""
-
-    url: str
-    api_key: str = ""
-    max_loras: int = 8
-    timeout_s: float = 180.0
-    remote_hf_passthrough: bool = False
-
-    def __post_init__(self) -> None:
-        _validate_http_url(self.url)
-        if self.max_loras < 1:
-            raise ValueError(f"max_loras must be >= 1, got {self.max_loras}.")
-        if not (self.timeout_s > 0 and math.isfinite(self.timeout_s)):
-            raise ValueError(f"timeout_s must be finite and > 0, got {self.timeout_s}.")
-        if not isinstance(self.remote_hf_passthrough, bool):
-            raise ValueError(
-                f"remote_hf_passthrough must be a bool, got {type(self.remote_hf_passthrough).__name__}."
-            )
-
-
-@dataclass(frozen=True)
-class RouteSpec:
-    """Declarative source specification for a routed cartridge alias."""
-
-    name: str
-    path: str = ""
-    recipe: str = ""
-    uri: str = ""
-    mutable: bool | None = None
-
-    def __post_init__(self) -> None:
-        sources = [bool(self.path), bool(self.recipe), bool(self.uri)]
-        if sum(sources) != 1:
-            raise ValueError(
-                f"Route {self.name!r} must specify exactly one of 'path', 'recipe', or 'uri'."
-            )
-        if not self.name or ".." in self.name or self.name.startswith("/") or "\x00" in self.name:
-            raise ValueError(f"Invalid route name {self.name!r}.")
-        if self.mutable is not None and not isinstance(self.mutable, bool):
-            raise ValueError(
-                f"Route {self.name!r} mutable must be a bool or None, got {type(self.mutable).__name__}."
-            )
-
-
-@dataclass(frozen=True)
-class ProxyConfig:
-    """Top-level configuration loaded from `routes.yaml`."""
-
-    base_model: str
-    backends: tuple[BackendConfig, ...]
-    routes: dict[str, RouteSpec] = field(default_factory=dict)
-    max_loras_per_backend: int = 8
-    enforce_declared_routes: bool = False
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.enforce_declared_routes, bool):
-            raise ValueError(
-                f"enforce_declared_routes must be a bool, got {type(self.enforce_declared_routes).__name__}."
-            )
-        seen_modes: dict[tuple[str, str, int, str], bool] = {}
-        for bk in self.backends:
-            key = _normalize_backend_key(bk.url)
-            prev = seen_modes.get(key)
-            if prev is not None and prev != bk.remote_hf_passthrough:
-                raise ValueError(
-                    f"Backend URL {bk.url!r} cannot be configured with conflicting "
-                    "remote_hf_passthrough modes."
-                )
-            seen_modes[key] = bk.remote_hf_passthrough
 
 
 @dataclass(frozen=True)
@@ -293,74 +234,9 @@ class _ResponseUsageTracker:
         return attrs
 
 
-def _validate_http_url(url: str) -> str:
-    parsed = urllib.parse.urlsplit(url.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        raise ValueError(f"Invalid backend URL {url!r}; expected http(s)://host[:port]/v1.")
-    return url.strip().rstrip("/")
-
-
-def _normalize_backend_key(url: str) -> tuple[str, str, int, str]:
-    parsed = urllib.parse.urlsplit(url.strip())
-    scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower()
-    port = parsed.port or (443 if scheme == "https" else 80)
-    path = parsed.path.rstrip("/")
-    return (scheme, host, port, path)
-
-
-def _validate_gh_segment(label: str, value: str) -> str:
-    if not value or value in (".", "..") or not _GH_SEG_RE.fullmatch(value):
-        raise CartridgeSecurityError(f"Invalid GitHub {label} segment {value!r}.")
-    return value
-
-
-def _is_hf_uri(uri: str) -> bool:
-    if "://" not in uri:
-        return False
-    return uri.split("://", 1)[0].lower() in ("hf", "huggingface")
-
-
-def _parse_hf_passthrough_repo_id(uri: str) -> str:
-    """Validate and extract a bare `owner/repo` ID from `hf://<owner>/<repo>` for remote passthrough."""
-    if not uri or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in uri):
-        raise CartridgeSecurityError(f"Invalid hf:// URI {uri!r}: contains whitespace or control chars.")
-    if "://" not in uri:
-        raise CartridgeSecurityError(f"Unsupported cartridge URI {uri!r}; expected hf://<owner>/<repo>.")
-    scheme, rest = uri.split("://", 1)
-    if scheme.lower() not in ("hf", "huggingface"):
-        raise CartridgeSecurityError(
-            f"Unsupported URI scheme {scheme!r} for remote_hf_passthrough; expected hf://<owner>/<repo>."
-        )
-    if "?" in rest or "#" in rest or "\\" in rest:
-        raise CartridgeSecurityError(f"Invalid characters in hf:// URI {uri!r}.")
-    if "@" in rest:
-        raise CartridgeSecurityError(
-            f"remote_hf_passthrough does not support @revision in hf:// URI {uri!r}; "
-            "use bare hf://<owner>/<repo>."
-        )
-    parts = rest.split("/")
-    if len(parts) != 2:
-        raise CartridgeSecurityError(
-            f"Invalid hf:// repo ID {uri!r}; expected exact hf://<owner>/<repo>."
-        )
-    owner = _validate_gh_segment("HF owner", parts[0])
-    name = _validate_gh_segment("HF repo", parts[1])
-    if ".." in owner or ".." in name:
-        raise CartridgeSecurityError(f"Path traversal forbidden in hf:// repo ID {uri!r}.")
-    return f"{owner}/{name}"
-
-
 def _resolve_remote_hf_route(spec: RouteSpec) -> ResolvedCartridge:
-    """Build a deterministic `ResolvedCartridge` that passes a bare HF repo ID to a remote vLLM.
-
-    Note: `content_hash` hashes the normalized repo reference (`hf-passthrough:<owner>/<repo>`),
-    NOT immutable adapter weights. Same-URI swaps therefore report `unchanged` and do not refresh
-    modified upstream weights.
-    """
-    repo_id = _parse_hf_passthrough_repo_id(spec.uri)
-    digest = hashlib.sha256(f"hf-passthrough:{repo_id}".encode("utf-8")).hexdigest()
-    lora_name = format_lora_name(spec.name, digest)
+    """Build a deterministic `ResolvedCartridge` that passes a bare HF repo ID to a remote vLLM."""
+    repo_id, digest, lora_name = derive_hf_passthrough_identity(spec.name, spec.uri)
     return ResolvedCartridge(
         route_name=spec.name,
         lora_name=lora_name,
@@ -439,112 +315,6 @@ class _StrictGitHubRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 _GH_OPENER = urllib.request.build_opener(_StrictGitHubRedirectHandler())
-
-
-def load_proxy_config(config_path: Path | str) -> ProxyConfig:
-    """Parse a declarative `routes.yaml` file into a validated `ProxyConfig`."""
-    p = Path(config_path).resolve()
-    raw = yaml.safe_load(p.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        raise ValueError(f"Proxy config must be a YAML mapping: {p}")
-
-    base_model = str(raw.get("base_model") or "").strip()
-    if not base_model:
-        raise ValueError("Proxy config requires non-empty 'base_model'.")
-
-    raw_default_max = raw.get("max_loras_per_backend", 8)
-    if isinstance(raw_default_max, bool):
-        raise ValueError("max_loras_per_backend must be an integer >= 1, not bool.")
-    default_max = int(raw_default_max)
-    if default_max < 1:
-        raise ValueError(f"max_loras_per_backend must be >= 1, got {default_max}.")
-    raw_backends = raw.get("backends") or []
-    if not isinstance(raw_backends, list) or not raw_backends:
-        raise ValueError("Proxy config requires a non-empty 'backends' list.")
-
-    backends: list[BackendConfig] = []
-    for entry in raw_backends:
-        if isinstance(entry, str):
-            backends.append(BackendConfig(url=_validate_http_url(entry), max_loras=default_max))
-        elif isinstance(entry, dict):
-            url = _validate_http_url(str(entry.get("url") or ""))
-            api_key = str(entry.get("api_key") or "")
-            api_key_env = str(entry.get("api_key_env") or "").strip()
-            if not api_key and api_key_env:
-                api_key = os.environ.get(api_key_env, "")
-                if not api_key:
-                    logger.warning("Backend %s specifies api_key_env=%r but env var is empty/unset.", url, api_key_env)
-            raw_max = entry.get("max_loras", default_max)
-            if isinstance(raw_max, bool):
-                raise ValueError(f"Backend {url} max_loras must be an integer >= 1, not bool.")
-            max_loras = int(raw_max)
-            timeout_s = float(entry.get("timeout_s", 180.0))
-            raw_passthrough = entry.get("remote_hf_passthrough", False)
-            if not isinstance(raw_passthrough, bool):
-                raise ValueError(
-                    f"Backend {url} remote_hf_passthrough must be a bool, got {type(raw_passthrough).__name__}."
-                )
-            backends.append(
-                BackendConfig(
-                    url=url,
-                    api_key=api_key,
-                    max_loras=max_loras,
-                    timeout_s=timeout_s,
-                    remote_hf_passthrough=raw_passthrough,
-                )
-            )
-        else:
-            raise ValueError(f"Invalid backend entry in {p}: {entry!r}")
-
-    routes: dict[str, RouteSpec] = {}
-    base_dir = p.parent
-    raw_routes = raw.get("routes")
-    if raw_routes is not None and not isinstance(raw_routes, dict):
-        raise ValueError(f"Proxy config 'routes' must be a mapping in {p}.")
-    for name, spec in (raw_routes or {}).items():
-        rname = str(name).strip()
-        if rname in routes:
-            raise ValueError(f"Duplicate route name {rname!r} in {p}.")
-        if not isinstance(spec, dict):
-            raise ValueError(f"Route {rname!r} must be a mapping in {p}.")
-        local_path = str(spec.get("path") or "").strip()
-        recipe = str(spec.get("recipe") or "").strip()
-        raw_uri = spec.get("uri")
-        uri = "" if raw_uri is None else str(raw_uri)
-        if not uri.strip():
-            uri = ""
-        elif not _is_hf_uri(uri.lstrip()):
-            uri = uri.strip()
-        if local_path:
-            lp = Path(local_path)
-            if not lp.is_absolute():
-                lp = (base_dir / lp).resolve()
-            local_path = str(lp)
-        if recipe and "://" not in recipe:
-            cand = Path(recipe)
-            if not cand.is_absolute() and (base_dir / cand).exists():
-                recipe = str((base_dir / cand).resolve())
-        raw_mutable = spec.get("mutable")
-        if raw_mutable is not None and not isinstance(raw_mutable, bool):
-            raise ValueError(
-                f"Route {rname!r} mutable must be a bool in {p}, got {type(raw_mutable).__name__}."
-            )
-        routes[rname] = RouteSpec(
-            name=rname, path=local_path, recipe=recipe, uri=uri, mutable=raw_mutable
-        )
-
-    raw_enforce = raw.get("enforce_declared_routes", False)
-    if not isinstance(raw_enforce, bool):
-        raise ValueError(
-            f"enforce_declared_routes must be a bool in {p}, got {type(raw_enforce).__name__}."
-        )
-    return ProxyConfig(
-        base_model=base_model,
-        backends=tuple(backends),
-        routes=routes,
-        max_loras_per_backend=default_max,
-        enforce_declared_routes=raw_enforce,
-    )
 
 
 def validate_cartridge_dir(
@@ -1649,7 +1419,7 @@ class CartridgeProxyServer:
     ) -> ResolvedCartridge:
         """Resolve `spec`, routing `hf://` to passthrough backends without local download when enabled."""
         if self._remote_backend_indices:
-            if spec.uri and _is_hf_uri(spec.uri.lstrip()):
+            if spec.uri and is_hf_uri(spec.uri.lstrip()):
                 return _resolve_remote_hf_route(spec)
             if not self._local_backend_indices:
                 raise CartridgeSecurityError(
@@ -2222,12 +1992,7 @@ class CartridgeProxyServer:
                         if not isinstance(parsed, dict):
                             raise ValueError("Body must be a JSON object.")
                         route_name = str(parsed.get("route") or "").strip()
-                        raw_uri = parsed.get("uri")
-                        uri_val = "" if raw_uri is None else str(raw_uri)
-                        if not uri_val.strip():
-                            uri_val = ""
-                        elif not _is_hf_uri(uri_val.lstrip()):
-                            uri_val = uri_val.strip()
+                        uri_val = normalize_route_uri(parsed.get("uri"))
                         spec = RouteSpec(
                             name=route_name,
                             path=str(parsed.get("path") or "").strip(),

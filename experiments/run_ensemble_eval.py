@@ -89,7 +89,7 @@ def expected_cartridge_names(
         format_lora_name,
         safe_slug,
     )
-    from wsp_workbench.serving.proxy import _parse_hf_passthrough_repo_id
+    from wsp_workbench.serving.routes import derive_hf_passthrough_identity
 
     exact: dict[str, str] = {}
     prefixes: dict[str, str] = {}
@@ -98,9 +98,8 @@ def expected_cartridge_names(
         spec = ens.roles[name].to_route_spec(name)
         prefixes[route] = f"{safe_slug(route)}-"
         if remote_hf_passthrough and spec.uri:
-            repo_id = _parse_hf_passthrough_repo_id(spec.uri)
-            digest = hashlib.sha256(f"hf-passthrough:{repo_id}".encode("utf-8")).hexdigest()
-            exact[route] = format_lora_name(route, digest)
+            _repo_id, _digest, lora_name = derive_hf_passthrough_identity(route, spec.uri)
+            exact[route] = lora_name
         elif spec.path:
             p = Path(spec.path)
             if p.is_dir():
