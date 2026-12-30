@@ -650,6 +650,59 @@ async def test_vllm_openai_llm_fails_fast_on_budget_429() -> None:
         assert len(route.calls) == 1
 
 
+@pytest.mark.asyncio
+async def test_vllm_openai_llm_enforces_wall_clock_attempt_timeout_on_slow_drip() -> None:
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    body_prefix = b'{"choices":[{"message":{"content":"'
+    body_suffix = b'"}}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}'
+    chunks = [body_prefix, b"a", b"b", b"c", b"d", body_suffix]
+    total_len = sum(len(c) for c in chunks)
+
+    class _SlowDripHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(total_len))
+            self.end_headers()
+            try:
+                for idx, chunk in enumerate(chunks):
+                    if idx > 0:
+                        time.sleep(0.08)
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _SlowDripHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        llm = VLLMOpenAILLM(
+            model="test-model",
+            api_base=f"http://127.0.0.1:{port}/v1",
+            timeout=0.12,
+            retries=0,
+        )
+        t0 = time.monotonic()
+        with pytest.raises(TimeoutError):
+            await llm.generate("hi")
+        elapsed = time.monotonic() - t0
+        assert elapsed < 0.35
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 def test_build_agent_task_prompt_requires_live_board_post() -> None:
     from evoswarm.generators.pi_agent import build_agent_task_prompt
 

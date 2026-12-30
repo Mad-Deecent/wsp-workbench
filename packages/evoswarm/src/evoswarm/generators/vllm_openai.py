@@ -91,7 +91,7 @@ class VLLMOpenAILLM(LLMInterface):
         last_err: Exception | None = None
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             for attempt in range(self.retries + 1):
-                try:
+                async def _attempt() -> str:
                     resp = await client.post(
                         f"{self.api_base}/chat/completions",
                         headers=headers,
@@ -114,7 +114,10 @@ class VLLMOpenAILLM(LLMInterface):
                         return ""
                     content = (choices[0].get("message") or {}).get("content") or ""
                     return str(content)
-                except (httpx.HTTPError, ValueError, KeyError) as exc:
+
+                try:
+                    return await asyncio.wait_for(_attempt(), timeout=self.timeout)
+                except (httpx.HTTPError, TimeoutError, ValueError, KeyError) as exc:
                     last_err = exc
                     if attempt < self.retries:
                         logger.warning(
