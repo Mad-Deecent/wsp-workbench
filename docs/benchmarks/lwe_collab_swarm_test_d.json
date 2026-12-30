@@ -1,0 +1,808 @@
+{
+  "benchmark": "lwe_structured_recovery",
+  "catalog_sha256": "318f32b68e8a30c6bcd5867c89eb10d87a5472614401f4e6df0f55356cdc98a6",
+  "cohort_arms": [
+    {
+      "agent_count": 1,
+      "agent_turns_max": 39,
+      "agent_turns_min": 39,
+      "board_message_counts": {
+        "coord": 0
+      },
+      "by_family": {
+        "small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "small_alphabet:exact_weight_alphabet": {
+          "solved": 3,
+          "total": 13
+        },
+        "small_alphabet:uniform_mod_q": {
+          "solved": 12,
+          "total": 40
+        },
+        "sparse_small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_small_alphabet:exact_weight_alphabet": {
+          "solved": 3,
+          "total": 13
+        },
+        "sparse_small_alphabet:uniform_mod_q": {
+          "solved": 4,
+          "total": 20
+        },
+        "sparse_uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_uniform:exact_weight_alphabet": {
+          "solved": 4,
+          "total": 13
+        },
+        "sparse_uniform:uniform_mod_q": {
+          "solved": 4,
+          "total": 20
+        },
+        "uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 14
+        },
+        "uniform:exact_weight_alphabet": {
+          "solved": 8,
+          "total": 26
+        },
+        "uniform:iid_alphabet": {
+          "solved": 5,
+          "total": 20
+        }
+      },
+      "context_window": 65536,
+      "doe_run_id": "run-lwe-glimmer-30b-d18a4bac",
+      "duplicate_submissions": 4,
+      "instance_count": 200,
+      "invalid_count": 0,
+      "max_tokens": 16384,
+      "max_turns": 60,
+      "model_id": "meta-models/Muse-Glimmer-1.5-30B-NVFP4",
+      "note": "",
+      "parity_with_live_ledger": true,
+      "preserve_thinking": false,
+      "proxy_stats": {
+        "completion_tokens": 32237,
+        "drain_timeout": null,
+        "estimated_usage_requests": 0,
+        "prompt_tokens": 1385495,
+        "requests": 42,
+        "total_tokens": 1417732
+      },
+      "rejected_submissions": 0,
+      "run_id": "glimmer-solo-1",
+      "score_pct": 21.5,
+      "snippet_count": 0,
+      "snippet_fetches": 0,
+      "solved_count": 43,
+      "solves_by_agent": {
+        "researcher-1": 43
+      },
+      "solves_by_ensemble": {
+        "solo-squad": 43
+      },
+      "solves_by_role": {
+        "researcher": 43
+      },
+      "swarm_name": "lwe-solo-1",
+      "swarm_sha256": "a015420f886c1bb55f45d916f5ab845efba3e6afd76fd6b188d9617f17115310",
+      "thinking_mode": "auto",
+      "wall_clock_s": 1800,
+      "wall_elapsed_s": 1823.5
+    },
+    {
+      "agent_count": 4,
+      "agent_turns_max": 56,
+      "agent_turns_min": 18,
+      "board_message_counts": {
+        "coord": 67
+      },
+      "by_family": {
+        "small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "small_alphabet:exact_weight_alphabet": {
+          "solved": 6,
+          "total": 13
+        },
+        "small_alphabet:uniform_mod_q": {
+          "solved": 11,
+          "total": 40
+        },
+        "sparse_small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_small_alphabet:exact_weight_alphabet": {
+          "solved": 5,
+          "total": 13
+        },
+        "sparse_small_alphabet:uniform_mod_q": {
+          "solved": 6,
+          "total": 20
+        },
+        "sparse_uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_uniform:exact_weight_alphabet": {
+          "solved": 5,
+          "total": 13
+        },
+        "sparse_uniform:uniform_mod_q": {
+          "solved": 5,
+          "total": 20
+        },
+        "uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 14
+        },
+        "uniform:exact_weight_alphabet": {
+          "solved": 12,
+          "total": 26
+        },
+        "uniform:iid_alphabet": {
+          "solved": 5,
+          "total": 20
+        }
+      },
+      "context_window": 65536,
+      "doe_run_id": "run-lwe-glimmer-30b-9beafcda",
+      "duplicate_submissions": 503,
+      "instance_count": 200,
+      "invalid_count": 0,
+      "max_tokens": 16384,
+      "max_turns": 60,
+      "model_id": "meta-models/Muse-Glimmer-1.5-30B-NVFP4",
+      "note": "",
+      "parity_with_live_ledger": true,
+      "preserve_thinking": false,
+      "proxy_stats": {
+        "completion_tokens": 101368,
+        "drain_timeout": null,
+        "estimated_usage_requests": 1,
+        "prompt_tokens": 5141985,
+        "requests": 172,
+        "total_tokens": 5243353
+      },
+      "rejected_submissions": 0,
+      "run_id": "glimmer-ensemble-4",
+      "score_pct": 27.5,
+      "snippet_count": 6,
+      "snippet_fetches": 5,
+      "solved_count": 55,
+      "solves_by_agent": {
+        "analyst-1": 16,
+        "builder-1": 35,
+        "solver-1": 4
+      },
+      "solves_by_ensemble": {
+        "core-squad": 55
+      },
+      "solves_by_role": {
+        "analyst": 16,
+        "builder": 35,
+        "solver": 4
+      },
+      "swarm_name": "lwe-ensemble-4",
+      "swarm_sha256": "7233fc14ebaf2facd064c4f4fe32e46009796b4bfe0bc7d2792c833c3c0d4938",
+      "thinking_mode": "auto",
+      "wall_clock_s": 1800,
+      "wall_elapsed_s": 1840.06
+    },
+    {
+      "agent_count": 12,
+      "agent_turns_max": 61,
+      "agent_turns_min": 0,
+      "board_message_counts": {
+        "coord": 104,
+        "dense-lattice-squad": 7,
+        "small-matrix-squad": 9,
+        "sparse-squad": 6
+      },
+      "by_family": {
+        "small_alphabet:balanced_exact_weight_signed": {
+          "solved": 7,
+          "total": 7
+        },
+        "small_alphabet:exact_weight_alphabet": {
+          "solved": 13,
+          "total": 13
+        },
+        "small_alphabet:uniform_mod_q": {
+          "solved": 13,
+          "total": 40
+        },
+        "sparse_small_alphabet:balanced_exact_weight_signed": {
+          "solved": 7,
+          "total": 7
+        },
+        "sparse_small_alphabet:exact_weight_alphabet": {
+          "solved": 13,
+          "total": 13
+        },
+        "sparse_small_alphabet:uniform_mod_q": {
+          "solved": 6,
+          "total": 20
+        },
+        "sparse_uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_uniform:exact_weight_alphabet": {
+          "solved": 6,
+          "total": 13
+        },
+        "sparse_uniform:uniform_mod_q": {
+          "solved": 5,
+          "total": 20
+        },
+        "uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 14
+        },
+        "uniform:exact_weight_alphabet": {
+          "solved": 12,
+          "total": 26
+        },
+        "uniform:iid_alphabet": {
+          "solved": 4,
+          "total": 20
+        }
+      },
+      "context_window": 65536,
+      "doe_run_id": "run-lwe-glimmer-30b-13c43c99",
+      "duplicate_submissions": 201,
+      "instance_count": 200,
+      "invalid_count": 0,
+      "max_tokens": 16384,
+      "max_turns": 60,
+      "model_id": "meta-models/Muse-Glimmer-1.5-30B-NVFP4",
+      "note": "",
+      "parity_with_live_ledger": true,
+      "preserve_thinking": false,
+      "proxy_stats": {
+        "completion_tokens": 300600,
+        "drain_timeout": null,
+        "estimated_usage_requests": 1,
+        "prompt_tokens": 19037760,
+        "requests": 587,
+        "total_tokens": 19338360
+      },
+      "rejected_submissions": 0,
+      "run_id": "glimmer-swarm-12",
+      "score_pct": 43.0,
+      "snippet_count": 16,
+      "snippet_fetches": 4,
+      "solved_count": 86,
+      "solves_by_agent": {
+        "dense-lattice-analyst": 9,
+        "dense-lattice-builder": 1,
+        "dense-lattice-solver": 2,
+        "dense-lattice-verifier": 8,
+        "small-matrix-analyst": 6,
+        "small-matrix-solver": 26,
+        "small-matrix-verifier": 5,
+        "sparse-analyst": 15,
+        "sparse-builder": 7,
+        "sparse-solver": 5,
+        "sparse-verifier": 2
+      },
+      "solves_by_ensemble": {
+        "dense-lattice-squad": 20,
+        "small-matrix-squad": 37,
+        "sparse-squad": 29
+      },
+      "solves_by_role": {
+        "analyst": 30,
+        "builder": 8,
+        "solver": 33,
+        "verifier": 15
+      },
+      "swarm_name": "lwe-swarm-12",
+      "swarm_sha256": "fc82eb0feabeaaee6a3e023cf34e901fa576de6c1206b7d3ca4e235490f85629",
+      "thinking_mode": "auto",
+      "wall_clock_s": 1800,
+      "wall_elapsed_s": 1833.19
+    },
+    {
+      "agent_count": 1,
+      "agent_turns_max": 24,
+      "agent_turns_min": 24,
+      "board_message_counts": {
+        "coord": 0
+      },
+      "by_family": {
+        "small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "small_alphabet:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "small_alphabet:uniform_mod_q": {
+          "solved": 0,
+          "total": 40
+        },
+        "sparse_small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_small_alphabet:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_small_alphabet:uniform_mod_q": {
+          "solved": 0,
+          "total": 20
+        },
+        "sparse_uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_uniform:uniform_mod_q": {
+          "solved": 0,
+          "total": 20
+        },
+        "uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 14
+        },
+        "uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 26
+        },
+        "uniform:iid_alphabet": {
+          "solved": 0,
+          "total": 20
+        }
+      },
+      "context_window": 65536,
+      "doe_run_id": "run-lwe-nanbeige-3b-2378f461",
+      "duplicate_submissions": 0,
+      "instance_count": 200,
+      "invalid_count": 0,
+      "max_tokens": 16384,
+      "max_turns": 60,
+      "model_id": "Nanbeige/Nanbeige4.3-3B",
+      "note": "",
+      "parity_with_live_ledger": true,
+      "preserve_thinking": true,
+      "proxy_stats": {
+        "completion_tokens": 92713,
+        "drain_timeout": null,
+        "estimated_usage_requests": 1,
+        "prompt_tokens": 785240,
+        "requests": 27,
+        "total_tokens": 877953
+      },
+      "rejected_submissions": 0,
+      "run_id": "nanbeige-solo-1",
+      "score_pct": 0.0,
+      "snippet_count": 0,
+      "snippet_fetches": 0,
+      "solved_count": 0,
+      "solves_by_agent": {},
+      "solves_by_ensemble": {},
+      "solves_by_role": {},
+      "swarm_name": "lwe-solo-1",
+      "swarm_sha256": "a015420f886c1bb55f45d916f5ab845efba3e6afd76fd6b188d9617f17115310",
+      "thinking_mode": "true",
+      "wall_clock_s": 1800,
+      "wall_elapsed_s": 1821.53
+    },
+    {
+      "agent_count": 4,
+      "agent_turns_max": 20,
+      "agent_turns_min": 12,
+      "board_message_counts": {
+        "coord": 1
+      },
+      "by_family": {
+        "small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "small_alphabet:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "small_alphabet:uniform_mod_q": {
+          "solved": 0,
+          "total": 40
+        },
+        "sparse_small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_small_alphabet:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_small_alphabet:uniform_mod_q": {
+          "solved": 0,
+          "total": 20
+        },
+        "sparse_uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_uniform:uniform_mod_q": {
+          "solved": 0,
+          "total": 20
+        },
+        "uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 14
+        },
+        "uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 26
+        },
+        "uniform:iid_alphabet": {
+          "solved": 0,
+          "total": 20
+        }
+      },
+      "context_window": 65536,
+      "doe_run_id": "run-lwe-nanbeige-3b-96b3e02a",
+      "duplicate_submissions": 0,
+      "instance_count": 200,
+      "invalid_count": 0,
+      "max_tokens": 16384,
+      "max_turns": 60,
+      "model_id": "Nanbeige/Nanbeige4.3-3B",
+      "note": "",
+      "parity_with_live_ledger": true,
+      "preserve_thinking": true,
+      "proxy_stats": {
+        "completion_tokens": 216598,
+        "drain_timeout": null,
+        "estimated_usage_requests": 4,
+        "prompt_tokens": 2012700,
+        "requests": 69,
+        "total_tokens": 2229298
+      },
+      "rejected_submissions": 0,
+      "run_id": "nanbeige-ensemble-4",
+      "score_pct": 0.0,
+      "snippet_count": 0,
+      "snippet_fetches": 0,
+      "solved_count": 0,
+      "solves_by_agent": {},
+      "solves_by_ensemble": {},
+      "solves_by_role": {},
+      "swarm_name": "lwe-ensemble-4",
+      "swarm_sha256": "7233fc14ebaf2facd064c4f4fe32e46009796b4bfe0bc7d2792c833c3c0d4938",
+      "thinking_mode": "true",
+      "wall_clock_s": 1800,
+      "wall_elapsed_s": 1826.21
+    },
+    {
+      "agent_count": 12,
+      "agent_turns_max": 11,
+      "agent_turns_min": 5,
+      "board_message_counts": {
+        "coord": 0,
+        "dense-lattice-squad": 1,
+        "small-matrix-squad": 1,
+        "sparse-squad": 1
+      },
+      "by_family": {
+        "small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "small_alphabet:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "small_alphabet:uniform_mod_q": {
+          "solved": 0,
+          "total": 40
+        },
+        "sparse_small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_small_alphabet:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_small_alphabet:uniform_mod_q": {
+          "solved": 0,
+          "total": 20
+        },
+        "sparse_uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_uniform:uniform_mod_q": {
+          "solved": 0,
+          "total": 20
+        },
+        "uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 14
+        },
+        "uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 26
+        },
+        "uniform:iid_alphabet": {
+          "solved": 0,
+          "total": 20
+        }
+      },
+      "context_window": 65536,
+      "doe_run_id": "run-lwe-nanbeige-3b-a1396108",
+      "duplicate_submissions": 0,
+      "instance_count": 200,
+      "invalid_count": 0,
+      "max_tokens": 16384,
+      "max_turns": 60,
+      "model_id": "Nanbeige/Nanbeige4.3-3B",
+      "note": "",
+      "parity_with_live_ledger": true,
+      "preserve_thinking": true,
+      "proxy_stats": {
+        "completion_tokens": 171376,
+        "drain_timeout": 1,
+        "estimated_usage_requests": 5,
+        "prompt_tokens": 1842988,
+        "requests": 111,
+        "total_tokens": 2014364
+      },
+      "rejected_submissions": 0,
+      "run_id": "nanbeige-swarm-12",
+      "score_pct": 0.0,
+      "snippet_count": 0,
+      "snippet_fetches": 0,
+      "solved_count": 0,
+      "solves_by_agent": {},
+      "solves_by_ensemble": {},
+      "solves_by_role": {},
+      "swarm_name": "lwe-swarm-12",
+      "swarm_sha256": "fc82eb0feabeaaee6a3e023cf34e901fa576de6c1206b7d3ca4e235490f85629",
+      "thinking_mode": "true",
+      "wall_clock_s": 1800,
+      "wall_elapsed_s": 1840.61
+    }
+  ],
+  "instance_count": 200,
+  "preregistration": {
+    "config_sha256": "2aa0a4865f03cae810a951e648f17c9d5e6d49ca5022dda066cdb356a3c93ead",
+    "context_window": 65536,
+    "git_sha": "d14c2a1e17bce764a2800596defd9936132e618e",
+    "max_tokens": 16384,
+    "max_turns": 60,
+    "output_budget": 131072,
+    "preserve_thinking": true,
+    "prompt_only_no_cartridges": true,
+    "sandbox_toolchain": "Python + NumPy + SciPy (no gcc/fplll)",
+    "thinking_mode": "true",
+    "wall_clock_s": 1800
+  },
+  "question_id": "Q5",
+  "schema": "wsp-benchmark-summary/v1",
+  "separate_pilots": [
+    {
+      "agent_count": 4,
+      "agent_turns_max": 28,
+      "agent_turns_min": 10,
+      "board_message_counts": {
+        "coord": 38
+      },
+      "by_family": {
+        "small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "small_alphabet:exact_weight_alphabet": {
+          "solved": 4,
+          "total": 13
+        },
+        "small_alphabet:uniform_mod_q": {
+          "solved": 9,
+          "total": 40
+        },
+        "sparse_small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_small_alphabet:exact_weight_alphabet": {
+          "solved": 4,
+          "total": 13
+        },
+        "sparse_small_alphabet:uniform_mod_q": {
+          "solved": 4,
+          "total": 20
+        },
+        "sparse_uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_uniform:uniform_mod_q": {
+          "solved": 4,
+          "total": 20
+        },
+        "uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 14
+        },
+        "uniform:exact_weight_alphabet": {
+          "solved": 2,
+          "total": 26
+        },
+        "uniform:iid_alphabet": {
+          "solved": 4,
+          "total": 20
+        }
+      },
+      "context_window": 65536,
+      "doe_run_id": null,
+      "duplicate_submissions": 16,
+      "instance_count": 200,
+      "invalid_count": 0,
+      "max_tokens": 16384,
+      "max_turns": 40,
+      "model_id": "meta-models/Muse-Glimmer-1.5-30B-NVFP4",
+      "note": "10-min feasibility pilot (excluded from preregistered 30-min cohort).",
+      "parity_with_live_ledger": true,
+      "preserve_thinking": false,
+      "proxy_stats": {
+        "completion_tokens": 62202,
+        "drain_timeout": null,
+        "estimated_usage_requests": 2,
+        "prompt_tokens": 1675391,
+        "requests": 75,
+        "total_tokens": 1737593
+      },
+      "rejected_submissions": 0,
+      "run_id": "pilot-glimmer-ens4-v2",
+      "score_pct": 15.5,
+      "snippet_count": 2,
+      "snippet_fetches": 2,
+      "solved_count": 31,
+      "solves_by_agent": {
+        "analyst-1": 23,
+        "builder-1": 5,
+        "solver-1": 3
+      },
+      "solves_by_ensemble": {
+        "core-squad": 31
+      },
+      "solves_by_role": {
+        "analyst": 23,
+        "builder": 5,
+        "solver": 3
+      },
+      "swarm_name": "lwe-ensemble-4",
+      "swarm_sha256": "7233fc14ebaf2facd064c4f4fe32e46009796b4bfe0bc7d2792c833c3c0d4938",
+      "thinking_mode": "auto",
+      "wall_clock_s": 600,
+      "wall_elapsed_s": 622.08
+    },
+    {
+      "agent_count": 4,
+      "agent_turns_max": 6,
+      "agent_turns_min": 0,
+      "board_message_counts": {
+        "coord": 0
+      },
+      "by_family": {
+        "small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "small_alphabet:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "small_alphabet:uniform_mod_q": {
+          "solved": 0,
+          "total": 40
+        },
+        "sparse_small_alphabet:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_small_alphabet:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_small_alphabet:uniform_mod_q": {
+          "solved": 0,
+          "total": 20
+        },
+        "sparse_uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 7
+        },
+        "sparse_uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 13
+        },
+        "sparse_uniform:uniform_mod_q": {
+          "solved": 0,
+          "total": 20
+        },
+        "uniform:balanced_exact_weight_signed": {
+          "solved": 0,
+          "total": 14
+        },
+        "uniform:exact_weight_alphabet": {
+          "solved": 0,
+          "total": 26
+        },
+        "uniform:iid_alphabet": {
+          "solved": 0,
+          "total": 20
+        }
+      },
+      "context_window": 32768,
+      "doe_run_id": null,
+      "duplicate_submissions": 0,
+      "instance_count": 200,
+      "invalid_count": 0,
+      "max_tokens": 16384,
+      "max_turns": 30,
+      "model_id": "Nanbeige/Nanbeige4.3-3B",
+      "note": "5-min feasibility pilot (excluded from preregistered 30-min cohort).",
+      "parity_with_live_ledger": true,
+      "preserve_thinking": true,
+      "proxy_stats": {
+        "completion_tokens": 23896,
+        "drain_timeout": null,
+        "estimated_usage_requests": 0,
+        "prompt_tokens": 329212,
+        "requests": 24,
+        "total_tokens": 353108
+      },
+      "rejected_submissions": 0,
+      "run_id": "pilot-nanbeige-ens4",
+      "score_pct": 0.0,
+      "snippet_count": 0,
+      "snippet_fetches": 0,
+      "solved_count": 0,
+      "solves_by_agent": {},
+      "solves_by_ensemble": {},
+      "solves_by_role": {},
+      "swarm_name": "lwe-ensemble-4",
+      "swarm_sha256": "7233fc14ebaf2facd064c4f4fe32e46009796b4bfe0bc7d2792c833c3c0d4938",
+      "thinking_mode": "true",
+      "wall_clock_s": 600,
+      "wall_elapsed_s": 307.99
+    }
+  ],
+  "source_suite": "FrontierCS-2",
+  "test_id": "Test D",
+  "verifier_ref": "FrontierCS-2/tasks/lwe_structured_recovery/judge/evaluator.py"
+}

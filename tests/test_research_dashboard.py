@@ -357,13 +357,37 @@ def test_compiler_determinism_byte_for_byte(tmp_path: Path) -> None:
     assert b1 == b2
 
 
+def _make_queued_placeholder_repo(tmp_path: Path) -> Path:
+    """Copy repo docs into a temp tree with exp-lwe-nanbeige-3b-swarm12 reset to queued."""
+    import shutil
+
+    repo_copy = tmp_path / "repo_queued"
+    shutil.copytree(REPO_ROOT / "docs", repo_copy / "docs")
+    shutil.copy2(REPO_ROOT / "CHARTER.md", repo_copy / "CHARTER.md")
+    lineage_path = repo_copy / "docs" / "research" / "lineage.json"
+    doc = json.loads(lineage_path.read_text(encoding="utf-8"))
+    for node in doc["nodes"]:
+        if node["id"] == "exp-lwe-nanbeige-3b-swarm12":
+            node["status"] = "queued"
+            node["doe_run_id"] = None
+            node["proposal_match"] = {
+                "track": "lwe-nanbeige-3b",
+                "benchmark": "lwe_structured_recovery",
+                "design_type": "ablation",
+                "dials_match": {"agent_count": 12},
+            }
+    lineage_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return repo_copy
+
+
 @pytest.mark.parametrize("version", ["v3", "v4"])
 def test_readonly_doe_ledger_v3_and_v4_ingestion(tmp_path: Path, version: str) -> None:
     db = _create_fixture_db(tmp_path / f"experiments_{version}.sqlite", version=version)
+    repo_copy = _make_queued_placeholder_repo(tmp_path)
     before_sha = hashlib.sha256(db.read_bytes()).hexdigest()
 
     snap = compile_snapshot(
-        repo_root=REPO_ROOT,
+        repo_root=repo_copy,
         doe_ledger_path=db,
         generated_at="2026-12-30T19:15:00Z",
     )
@@ -749,8 +773,9 @@ def test_placeholder_reconciles_to_completed_and_prevents_false_idle_alert(tmp_p
         encoding="utf-8",
     )
 
+    repo_copy = _make_queued_placeholder_repo(tmp_path)
     snap = compile_snapshot(
-        repo_root=REPO_ROOT,
+        repo_root=repo_copy,
         doe_ledger_path=db,
         telemetry_path=tel_available_no_jobs,
         generated_at="2026-12-30T19:35:00Z",
