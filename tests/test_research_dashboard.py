@@ -495,6 +495,7 @@ def test_all_seven_exception_detectors_and_reserved_idle_rule() -> None:
                 "status": "open",
                 "severity": "warning",
                 "summary": "Waiting on human choice.",
+                "options": ["Option A: Run Track X", "Option B: Pause Track X"],
                 "recommended_action": "Choose option A.",
             }
         ],
@@ -600,6 +601,8 @@ def test_all_seven_exception_detectors_and_reserved_idle_rule() -> None:
         "undocumented_repeat",
     }
     assert merged["snapshot_sha256"] == canonical_payload_sha256(merged)
+    human_exc = next(e for e in merged["exceptions"] if e["type"] == "human_decision_required")
+    assert human_exc["options"] == ["Option A: Run Track X", "Option B: Pause Track X"]
 
 
 def test_zero_material_change_accounting(tmp_path: Path) -> None:
