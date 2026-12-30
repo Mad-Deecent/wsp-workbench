@@ -122,6 +122,7 @@ def verify_trace_model_ids(
     expected_exact_cartridges: dict[str, str] | None = None,
     expected_cartridge_prefixes: dict[str, str] | None = None,
     mutable_routes: set[str] | None = None,
+    authorized_cartridges: dict[str, set[str]] | None = None,
     manage_proxy: bool = False,
     proxy_requests: int = 0,
     run_id: str = "",
@@ -211,8 +212,17 @@ def verify_trace_model_ids(
                         f"Ensemble route {route!r} served missing/base cartridge {cart!r}."
                     )
                     continue
-                if route in exact_map and route not in set(mutable_routes or ()):
-                    if cart != exact_map[route]:
+                if route in exact_map:
+                    if route in set(mutable_routes or ()):
+                        allowed_for_route = {exact_map[route]} | set(
+                            (authorized_cartridges or {}).get(route, ())
+                        )
+                        if cart not in allowed_for_route:
+                            failures.append(
+                                f"Mutable route {route!r} served unauthorized cartridge {cart!r} "
+                                f"(allowed={sorted(allowed_for_route)})."
+                            )
+                    elif cart != exact_map[route]:
                         failures.append(
                             f"Ensemble route {route!r} served cartridge {cart!r} "
                             f"instead of expected {exact_map[route]!r}."
@@ -424,6 +434,11 @@ def run_ensemble_eval(
             raise ValueError(f"adaptation_arm={adaptation_arm!r} requires ensemble_path.")
         if not manage_proxy:
             raise ValueError(f"adaptation_arm={adaptation_arm!r} requires manage_proxy=True.")
+        raise NotImplementedError(
+            f"Online adaptation execution for adaptation_arm={adaptation_arm!r} is not yet "
+            "wired into run_ensemble_eval; use adaptation_arm='static' until the steward "
+            "execution loop and authorized swap-transition ledger land."
+        )
 
     if has_ensemble:
         if prompt_template_ensemble is not None:

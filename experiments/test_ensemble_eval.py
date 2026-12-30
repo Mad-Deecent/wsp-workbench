@@ -861,9 +861,9 @@ def test_adaptation_arm_prereg_and_mutable_vs_frozen_trace_checks(tmp_path: Path
         (json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding", "wsp.run_id": "ra"}) + "\n") * 2,
         encoding="utf-8",
     )
-    # Mutable role swapping between two valid cartridges PASSES when mutable_routes={"role/coding"}
+    # Mutable role swapping between initial + authorized cartridge PASSES when listed in authorized_cartridges
     cp_path.write_text(
-        json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": "role-coding-11111111"})
+        json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": exact["role/coding"]})
         + "\n"
         + json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": "role-coding-22222222"})
         + "\n",
@@ -877,11 +877,35 @@ def test_adaptation_arm_prereg_and_mutable_vs_frozen_trace_checks(tmp_path: Path
         expected_exact_cartridges=exact,
         expected_cartridge_prefixes=prefixes,
         mutable_routes={"role/coding"},
+        authorized_cartridges={"role/coding": {"role-coding-22222222"}},
         manage_proxy=True,
         proxy_requests=2,
         run_id="ra",
     )
     assert ok_mut["passed"] is True
+
+    # Mutable role serving an UNEXPECTED unauthorized cartridge without swap evidence MUST fail closed!
+    cp_path.write_text(
+        json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": "role-coding-deadbeef"})
+        + "\n"
+        + json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": "role-coding-deadbeef"})
+        + "\n",
+        encoding="utf-8",
+    )
+    bad_unauth = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/orch", "role/coding"},
+        expected_exact_cartridges=exact,
+        expected_cartridge_prefixes=prefixes,
+        mutable_routes={"role/coding"},
+        manage_proxy=True,
+        proxy_requests=2,
+        run_id="ra",
+    )
+    assert bad_unauth["passed"] is False
+    assert any("unauthorized cartridge" in f for f in bad_unauth["failures"])
 
     # Frozen role swapping MUST still fail closed even when another role is mutable!
     ev_f = tmp_path / "events_f.jsonl"
@@ -911,7 +935,7 @@ def test_adaptation_arm_prereg_and_mutable_vs_frozen_trace_checks(tmp_path: Path
     assert bad_frozen["passed"] is False
     assert any("multiple distinct cartridges" in f for f in bad_frozen["failures"])
 
-    # Invalid adaptation_arm combinations fail closed
+    # Invalid/unwired adaptation_arm combinations fail closed
     ens_path = tmp_path / "ens_adapt.yaml"
     save_ensemble(ens, ens_path)
     prog = tmp_path / "p.py"
@@ -937,6 +961,18 @@ def test_adaptation_arm_prereg_and_mutable_vs_frozen_trace_checks(tmp_path: Path
             initial_program=prog,
             evaluator=ev,
             out_dir=tmp_path / "bad_adapt_2",
+            model_revision="main",
+            image_digest="sha256:x",
+            allow_dirty=True,
+        )
+    with pytest.raises(NotImplementedError, match="not yet wired"):
+        ree.run_ensemble_eval(
+            ensemble_path=ens_path,
+            adaptation_arm="guided",
+            manage_proxy=True,
+            initial_program=prog,
+            evaluator=ev,
+            out_dir=tmp_path / "bad_adapt_3",
             model_revision="main",
             image_digest="sha256:x",
             allow_dirty=True,

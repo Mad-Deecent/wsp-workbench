@@ -1481,9 +1481,60 @@ def test_live_steward_from_ensemble_policies_and_canary_gate_fields(tmp_path: Pa
             canary_fn=dummy_canary,
         )
 
-    # Verify every CanaryGateSpec field actually gates promotion + suite_ref recorded.
+    # Incompatible incumbent weight or global_alpha outside declared bounds MUST fail closed.
+    bad_weight_ens = ens.model_copy(
+        update={
+            "roles": {
+                **ens.roles,
+                "coding": ens.roles["coding"].model_copy(
+                    update={
+                        "adaptation": RoleAdaptationSpec(
+                            mode="mutable",
+                            level_a=LevelABoundsSpec(
+                                enabled=True, weight_min=0.0, weight_max=0.5, max_weight_step=0.1
+                            ),
+                            canary=CanaryGateSpec(suite_ref="s-bad-w"),
+                        )
+                    }
+                ),
+            }
+        }
+    )
+    with pytest.raises(ValueError, match="outside mutation bounds"):
+        LiveRecipeSteward.from_ensemble(
+            bad_weight_ens, "coding", proxy_admin_url="http://127.0.0.1:9",
+            report_dir=tmp_path / "r_bad_w", canary_fn=dummy_canary, base_recipe=base_recipe,
+        )
+    bad_alpha_ens = ens.model_copy(
+        update={
+            "roles": {
+                **ens.roles,
+                "coding": ens.roles["coding"].model_copy(
+                    update={
+                        "adaptation": RoleAdaptationSpec(
+                            mode="mutable",
+                            level_a=LevelABoundsSpec(
+                                enabled=True, alpha_min=0.1, alpha_max=0.5, max_alpha_step=0.1
+                            ),
+                            canary=CanaryGateSpec(suite_ref="s-bad-a"),
+                        )
+                    }
+                ),
+            }
+        }
+    )
+    with pytest.raises(ValueError, match="global_alpha"):
+        LiveRecipeSteward.from_ensemble(
+            bad_alpha_ens, "coding", proxy_admin_url="http://127.0.0.1:9",
+            report_dir=tmp_path / "r_bad_a", canary_fn=dummy_canary, base_recipe=base_recipe,
+        )
+
+    # Verify every CanaryGateSpec field actually gates promotion (incl. missing/malformed truncation) + suite_ref recorded.
     cand_dir = _make_dummy_cartridge(tmp_path / "cand_cart", marker="v2")
     outcomes: list[CanaryResult] = [
+        CanaryResult(0.5, 0.8, True, details={"pass_rate": 0.9, "abstention_rate": 0.8}),  # missing truncations
+        CanaryResult(0.5, 0.8, True, details={"truncations": 0.9, "pass_rate": 0.9, "abstention_rate": 0.8}),  # float
+        CanaryResult(0.5, 0.8, True, details={"truncations": float("nan"), "pass_rate": 0.9, "abstention_rate": 0.8}),  # NaN
         CanaryResult(0.5, 0.8, True, details={"truncations": 2, "pass_rate": 0.9, "abstention_rate": 0.8}),
         CanaryResult(0.5, 0.8, True, details={"truncations": 0, "pass_rate": 0.6, "abstention_rate": 0.8}),
         CanaryResult(0.5, 0.8, True, details={"truncations": 0, "pass_rate": 0.9, "abstention_rate": 0.2}),
@@ -1520,18 +1571,18 @@ def test_live_steward_from_ensemble_policies_and_canary_gate_fields(tmp_path: Pa
     assert steward.bounds.max_weight_step == 0.1
     assert steward.bounds.weight_max == 1.5
 
-    d1 = steward.step({"metrics": ["score_delta"]})
-    d2 = steward.step({"metrics": ["score_delta"]})
-    d3 = steward.step({"metrics": ["score_delta"]})
-    d4 = steward.step({"metrics": ["score_delta"]})
-    d5 = steward.step({"metrics": ["score_delta"]})
-
-    assert (d1.decision, d1.reason) == ("rejected", "canary_truncation_limit_exceeded")
-    assert (d2.decision, d2.reason) == ("rejected", "canary_pass_rate_below_minimum")
-    assert (d3.decision, d3.reason) == ("rejected", "canary_abstention_rate_below_minimum")
-    assert (d4.decision, d4.reason) == ("rejected", "canary_did_not_beat_baseline")
-    assert (d5.decision, d5.reason) == ("accepted", "canary_passed")
-    assert d5.canary["suite_ref"] == "suite-coding-v1"
+    ds = [steward.step({"metrics": ["score_delta"]}) for _ in range(8)]
+    assert [(d.decision, d.reason) for d in ds] == [
+        ("rejected", "canary_truncation_evidence_missing"),
+        ("rejected", "canary_truncation_evidence_invalid"),
+        ("rejected", "canary_truncation_evidence_invalid"),
+        ("rejected", "canary_truncation_limit_exceeded"),
+        ("rejected", "canary_pass_rate_below_minimum"),
+        ("rejected", "canary_abstention_rate_below_minimum"),
+        ("rejected", "canary_did_not_beat_baseline"),
+        ("accepted", "canary_passed"),
+    ]
+    assert ds[-1].canary["suite_ref"] == "suite-coding-v1"
     assert len(swaps) == 1
     assert swaps[0][0] == "role/coding"
     assert steward.current_recipe.donors[0].weight == pytest.approx(0.9)  # clamped from 1.9 -> 0.8 + 0.1

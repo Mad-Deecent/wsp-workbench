@@ -879,6 +879,19 @@ class LiveRecipeSteward:
         self.board_client = board_client
         self.bounds = mutation_bounds or MutationBounds()
         self.canary_gate = canary_gate
+        # Fail closed if incumbent recipe parameters already sit outside declared bounds,
+        # otherwise clamping could jump more than max_*_step in a single update.
+        if not (self.bounds.alpha_min <= float(base_recipe.global_alpha) <= self.bounds.alpha_max):
+            raise ValueError(
+                f"Incumbent global_alpha ({base_recipe.global_alpha}) is outside "
+                f"mutation bounds [{self.bounds.alpha_min}, {self.bounds.alpha_max}]."
+            )
+        for donor in base_recipe.donors:
+            if not (self.bounds.weight_min <= float(donor.weight) <= self.bounds.weight_max):
+                raise ValueError(
+                    f"Incumbent donor {donor.name!r} weight ({donor.weight}) is outside "
+                    f"mutation bounds [{self.bounds.weight_min}, {self.bounds.weight_max}]."
+                )
         self.version = 1
         self.suspended = False
         self.suspension_reason = ""
@@ -963,14 +976,18 @@ class LiveRecipeSteward:
         gate = self.canary_gate
         details = canary.details if isinstance(canary.details, dict) else {}
         if gate is not None:
-            if "truncations" in details:
-                trunc = details["truncations"]
-                if isinstance(trunc, bool) or not isinstance(trunc, (int, float)) or int(trunc) > gate.max_truncations:
-                    return False, "canary_truncation_limit_exceeded"
-            elif gate.max_truncations >= 0 and details.get("candidate_truncations") is not None:
-                trunc = details["candidate_truncations"]
-                if isinstance(trunc, bool) or not isinstance(trunc, (int, float)) or int(trunc) > gate.max_truncations:
-                    return False, "canary_truncation_limit_exceeded"
+            has_trunc = "truncations" in details or "candidate_truncations" in details
+            if not has_trunc:
+                return False, "canary_truncation_evidence_missing"
+            trunc = (
+                details["truncations"]
+                if "truncations" in details
+                else details["candidate_truncations"]
+            )
+            if isinstance(trunc, bool) or not isinstance(trunc, int) or trunc < 0:
+                return False, "canary_truncation_evidence_invalid"
+            if trunc > gate.max_truncations:
+                return False, "canary_truncation_limit_exceeded"
             if gate.min_pass_rate > 0.0:
                 pr = details.get("pass_rate", details.get("candidate_pass_rate"))
                 if not _is_finite_real(pr) or float(pr) < gate.min_pass_rate:
