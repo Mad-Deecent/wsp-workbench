@@ -37,7 +37,7 @@ Per [ADR-0002](adr/0002-separate-proxy-trust-boundaries.md) and [ADR-0005](adr/0
 - **Sandbox Auth Proxy (`src/wsp_workbench/evolution/auth_proxy.py`, `HostLLMProxy`):**
   - Sits directly between sandboxed agents and upstream LLM endpoints.
   - Agents receive `apiKey: EMPTY`; `HostLLMProxy` injects `Authorization: Bearer <key>` strictly on the host side.
-  - Enforces optional hard token allowances (`max_tokens_budget`) using pre-request reservation and reconciles usage before completing each response (including streaming SSE responses and error paths).
+  - Enforces optional token-budget admission control (`max_tokens_budget`) by estimating prompt tokens (~3 chars/token), reserving estimated prompt plus clamped completion tokens (`_reserve_tokens`), and reconciling actual reported usage afterward before completing each response (including streaming SSE responses and error paths). Because admission uses an estimate, undercounting real prompt tokens can slightly overshoot `max_tokens_budget` rather than providing a strict mathematical ceiling.
   - Never exposes LoRA swap or admin endpoints.
 
 - **Cartridge Proxy (`src/wsp_workbench/serving/proxy.py`, `CartridgeProxyServer` via `wsp serve proxy`):**
@@ -50,14 +50,16 @@ Per [ADR-0002](adr/0002-separate-proxy-trust-boundaries.md) and [ADR-0005](adr/0
 
 ## Why Agents Cannot Modify or Game Their Own Tests
 
-Candidate generation and candidate grading are strictly decoupled in `src/wsp_workbench/evolution/evaluators/sandboxed.py`:
+When you run with an isolating evaluator backend (`--eval-sandbox docker` or `substrate`, or `--sandbox docker` / `substrate` with default `--eval-sandbox auto`), candidate generation and candidate grading are decoupled in `src/wsp_workbench/evolution/evaluators/sandboxed.py`:
 
-1. **Candidate execution never owns the host evaluator:** Every evaluation copies the host's pristine `evaluator.py`, the candidate file, and a minimal `_runner.py` into a fresh isolated environment. Nothing the agent wrote in its working directory can overwrite the host evaluator script or mutate test fixtures between iterations.
-2. **Fresh isolated subprocess (`python -I -B`):** Candidates are evaluated inside a clean temporary directory in isolated Python mode (`-I`, ignoring user site/environment paths and preventing script-dir shadowing) with bytecode disabled (`-B`), rather than imported into the host runner process where `sys.modules` caching could mask failures.
-3. **Ephemeral sandbox backends:**
-   - **`docker` (recommended for untrusted code):** Launches a fresh ephemeral `DockerSandbox` per candidate with `--rm`, `--network none` (zero egress), `--memory 2g`, `--cpus 2`, and a strict timeout, parses structured output (`EVOSWARM_EVAL:` payload), and stops/removes the container in a `finally:` block.
+> **Important default:** `wsp evolve` defaults to `--sandbox local --eval-sandbox auto`, which resolves to evaluator backend `none` (`resolve_eval_sandbox` in `src/wsp_workbench/evolution/runner.py`). Always pass `--sandbox docker` (or `--eval-sandbox docker` / `substrate`) for untrusted candidates.
+
+1. **Candidate execution never owns the host evaluator:** On `docker` and `substrate` backends, every evaluation copies the host's pristine `evaluator.py`, the candidate file, and a minimal `_runner.py` into a fresh isolated environment. Nothing the agent wrote in its working directory can overwrite the host's evaluator script or mutate host test fixtures between iterations.
+2. **Fresh isolated subprocess (`python -I -B`):** Candidates are evaluated in isolated Python mode (`-I`, ignoring user site/environment paths and preventing script-dir shadowing) with bytecode disabled (`-B`), rather than imported into the host runner process where `sys.modules` caching could mask failures.
+3. **Backend-specific guarantees:**
+   - **`docker` (recommended for untrusted code):** Launches a fresh ephemeral `DockerSandbox` per candidate with `--rm`, `--network none` (zero egress), `--memory 2g`, `--cpus 2`, and a strict timeout, parses structured output (`EVOSWARM_EVAL:` payload), and stops/removes the container in a `finally:` block. Note that while the **host** `evaluator.py` is untouched, the **per-run container copy** at `/workspace/evaluator.py` is writable during that single candidate's execution (it is not mounted read-only).
    - **`substrate` (cluster sandbox backend):** Dispatches the evaluator and candidate into an isolated cluster actor using a fresh temporary directory and an inner `python -I -B` subprocess timeout.
-   - **`local` (trusted code only):** Provides **no filesystem or network isolation**. Reserve `local` strictly for trusted code and local development; never use it for untrusted candidate execution.
+   - **`local` / `eval_sandbox=none` (trusted code only):** Provides **no filesystem or network isolation**. Reserve strictly for trusted code and local development; never use for untrusted candidate execution.
 
 ### What Isolation Does — and Does Not — Guarantee
 

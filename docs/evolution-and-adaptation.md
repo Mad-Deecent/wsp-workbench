@@ -13,10 +13,10 @@ flowchart TB
         Eval -->|"metrics + validity"| Archive
     end
 
-    subgraph Loop2["Loop 2: Online Level A Adaptation (LiveRecipeSteward)"]
-        Tele["Proxy Telemetry\n(events.jsonl / OTLP)"] --> Detect["DriftDetector (Page-Hinkley)\n+ optional GMMOutlierDetector"]
+    subgraph Loop2["Loop 2: Online Level A Adaptation (Caller-Wired LiveRecipeSteward)"]
+        Tele["JSONL Event Stream\n(proxy + enriched eval fields)"] --> Detect["DriftDetector (Page-Hinkley)\n+ optional GMMOutlierDetector"]
         Detect --> Propose["Bounded Level A Mutation\n(over cached Donor Bases)"]
-        Propose --> Canary["Isolated Canary Gate"]
+        Propose --> Canary["Caller-Supplied\nCanary Gate"]
         Canary -->|"pass"| Swap["Serialized /admin/swap\n(mutable roles only)"]
         Canary -->|"fail"| Rollback["Keep Previous Cartridge"]
     end
@@ -30,7 +30,7 @@ flowchart TB
 The current evolutionary runner (`src/wsp_workbench/evolution/runner.py`) integrates OpenEvolve behind a replaceable seam ([`CHARTER.md`](../CHARTER.md)). On each iteration:
 
 1. The controller selects a parent program from its archive (island/MAP-Elites population) and requests a candidate patch or rewrite through `HostLLMProxy` (and optionally `CartridgeProxyServer`).
-2. Each candidate is scored inside an isolated **Evaluator** boundary (see [`security-and-isolation.md`](security-and-isolation.md)).
+2. Each candidate is scored by the configured **Evaluator** backend (`docker` or `substrate` for isolated execution; default CLI `--sandbox local --eval-sandbox auto` resolves to `none` — see [`security-and-isolation.md`](security-and-isolation.md)).
 3. Valid scored candidates are inserted back into the archive, and periodic archive checkpoints are written to `checkpoints/checkpoint_*`.
 
 ### Reporting Completion Validity Independently of Score
@@ -47,14 +47,14 @@ Under a fixed token budget, a model or Cartridge can fail to produce executable 
 
 ## Loop 2: Online Weight-Space Adaptation (`LiveRecipeSteward`)
 
-When a role in an **Ensemble** is marked mutable (while anchor roles remain frozen), `src/wsp_workbench/serving/steward.py` runs a bounded control loop against proxy telemetry:
+Marking a role mutable in an **Ensemble** does **not** automatically start online adaptation during `wsp evolve`. Callers must explicitly instantiate and wire `LiveRecipeSteward` (including a caller-supplied canary evaluator), construct a `TelemetryWatcher` (optionally enabling `GMMOutlierDetector`), and poll a JSONL file via `poll_jsonl(path)` (OTLP export is a separate observability sink and is not ingested by `TelemetryWatcher`):
 
-1. **Observe (`TurnObservation`):** `TelemetryWatcher` tails structured events from the Cartridge Proxy (`events.jsonl` / OTLP), normalizing completion tokens, latency, truncations, `score_delta`, `diff_novelty`, finish reasons, and error classes.
+1. **Observe (`TurnObservation`):** `TelemetryWatcher.poll_jsonl()` tails JSONL records matching `route_name` (ignoring `wsp.admin.swap` events and other routes). Proxy inference records carry token counts, latency, finish reasons/truncations, and error classes; `score_delta` and `diff_novelty` originate in **evaluator telemetry** (`evoswarm.eval.candidate` spans in `src/wsp_workbench/evolution/evaluators/sandboxed.py`), not in `CartridgeProxyServer` request events. Any missing field defaults to `0.0` in `TurnObservation.from_event()`, so callers must enrich/join observations with evaluator features before relying on four-feature detection.
 2. **Detect:**
    - `DriftDetector` runs Page-Hinkley change-point detection across monitored turn metrics.
    - `GMMOutlierDetector` (optional `[drift]` extra, pure NumPy) fits a diagonal-covariance 2–3 component 4D Gaussian Mixture Model via EM to flag anomalous turns.
 3. **Propose (Level A Mutation):** Proposes bounded zero-gradient adjustments (`MutationBounds`) to **Recipe** weights, layer ramps, or module multipliers over already-cached **Donor Bases**. (**Level B Distillation**, which uses gradients or trajectory-derived updates, is reserved for regimes Level A cannot express.)
-4. **Verify (`Canary Gate`):** Evaluates the newly compiled candidate **Cartridge** on a fixed isolated canary check before any swap touches live traffic.
+4. **Verify (`Canary Gate`):** Calls the caller-supplied canary evaluation for the newly compiled candidate **Cartridge** before any swap touches live traffic.
 5. **Promote or roll back:** Only candidates that pass the **Canary Gate** are promoted via serialized `/admin/swap` calls on the Cartridge Proxy admin listener. Failed candidates are discarded and the previous verified Cartridge stays active. Frozen roles always reject swaps (`RouteFrozenError`).
 
 ## Evaluation & Falsification Discipline
