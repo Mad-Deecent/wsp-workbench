@@ -1,61 +1,36 @@
 # Codebase Architecture Audit (`wsp-workbench`)
 
-This audit applies the `codebase-design` vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and `DEEPENING.md` dependency categories to the highest-churn areas of `wsp-workbench` after Wave 1 consolidation. Scope follows recent commit history and line-count concentration; no bulk rewrites are proposed or performed in this PR.
+This audit tracks deepening work using the `codebase-design` vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and `DEEPENING.md` dependency categories.
 
-## Hot Spots Reviewed
+## Landed Deepenings
 
-| Path | Lines | Recent Churn / Role |
-| --- | ---: | --- |
-| `packages/wsp-evolve/src/wsp_evolve/proxy.py` | 2,309 | Cartridge Proxy: config, security validation, resolution, slot pool, HTTP serving |
-| `experiments/py_opt_harness.py` | 1,562 | Python optimization driver, prompts, archive, board alerts, mutation proposer |
-| `packages/wsp-evolve/src/wsp_evolve/live_steward.py` | 1,467 | Drift/GMM detectors, board client, mutation bounds, canary gate, steward loop |
-| `experiments/py_canary_bank.py` | 1,321 | Python Canary Gate task bank and substrate grading |
-| `experiments/m3_harness.py` | 1,029 | C99 optimization driver, `BudgetLedger`, OpenAI client, atomic JSONL helpers |
-| `experiments/run_placebo_replication.py` | 931 | Paired B vs. Placebo harness importing 22 symbols from `py_opt_harness.py` |
-| `packages/evoswarm/src/evoswarm/evaluators/binary_fuse.py` | 867 | Remote `binary-fuse-eval-v1` actor lifecycle + scoring |
-| `packages/evoswarm/src/evoswarm/telemetry.py` | 779 | OTLP/HTTP JSON exporter + W3C `traceparent` + JSONL mirror |
-| `packages/evoswarm/src/evoswarm/evolve_bridge.py` | 606 | OpenEvolve integration, sandbox resolution, telemetry wrapper |
-| `packages/evoswarm/src/evoswarm/proxy.py` | 608 | Sandbox Auth Proxy (`HostLLMProxy`) |
-| `packages/wsp-evolve/src/wsp_evolve/telemetry.py` | 486 | Parallel OTLP/HTTP JSON exporter + W3C `traceparent` + JSONL mirror |
-| `packages/evoswarm/src/evoswarm/sandboxes/substrate.py` | 424 | `kubectl-ate` actor lifecycle, egress policy, cleanup sweeper |
+### 1. Cross-Proxy Telemetry Encoding Discrepancy (`#4`) — **Landed (Shared Fixtures); 3rd Package Deferred**
+- **Files:** `packages/wsp-evolve/src/wsp_evolve/telemetry.py`, `packages/evoswarm/src/evoswarm/telemetry.py`, `tests/integration/test_telemetry_contract.py`.
+- **Resolution:** Aligned OTLP `arrayValue` and JSONL list/nested-null parity across both proxies with shared contract fixtures and an in-process HTTP collector round-trip.
+- **Deferred:** Keep a third shared stdlib package (`wsp-telemetry`) speculative until ongoing maintenance cost earns another distributable artifact.
 
----
+### 2. Cartridge Identity, Donor-Basis Lookup, Admin Swap Seam & Live Steward (`#6`, `#9`) — **Landed; Internals Deferred**
+- **Files:** `packages/wsp-evolve/src/wsp_evolve/cartridge_id.py`, `packages/wsp-evolve/src/wsp_evolve/core.py`, `packages/wsp-evolve/src/wsp_evolve/admin_client.py`, `packages/wsp-evolve/src/wsp_evolve/cli.py`, `packages/wsp-evolve/src/wsp_evolve/proxy.py`, `packages/wsp-evolve/src/wsp_evolve/live_steward.py`.
+- **Resolution:**
+  - `#6`: Extracted canonical `wsp_evolve.cartridge_id` and removed `live_steward.py`'s private imports from `proxy.py`.
+  - `#9`: Added `wsp_evolve.core.resolve_donor_bases` (fixing `cli.py`'s unchecked glob decoy bug), stdlib-only `wsp_evolve.admin_client` (`CartridgeAdminClient`, `HttpCartridgeAdminClient`, `InMemoryCartridgeAdminClient`, `validate_swap_response`) with pre-dispatch identity checks and consistent route normalization, wired `LiveRecipeSteward(admin_client=...)` validating both `swap_fn` and injected clients, and collapsed `step()`'s 9 exit branches into `_finalize_decision(...)`.
+- **Deferred:** Keep `proxy.py` internal splitting (`CartridgeResolver`, `LoraSlotPool`, `CartridgeProxyServer`) and `live_steward.py` detector extraction (`DriftDetector`, `GMMOutlierDetector`) deferred until a second independent caller earns separate modules.
 
-## Deepening Candidates
+### 3. Ephemeral Substrate Actor Session (`#8` + Closeout PR) — **Landed**
+- **Files:** `packages/evoswarm/src/evoswarm/sandboxes/actor_session.py`, `substrate.py`, `packages/evoswarm/src/evoswarm/evaluators/binary_fuse.py`, `experiments/sandbox_client.py`.
+- **Resolution:** Extracted `SubstrateActorSession` behind the `ProcessRunner` **seam** (`SubprocessProcessRunner` / in-memory fake **adapter**) with definitive `already exists` ownership checks, pre-dispatch deadline enforcement, nonblocking stderr chunk reading using `selectors.DefaultSelector` (safe for high-numbered descriptors >= 1024), and fault-isolated teardown. Delegated `SubstrateSandbox`, `BinaryFuseEvaluator` (removing private `_ate_prefix`), and `experiments/sandbox_client.py`.
 
-### 1. Cross-Proxy Telemetry Encoding Discrepancy — **Landed (Shared Fixtures); 3rd Package Speculative**
-- **Files:** `packages/wsp-evolve/src/wsp_evolve/telemetry.py` (486 L) and `packages/evoswarm/src/evoswarm/telemetry.py` (794 L).
-- **Resolution:** Fixed `_encode_otlp_value` in `evoswarm/telemetry.py` to emit `arrayValue` for lists/tuples (matching `wsp_evolve/telemetry.py:120–123`) and preserved JSON-native lists in `SpanRecord.to_event_dict`. Added shared contract fixtures in `tests/integration/test_telemetry_contract.py` covering W3C `traceparent`, parameterized OTLP attribute encoding (including `arrayValue`, nested lists, and `None` filtering), JSONL flat-event parity, and an in-process HTTP collector round-trip.
-- **Remaining:** Keep a third shared stdlib package (`wsp-telemetry`) **speculative** until ongoing maintenance cost justifies another distributable artifact.
+### 4. Isolated Python Fanout Evaluator (`#7`) — **Landed**
+- **Files:** `packages/evoswarm/src/evoswarm/evaluators/sandboxed.py`, `packages/evoswarm/src/evoswarm/evaluators/__init__.py`, `packages/evoswarm/tests/test_sandboxed_fanout.py`.
+- **Resolution:** Added `FanoutTask`, `FanoutRecord`, `FanoutRunner`, `SubprocessFanoutRunner`, `run_substrate_fanout_batch`, and graduated `extract_stdout_diagnostic`, plus `SandboxedEvaluator.evaluate_source` / `evaluate_sources_batch` (frozen, picklable). Enforced inner timeouts with wrapper overhead, FIFO wave deadlines, partial `TimeoutExpired` stdout preservation, duplicate ID rejection, dict mapping validation, and `(ValueError, RecursionError)` per-line JSONL isolation. Replaced private `_parse_payload` peeks in `test_cli_and_mcp.py`.
 
-### 2. Private Cross-Module Imports & Duplicated Cartridge Identity — **Identity Landed; `proxy.py` Split Deferred**
-- **Files:** `packages/wsp-evolve/src/wsp_evolve/cartridge_id.py`, `packages/wsp-evolve/src/wsp_evolve/proxy.py`, `packages/wsp-evolve/src/wsp_evolve/live_steward.py`.
-- **Identity Resolution (Landed):** Extracted `wsp_evolve/cartridge_id.py` owning `ALLOWED_CARTRIDGE_FILES`, `CartridgeIdentity`, `safe_slug`, `hash_cartridge_dir`, `format_lora_name`, and `derive_cartridge_identity`. Updated all five `lora_name` derivation sites in `proxy.py` to use `cartridge_id`, and replaced `live_steward.py`'s private imports from `proxy.py` with `derive_cartridge_identity`. Backward-compatible underscore aliases stay in `proxy.py` for existing callers/tests.
-- **Deferred:** Splitting `proxy.py` internals (`CartridgeResolver`, `LoraSlotPool`, `CartridgeProxyServer`) and `live_steward.py` stateful detectors (`DriftDetector`, `GMMOutlierDetector`) stays deferred until independent changes earn separate modules.
+### 5. Manifest Wiring & Declarative Python Campaign Runner (`#5`, `#10`) — **Landed**
+- **Files:** `experiments/manifest.py`, `experiments/campaign_core.py`, `experiments/py_campaign_runner.py`, `experiments/run_campaign.py`, `experiments/py_opt_harness.py`, `experiments/py_canary_bank.py`, `experiments/run_placebo_replication.py`, `experiments/run_m42b_ext.py`, `experiments/test_py_campaign_runner.py`.
+- **Resolution:**
+  - `#5`: Hardened atomic no-clobber manifests and added `CampaignSession.open(...)`.
+  - `#10`: Added declarative `CampaignSpec` / `ArmPolicy` / `BlockSpec` / `PromptTreatment` contract (experimental treatments bolt on via JSON config and rip out cleanly with zero runner edits), retired bespoke `run_caveman_ab.py` / `test_caveman_ab.py`, wired explicit ports (`ChatClient`, `CandidateEvaluatorPort` on `run_substrate_fanout_batch`, `ServedModelsPort` removing global monkeypatches, `CartridgeAdminClient` with `StaticArmSwapError` guard, `StagingRepoStore`, `CanaryPanelPort`), enforced pre-swap dirty tracking + `BaseException` restore/retain, excluded late post-budget completions, enforced fail-closed paired schedule validation, and verified full normalized contracts (including canonical legacy M4.2 defaults) against supplied preregistrations. Closed `run_m42b_ext.py`'s ADR-0003 `CampaignSession` bypass.
+- **Live-campaign gate:** Isolated subprocess parity tests cover valid, invalid, timeout, and malformed outputs, but live deployed-substrate vs. local-reference **Grader Parity** must still be verified before trusting any live Wave 2+ campaign results.
 
-### 3. Manifest Wiring & Experiment Harness Layering — **Layer 1 Landed; Layer 2 Open**
-- **Files:** `experiments/manifest.py`, `experiments/campaign_core.py`, `experiments/py_opt_harness.py`, `experiments/m3_harness.py`, `experiments/run_placebo_replication.py`, `experiments/run_caveman_ab.py`.
-- **Layer 1 (Landed):** Added `experiments/campaign_core.py` (`CampaignSession`, `atomic_write_json`, `append_jsonl`, `BudgetLedger`, `StaticArmSwapError`, `make_arm_swap_guard`), hardened `experiments/manifest.py` with fsynced atomic writes and corrupt/non-dict/missing-key checks, re-exported primitives from `m3_harness.py` to remove duplication, and wired `CampaignSession.open(...)` fail-closed ahead of block execution in `run_placebo_replication.py` and `run_caveman_ab.py`. Legacy `m3_harness.py` (`:708–722`, `:945–946`) stays grandfathered.
-- **Layer 2 (Open):** Extract a shared Python optimization module owning prompts, archive selection, proposer, and canary panel execution so `run_placebo_replication.py` (`22` imports) and `run_m42b_ext.py` no longer reach into `py_opt_harness.py`'s internals.
-
-### 4. `kubectl-ate` Timeout & Failure-Cleanup Consistency in `evoswarm` — **Worth exploring**
-- **Files:** `packages/evoswarm/src/evoswarm/sandboxes/substrate.py` (424 L) and `packages/evoswarm/src/evoswarm/evaluators/binary_fuse.py` (867 L).
-- **Problem:** `binary_fuse.py:35,302` already reuses `_ate_prefix` from `substrate.py`, so CLI command construction is partially shared. However, subprocess execution and lifecycle handling diverge: `substrate.py:257` and `binary_fuse.py:312` maintain separate `_run_ate` wrappers, and `binary_fuse.py` manages its own creation/resume (`:598–604`) and teardown (`:767`) error handling. (Note: two callers of the same CLI represent shared consumption, not two distinct **adapters**.)
-- **Dependency category:** *Remote but owned* (`kubectl-ate` CLI talking to the cluster substrate).
-- **Proposed deepening:** Focus any future seam strictly on consistent timeout, retry, and failure-cleanup semantics so leaked actors cannot slip through divergent teardown paths.
-- **Leverage & locality:** Concentrates substrate failure-handling edge cases and cleanup regression tests in one place.
-
-### 5. `evoswarm/evolve_bridge.py` Orchestration Surface — **Speculative**
-- **Files:** `packages/evoswarm/src/evoswarm/evolve_bridge.py` (606 L).
-- **Problem:** Combines config assembly (`build_openevolve_config:236`), free-port selection (`_pick_free_port:86`), generator factory routing (`_make_factory:160`), log-regex token scraping (`_LOG_TOKEN_RE:80`), and run orchestration (`run_evolve:339`). `run_evolve` already has two callers: `packages/evoswarm/src/evoswarm/cli.py:304` and `packages/evoswarm/scripts/run_battery.py:286`, though both enter through the same top-level orchestration **interface**.
-- **Recommendation:** Defer decomposition until a caller needs `build_openevolve_config` independently or `HostLLMProxy` telemetry replaces `_LOG_TOKEN_RE` scraping.
-
----
-
-## Top Recommendation
-
-Before launching Wave 2 campaigns, prioritize in order:
-1. **Fail-closed manifest enforcement via the campaign interface** (Candidate #3, layer 1) — closes the gap between ADR-0003 and live runner entry points.
-2. **Shared OTLP / JSONL telemetry contract fixtures** (Candidate #1) — catches the real `arrayValue` vs. `stringValue` encoding discrepancy with zero new packaging overhead.
-
-Keep a third `wsp-telemetry` package and `evolve_bridge.py` splitting **speculative** until concrete maintenance cost earns them.
+### 6. `evoswarm` `RunSpec`, Single Client Factory & Swarm Telemetry (`#11`) — **Landed**
+- **Files:** `packages/evoswarm/src/evoswarm/evolve_bridge.py`, `cli.py`, `proxy.py`, `evaluators/sandboxed.py`, `generators/{pi_agent,swarm,vllm_openai}.py`, `scripts/run_battery.py`.
+- **Resolution:** Replaced the 37-parameter `run_evolve` **interface** and three shallow factory classes (`VLLMOpenAIFactory`, `PiAgentFactory`, `SwarmFactory`) with cohesive frozen specs (`RunSpec`, `SandboxSpec`, `GeneratorSpec`, `TelemetrySpec`) and one picklable `OpenEvolveClientFactory` while preserving all CLI flags unchanged. Propagated the bound **Evaluator** into `SwarmLLM`, isolated `eval_phase="selection"` vs. `"final"` telemetry cursors, added `synthesizer_timeout_budget_s` + `swarm_selection_budget_s` + `asyncio.wait_for` wall-clock HTTP attempt timeouts, unified `prepare_sandbox_session`, and enforced complete JSON/SSE usage validation before treating `HostLLMProxy` totals as authoritative.
