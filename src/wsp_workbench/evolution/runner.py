@@ -634,12 +634,35 @@ _ZERO_CAND_RE = re.compile(
     re.IGNORECASE,
 )
 _LAST_ERR_RE = re.compile(r"Last error:\s*(.+)$", re.IGNORECASE | re.DOTALL)
-_INFRA_ERROR_RE = re.compile(
-    r"\b(?:timeout|timed out|502|503|504|401|403|429|ConnectError|ReadTimeout|"
-    r"Connection refused|Server error|Bad Gateway|Service Unavailable|Gateway Timeout|"
-    r"worker.*(?:crash|fail|kill|timeout))\b",
+_ALLOWED_GENERATION_FAILURE_RE = re.compile(
+    r"^(?:"
+    r"No valid code found in response|"
+    r"No valid code extracted|"
+    r"No valid diff found in response|"
+    r"Failed to apply diff|"
+    r"Invalid diff|"
+    r"Syntax error|"
+    r"Empty response"
+    r")(?:\s*[:\(].*)?$",
     re.IGNORECASE,
 )
+_ITER_WARN_RE = re.compile(
+    r"WARNING\s*-\s*Iteration\s+(\d+)\s+error(?:\s*\[[^\]]+\])?:\s*(.+)$"
+)
+_ZERO_CAND_SUMMARY_LOG_RE = re.compile(
+    r"ERROR\s*-\s*(?:❌\s*)?None of the\s+(\d+)\s+iterations produced a candidate program\.\s*"
+    r"Last error:\s*(.+)$"
+)
+
+
+def _strip_token_metadata(raw_reason: str) -> str:
+    """Strip trailing `| tokens: ...` usage metadata before classifying a failure reason."""
+    return raw_reason.split("| tokens:", 1)[0].strip()
+
+
+def _is_allowed_generation_failure(raw_reason: str) -> bool:
+    reason = _strip_token_metadata(raw_reason)
+    return bool(reason and _ALLOWED_GENERATION_FAILURE_RE.fullmatch(reason))
 
 
 def _extract_zero_candidate_info(exc: BaseException) -> tuple[int, str]:
@@ -647,18 +670,48 @@ def _extract_zero_candidate_info(exc: BaseException) -> tuple[int, str]:
     m_iter = _ZERO_CAND_RE.search(msg)
     completed = int(m_iter.group(1)) if m_iter else 0
     m_err = _LAST_ERR_RE.search(msg)
-    last_error = m_err.group(1).strip() if m_err else msg
+    last_error = _strip_token_metadata(m_err.group(1)) if m_err else _strip_token_metadata(msg)
     return completed, last_error
 
 
-def _log_has_infra_failure(log_text: str) -> str | None:
-    """Scan every iteration/error line in an OpenEvolve log for infrastructure failures."""
+def _validate_zero_candidate_log(log_text: str, expected_iters: int) -> str | None:
+    """Validate that a zero-candidate log covers every iteration with allowlisted failures only.
+
+    Returns `None` when strictly valid; otherwise returns a short rejection reason.
+    """
+    if expected_iters <= 0:
+        return f"invalid expected_iters={expected_iters}"
+    if not log_text.strip():
+        return "empty OpenEvolve log"
+    seen_iters: dict[int, str] = {}
     for line in log_text.splitlines():
-        if ("WARNING - Iteration " in line and "error" in line.lower()) or " - ERROR - " in line:
-            if _INFRA_ERROR_RE.search(line):
-                return line.strip()
-        elif "timed out" in line.lower() or "worker timeout" in line.lower():
-            return line.strip()
+        low = line.lower()
+        if "timed out" in low or "worker timeout" in low:
+            return f"timeout line in log: {line.strip()}"
+        if " - ERROR - " in line:
+            m_sum = _ZERO_CAND_SUMMARY_LOG_RE.search(line)
+            if not m_sum:
+                return f"unexpected ERROR line in log: {line.strip()}"
+            if int(m_sum.group(1)) != expected_iters:
+                return f"summary count {m_sum.group(1)} != expected {expected_iters}"
+            if not _is_allowed_generation_failure(m_sum.group(2)):
+                return f"disallowed summary failure reason: {_strip_token_metadata(m_sum.group(2))!r}"
+            continue
+        m_warn = _ITER_WARN_RE.search(line)
+        if m_warn:
+            iter_idx = int(m_warn.group(1))
+            reason = _strip_token_metadata(m_warn.group(2))
+            if not _is_allowed_generation_failure(reason):
+                return f"disallowed iteration {iter_idx} failure reason: {reason!r}"
+            if iter_idx in seen_iters:
+                return f"duplicate iteration {iter_idx} failure record"
+            seen_iters[iter_idx] = reason
+    expected_set = set(range(1, expected_iters + 1))
+    if set(seen_iters.keys()) != expected_set:
+        return (
+            f"log failure coverage {sorted(seen_iters.keys())} != "
+            f"expected {sorted(expected_set)}"
+        )
     return None
 
 
@@ -1196,12 +1249,13 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             if (out_path / "logs").is_dir()
             else []
         )
-        prior_infra_hit: str | None = None
-        if len(log_files) == 1:
-            prior_infra_hit = _log_has_infra_failure(log_files[0].read_text(encoding="utf-8"))
-        elif len(log_files) > 1:
-            # Ambiguous multi-invocation log directory: cannot prove zero prior infra errors.
-            prior_infra_hit = f"ambiguous log files ({len(log_files)})"
+        log_rejection: str | None
+        if len(log_files) != 1:
+            log_rejection = f"expected exactly 1 OpenEvolve log, found {len(log_files)}"
+        else:
+            log_rejection = _validate_zero_candidate_log(
+                log_files[0].read_text(encoding="utf-8"), completed_iters
+            )
         is_infra = (
             completed_iters <= 0
             or baseline_preflight is None
@@ -1209,8 +1263,8 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             or trace_stats["bad_lines"] > 0
             or trace_stats["http_errors"] > 0
             or trace_stats["ok_requests"] < completed_iters
-            or bool(_INFRA_ERROR_RE.search(last_error))
-            or prior_infra_hit is not None
+            or not _is_allowed_generation_failure(last_error)
+            or log_rejection is not None
         )
         if is_infra:
             raise zero_cand_exc

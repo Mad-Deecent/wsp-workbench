@@ -1027,6 +1027,16 @@ def test_run_evolve_preserves_completed_zero_candidate_search_not_infra_failure(
         def _fake_zero_cand(**kwargs: Any) -> Any:
             import httpx
 
+            out_d = Path(kwargs["output_dir"])
+            logs_d = out_d / "logs"
+            logs_d.mkdir(parents=True, exist_ok=True)
+            # Includes `tokens: 502` to prove numeric usage metadata is NOT misclassified as HTTP 502.
+            (logs_d / "openevolve_ok.log").write_text(
+                "WARNING - Iteration 1 error [full_rewrite]: No valid code found in response | tokens: 502 (prompt: 100, completion: 402)\n"
+                "WARNING - Iteration 2 error [full_rewrite]: No valid code found in response | tokens: 502 (prompt: 100, completion: 402)\n"
+                "ERROR - None of the 2 iterations produced a candidate program. Last error: No valid code found in response\n",
+                encoding="utf-8",
+            )
             cfg = kwargs["config"]
             base_url = cfg.llm.models[0].api_base
             for _ in range(2):
@@ -1205,6 +1215,90 @@ def test_run_evolve_preserves_completed_zero_candidate_search_not_infra_failure(
                 )
             )
 
+        # 7) Unknown OS/disk exception (`[Errno 28] No space left on device`) MUST re-raise.
+        def _fake_errno(**kwargs: Any) -> Any:
+            import httpx
+
+            out_d = Path(kwargs["output_dir"])
+            logs_d = out_d / "logs"
+            logs_d.mkdir(parents=True, exist_ok=True)
+            (logs_d / "openevolve_errno.log").write_text(
+                "WARNING - Iteration 1 error [full_rewrite]: [Errno 28] No space left on device\n"
+                "WARNING - Iteration 2 error [full_rewrite]: No valid code found in response | tokens: 300\n",
+                encoding="utf-8",
+            )
+            cfg = kwargs["config"]
+            base_url = cfg.llm.models[0].api_base
+            for _ in range(2):
+                httpx.post(
+                    f"{base_url}/chat/completions",
+                    json={"model": "stub", "messages": [{"role": "user", "content": "hi"}]},
+                    timeout=5,
+                )
+            raise EvolutionFailedError(
+                "Evolution failed: 0/2 iterations produced a candidate program. "
+                "Last error: No valid code found in response"
+            )
+
+        monkeypatch.setattr(runner_mod, "run_evolution", _fake_errno)
+        with pytest.raises(EvolutionFailedError):
+            run_evolve(
+                RunSpec(
+                    initial_program=qs / "initial_program.py",
+                    evaluator=qs / "evaluator.py",
+                    config_path=qs / "config.yaml",
+                    iterations=2,
+                    out_dir=tmp_path / "run_errno",
+                    generator=GeneratorSpec(
+                        mode="vllm",
+                        model="stub",
+                        base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                        api_key="EMPTY",
+                        preflight_evaluator=True,
+                    ),
+                    telemetry=TelemetrySpec(run_id="r-errno", events_jsonl=tmp_path / "events_errno.jsonl"),
+                    preserve_zero_candidate_outcome=True,
+                )
+            )
+
+        # 8) Missing log file with valid HTTP 200 traces MUST still re-raise.
+        def _fake_no_log(**kwargs: Any) -> Any:
+            import httpx
+
+            cfg = kwargs["config"]
+            base_url = cfg.llm.models[0].api_base
+            for _ in range(2):
+                httpx.post(
+                    f"{base_url}/chat/completions",
+                    json={"model": "stub", "messages": [{"role": "user", "content": "hi"}]},
+                    timeout=5,
+                )
+            raise EvolutionFailedError(
+                "Evolution failed: 0/2 iterations produced a candidate program. "
+                "Last error: No valid code found in response"
+            )
+
+        monkeypatch.setattr(runner_mod, "run_evolution", _fake_no_log)
+        with pytest.raises(EvolutionFailedError):
+            run_evolve(
+                RunSpec(
+                    initial_program=qs / "initial_program.py",
+                    evaluator=qs / "evaluator.py",
+                    config_path=qs / "config.yaml",
+                    iterations=2,
+                    out_dir=tmp_path / "run_no_log",
+                    generator=GeneratorSpec(
+                        mode="vllm",
+                        model="stub",
+                        base_url=f"http://127.0.0.1:{server.server_address[1]}/v1",
+                        api_key="EMPTY",
+                        preflight_evaluator=True,
+                    ),
+                    telemetry=TelemetrySpec(run_id="r-nolog", events_jsonl=tmp_path / "events_nolog.jsonl"),
+                    preserve_zero_candidate_outcome=True,
+                )
+            )
+
         # 4) Default preserve_zero_candidate_outcome=False keeps raising EvolutionFailedError.
         monkeypatch.setattr(runner_mod, "run_evolution", _fake_zero_cand)
         with pytest.raises(EvolutionFailedError):
@@ -1282,10 +1376,24 @@ def test_verify_control_equivalence_enforces_matched_parameters(tmp_path: Path) 
         yaml.safe_dump({**ens_doc, "name": "eq-b", "roles": {"coding": {**ens_doc["roles"]["coding"], "adapter_id": "hf://org/b"}}}),
         encoding="utf-8",
     )
+    spec_a = load_ensemble(pa)
+    spec_b = load_ensemble(pb)
+    base_manifest["config"]["prompt_template_ensemble_sha256"] = spec_a.canonical_sha256()
+    arm2["config"]["ensemble_sha256"] = spec_b.canonical_sha256()
     res = ree.verify_control_equivalence(
-        [base_manifest, arm2], ensemble_specs=[load_ensemble(pa), load_ensemble(pb)]
+        [base_manifest, arm2], ensemble_specs=[spec_a, spec_b]
     )
     assert res["passed"] is True
+
+    # Missing arm_kind fails closed.
+    no_kind_a = {**base_manifest, "config": {k: v for k, v in base_manifest["config"].items() if k != "arm_kind"}}
+    no_kind_b = {**arm2, "config": {k: v for k, v in arm2["config"].items() if k != "arm_kind"}}
+    with pytest.raises(ValueError, match="arm_kind"):
+        ree.verify_control_equivalence([no_kind_a, no_kind_b], ensemble_specs=[spec_a, spec_b])
+
+    # Unbound ensemble_specs SHA fails closed.
+    with pytest.raises(ValueError, match="SHA mismatch"):
+        ree.verify_control_equivalence([base_manifest, arm2], ensemble_specs=[spec_a, spec_a])
 
     # Mismatched decoding flag fails closed.
     arm_bad = {**base_manifest, "config": {**base_manifest["config"], "enable_thinking": False}}
@@ -1298,9 +1406,11 @@ def test_verify_control_equivalence_enforces_matched_parameters(tmp_path: Path) 
         yaml.safe_dump({**ens_doc, "name": "eq-c", "roles": {"coding": {**ens_doc["roles"]["coding"], "summary": "Different."}}}),
         encoding="utf-8",
     )
+    spec_c = load_ensemble(pc)
+    arm_c = {**arm2, "config": {**arm2["config"], "ensemble_sha256": spec_c.canonical_sha256()}}
     with pytest.raises(ValueError, match="role_prompts"):
         ree.verify_control_equivalence(
-            [base_manifest, arm2], ensemble_specs=[load_ensemble(pa), load_ensemble(pc)]
+            [base_manifest, arm_c], ensemble_specs=[spec_a, spec_c]
         )
 
     # Missing required field fails closed even if mutually missing.
@@ -1354,6 +1464,8 @@ def test_recover_zero_candidate_eval_result_verifies_and_fails_closed(tmp_path: 
     ]
     (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
     (ldir / "openevolve_1.log").write_text(
+        "WARNING - Iteration 1 error [full_rewrite]: No valid code found in response | tokens: 6244 (prompt: 100, completion: 6144)\n"
+        "WARNING - Iteration 2 error [full_rewrite]: No valid code found in response | tokens: 6244 (prompt: 100, completion: 6144)\n"
         "ERROR - None of the 2 iterations produced a candidate program. Last error: No valid code found in response\n",
         encoding="utf-8",
     )
@@ -1381,14 +1493,17 @@ def test_recover_zero_candidate_eval_result_verifies_and_fails_closed(tmp_path: 
     (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
     (ldir / "openevolve_1.log").write_text(
         "WARNING - Iteration 1 error [full_rewrite]: worker timeout after 120s\n"
+        "WARNING - Iteration 2 error [full_rewrite]: No valid code found in response | tokens: 502\n"
         "ERROR - None of the 2 iterations produced a candidate program. Last error: No valid code found in response\n",
         encoding="utf-8",
     )
-    with pytest.raises(RuntimeError, match="earlier infrastructure failure"):
+    with pytest.raises(RuntimeError, match="timeout line in log|disallowed"):
         ree.recover_zero_candidate_eval_result(out_dir)
 
     # Restore clean log, add second trace dir -> ambiguous recovery MUST fail closed.
     (ldir / "openevolve_1.log").write_text(
+        "WARNING - Iteration 1 error [full_rewrite]: No valid code found in response | tokens: 6244\n"
+        "WARNING - Iteration 2 error [full_rewrite]: No valid code found in response | tokens: 6244\n"
         "ERROR - None of the 2 iterations produced a candidate program. Last error: No valid code found in response\n",
         encoding="utf-8",
     )

@@ -681,6 +681,7 @@ _EQUIVALENCE_CONFIG_KEYS = (
     "adaptation_arm",
 )
 _EQUIVALENCE_REQUIRED_NONEMPTY_CONFIG_KEYS = (
+    "arm_kind",
     "config_file_sha256",
     "evaluator_sha256",
     "initial_program_sha256",
@@ -737,6 +738,8 @@ def verify_control_equivalence(
             val = m.get(key)
             if not isinstance(val, str) or not val.strip():
                 missing.append(f"arm[{idx}].{key}(non-empty)")
+        if cfg.get("arm_kind") not in ("base_model", "ensemble"):
+            missing.append(f"arm[{idx}].config.arm_kind(invalid={cfg.get('arm_kind')!r})")
         if require_same_seed and m.get("seed") is None:
             missing.append(f"arm[{idx}].seed")
     if missing:
@@ -766,6 +769,23 @@ def verify_control_equivalence(
             raise ValueError(
                 f"ensemble_specs length ({len(ensemble_specs)}) must match arm count ({len(manifests)})."
             )
+        for idx, (m, spec) in enumerate(zip(manifests, ensemble_specs, strict=True)):
+            cfg = m.get("config") or {}
+            spec_sha = spec.canonical_sha256()
+            if cfg.get("arm_kind") == "ensemble":
+                recorded_sha = str(cfg.get("ensemble_sha256") or "")
+                if not recorded_sha or spec_sha != recorded_sha:
+                    raise ValueError(
+                        f"arm[{idx}] ensemble_specs SHA mismatch: spec={spec_sha[:12]} "
+                        f"vs manifest ensemble_sha256={recorded_sha[:12]!r}."
+                    )
+            else:
+                recorded_sha = str(cfg.get("prompt_template_ensemble_sha256") or "")
+                if not recorded_sha or spec_sha != recorded_sha:
+                    raise ValueError(
+                        f"arm[{idx}] base_model prompt_template_ensemble_sha256 mismatch: "
+                        f"spec={spec_sha[:12]} vs manifest={recorded_sha[:12]!r}."
+                    )
         prompts = [e.compile_role_prompts() for e in ensemble_specs]
         if len({json.dumps(p, sort_keys=True) for p in prompts}) > 1:
             mismatches["ensemble.role_prompts"] = [
@@ -801,9 +821,10 @@ def recover_zero_candidate_eval_result(
     Preserves the original `manifest.json` untouched.
     """
     from wsp_workbench.evolution.runner import (
-        _INFRA_ERROR_RE,
-        _log_has_infra_failure,
+        _is_allowed_generation_failure,
+        _strip_token_metadata,
         _summarize_proxy_trace,
+        _validate_zero_candidate_log,
         extract_usage_totals,
     )
     from wsp_workbench.serving.ensemble import load_ensemble
@@ -874,11 +895,6 @@ def recover_zero_candidate_eval_result(
             f"found {len(logs)} (refusing ambiguous recovery)."
         )
     log_text = logs[0].read_text(encoding="utf-8")
-    prior_infra = _log_has_infra_failure(log_text)
-    if prior_infra is not None:
-        raise RuntimeError(
-            f"Refusing to recover run with earlier infrastructure failure in {logs[0]}: {prior_infra}"
-        )
     m = re.search(
         r"None of the\s+(\d+)\s+iterations produced a candidate program\.\s*Last error:\s*(.+)",
         log_text,
@@ -886,11 +902,16 @@ def recover_zero_candidate_eval_result(
     if not m:
         raise RuntimeError(f"Log {logs[0]} does not confirm completed zero-candidate search.")
     log_iters = int(m.group(1))
-    last_error = m.group(2).strip()
+    last_error = _strip_token_metadata(m.group(2))
     if log_iters != iterations:
         raise RuntimeError(f"Log iteration count {log_iters} != manifest iterations {iterations}.")
-    if _INFRA_ERROR_RE.search(last_error):
-        raise RuntimeError(f"Refusing to recover infrastructure failure reason: {last_error!r}")
+    if not _is_allowed_generation_failure(last_error):
+        raise RuntimeError(f"Refusing to recover disallowed failure reason: {last_error!r}")
+    log_rejection = _validate_zero_candidate_log(log_text, iterations)
+    if log_rejection is not None:
+        raise RuntimeError(
+            f"Refusing to recover run from {logs[0]}: {log_rejection}"
+        )
 
     manage_proxy = bool(cfg.get("manage_proxy"))
     remote_hf = bool(cfg.get("proxy_remote_hf_passthrough"))
