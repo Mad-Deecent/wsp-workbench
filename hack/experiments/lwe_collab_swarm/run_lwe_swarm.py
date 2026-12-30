@@ -295,17 +295,27 @@ async def _run_one_agent(
         if setup_res.return_code != 0:
             raise RuntimeError(f"Setup failed (rc={setup_res.return_code}): {setup_res.stderr}")
 
-        # Launch Pi detached so kubectl-ate proxy's ~300s HTTP timeout cannot cut off long runs.
+        # Launch Pi detached via Python Popen(start_new_session=True, close_fds=True) so
+        # sandbox /exec returns immediately without holding stdout/stderr pipes open.
         pi_inner = (
             f"PI_OFFLINE=1 pi --print --mode json --no-session "
             f"--provider local --model {shlex.quote(model_id)} "
             f'"$(cat {workdir}/.swarm/_prompt.txt)" '
             f"> /tmp/pi.jsonl 2> /tmp/pi.stderr; echo $? > /tmp/pi.rc"
         )
+        py_launcher = (
+            "import pathlib, subprocess; "
+            "p = subprocess.Popen("
+            f"['sh', '-c', {pi_inner!r}], "
+            "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, "
+            "start_new_session=True, close_fds=True"
+            "); "
+            "pathlib.Path('/tmp/pi.pid').write_text(str(p.pid)); "
+            "print(p.pid)"
+        )
         launch_cmd = (
             "rm -f /tmp/pi.jsonl /tmp/pi.stderr /tmp/pi.rc /tmp/pi.pid && "
-            f"nohup sh -c {shlex.quote(pi_inner)} </dev/null >/dev/null 2>&1 & "
-            "echo $! > /tmp/pi.pid && cat /tmp/pi.pid"
+            f"python3 -c {shlex.quote(py_launcher)}"
         )
         launch_res = await sandbox.exec(launch_cmd, cwd=workdir, env=exec_env, timeout_sec=30)
         if launch_res.return_code != 0:
@@ -330,8 +340,8 @@ async def _run_one_agent(
                 timed_out = True
                 await sandbox.exec(
                     "if [ -f /tmp/pi.pid ]; then "
-                    "PID=$(cat /tmp/pi.pid); kill -TERM \"$PID\" 2>/dev/null || true; "
-                    "sleep 2; kill -KILL \"$PID\" 2>/dev/null || true; fi",
+                    "PID=$(cat /tmp/pi.pid); kill -TERM -- -\"$PID\" 2>/dev/null || kill -TERM \"$PID\" 2>/dev/null || true; "
+                    "sleep 2; kill -KILL -- -\"$PID\" 2>/dev/null || kill -KILL \"$PID\" 2>/dev/null || true; fi",
                     cwd=workdir,
                     timeout_sec=20,
                 )
