@@ -6,11 +6,14 @@ import hashlib
 import json
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import pytest
+from evoswarm.evaluators.sandboxed import run_evaluator_local
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -35,6 +38,8 @@ from py_campaign_runner import (  # noqa: E402
     PromptTreatment,
     SubstratePythonEvaluatorAdapter,
     compute_attempt_seed,
+    compute_incumbent_curve_metrics,
+    compute_paired_summary,
     exact_paired_sign_flip_p,
     make_guarded_admin_swap,
     run_block,
@@ -704,3 +709,523 @@ def test_attempt_seed_worker_independent() -> None:
     s3 = compute_attempt_seed(41000, 8)
     assert s1 == s2
     assert s1 != s3
+
+
+def test_exceptional_exit_missing_placebo_tick_restores_or_retains_repo(tmp_path: Path) -> None:
+    spec = CampaignSpec(
+        schema="s/v1",
+        campaign_name="placebo-err",
+        task_name="circle_packing",
+        block_wall_s=0.5,
+        worker_count=1,
+        stock_baseline_score=0.3,
+        arms={
+            "p": ArmPolicy(
+                arm_id="p",
+                mode="placebo_telemetry",
+                starting_coding_uri="hf://org/base-code",
+                starting_orch_uri="hf://org/base-orch",
+                cadence_s=(0.02, 0.08),
+            )
+        },
+        schedule=(
+            BlockSpec(
+                block_id="P1",
+                arm_id="p",
+                pair_idx=0,
+                within_pair_pos=0,
+                pair_order="P",
+                base_seed=42,
+                placebo_source="A1",
+            ),
+        ),
+    )
+    init_code = "def solve():\n    return 0\n"
+    eval_src = "def evaluate(p): return {'combined_score': 0.3}\n"
+    prereg = spec.to_prereg_dict(
+        initial_program_sha256=hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
+        evaluator_sha256=hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
+    )
+    # Bank only has tick 0; tick 1 raises IndexError after tick 0 promoted a challenger repo!
+    bank = {
+        "sources": {
+            "A1": [
+                {
+                    "tick_idx": 0,
+                    "tick_s": 0.02,
+                    "window_stats": {
+                        "window_n": 1,
+                        "truncation_rate": 0.0,
+                        "error_rate": 0.0,
+                        "stagnant": False,
+                        "gmm_outlier": False,
+                        "best_score": 0.3,
+                        "score_delta": 0.0,
+                    },
+                }
+            ]
+        }
+    }
+
+    # Case A: baseline restoration succeeds -> repo cleaned up and IndexError propagated.
+    admin_ok = InMemoryCartridgeAdminClient()
+    staging_ok = InMemoryStagingRepoStore()
+    canary_ok = InMemoryCanaryPanelAdapter(outcomes=[_make_outcome(panel_id=0, promoted=True, inc=4, chal=5)])
+    with pytest.raises(IndexError):
+        run_block(
+            spec=spec,
+            block=spec.schedule[0],
+            init_code=init_code,
+            eval_src=eval_src,
+            prereg=prereg,
+            ports=_make_ports(admin=admin_ok, staging=staging_ok, canary=canary_ok),
+            out_dir=tmp_path / "ok",
+            placebo_bank=bank,
+            staging_prefix="org/stage-",
+            base_system_prompt="SYS",
+            submit_tool=_dummy_submit_tool(),
+            user_prompt_builder=_dummy_prompt_builder,
+            starting_recipe=_dummy_recipe(),
+        )
+    assert len(staging_ok.created) == 1
+    assert staging_ok.deleted == staging_ok.created
+    assert [c["uri"] for c in admin_ok.calls if c["route"] == "role/coding"][-1] == "hf://org/base-code"
+
+    # Case B: baseline restoration fails -> active repo RETAINED!
+    admin_fail = InMemoryCartridgeAdminClient(
+        responses=[
+            {"swapped": True, "route": "role/coding", "new_lora": "base"},
+            {"swapped": True, "route": "role/orch", "new_lora": "orch"},
+            {"swapped": True, "route": "role/coding", "new_lora": "challenger"},
+            RuntimeError("proxy down on restore"),
+        ]
+    )
+    staging_fail = InMemoryStagingRepoStore()
+    canary_fail = InMemoryCanaryPanelAdapter(outcomes=[_make_outcome(panel_id=0, promoted=True, inc=4, chal=5)])
+    with pytest.raises(RuntimeError, match="final route reset to hf://org/base-code failed"):
+        run_block(
+            spec=spec,
+            block=spec.schedule[0],
+            init_code=init_code,
+            eval_src=eval_src,
+            prereg=prereg,
+            ports=_make_ports(admin=admin_fail, staging=staging_fail, canary=canary_fail),
+            out_dir=tmp_path / "fail",
+            placebo_bank=bank,
+            staging_prefix="org/stage-",
+            base_system_prompt="SYS",
+            submit_tool=_dummy_submit_tool(),
+            user_prompt_builder=_dummy_prompt_builder,
+            starting_recipe=_dummy_recipe(),
+        )
+    assert len(staging_fail.created) == 1
+    assert staging_fail.deleted == []
+
+
+def test_exceptional_exit_worker_crash_after_accept_restores_or_retains_repo(tmp_path: Path) -> None:
+    spec = CampaignSpec(
+        schema="s/v1",
+        campaign_name="worker-err",
+        task_name="circle_packing",
+        block_wall_s=0.8,
+        worker_count=1,
+        stock_baseline_score=0.3,
+        arms={
+            "evo": ArmPolicy(
+                arm_id="evo",
+                mode="aligned_telemetry",
+                starting_coding_uri="hf://org/base-code",
+                starting_orch_uri="hf://org/base-orch",
+                cadence_s=(0.02, 0.5),
+            )
+        },
+        schedule=(
+            BlockSpec(block_id="B1", arm_id="evo", pair_idx=0, within_pair_pos=0, pair_order="B", base_seed=42),
+        ),
+    )
+    init_code = "def solve():\n    return 0\n"
+    eval_src = "def evaluate(p): return {'combined_score': 0.3}\n"
+    prereg = spec.to_prereg_dict(
+        initial_program_sha256=hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
+        evaluator_sha256=hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
+    )
+
+    def _run_case(out_dir: Path, admin: InMemoryCartridgeAdminClient) -> tuple[InMemoryStagingRepoStore, BaseException | None]:
+        promoted_evt = threading.Event()
+        seq = {"n": 0}
+
+        def _chat_resp(**_kwargs: Any) -> tuple[dict[str, Any], dict[str, Any], str, float, str]:
+            seq["n"] += 1
+            if promoted_evt.is_set():
+                raise RuntimeError("boom inside worker")
+            time.sleep(0.01)
+            return _make_chat_reply(f"def solve():\n    return {seq['n']}\n")
+
+        def _eval_resp(_e: str, _src: str) -> EvalOutcome:
+            return EvalOutcome(score=0.5, metrics={"combined_score": 0.5}, wall_s=0.001, failed=False, error="")
+
+        staging = InMemoryStagingRepoStore()
+        orig_upload = staging.compile_and_upload
+
+        def _upload_and_signal(recipe: dict[str, Any], repo_id: str, *, on_repo_created: Any = None) -> tuple[float, float, str]:
+            res = orig_upload(recipe, repo_id, on_repo_created=on_repo_created)
+            promoted_evt.set()
+            return res
+
+        staging.compile_and_upload = _upload_and_signal  # type: ignore[method-assign]
+        canary = InMemoryCanaryPanelAdapter(outcomes=[_make_outcome(panel_id=0, promoted=True, inc=4, chal=5)])
+        ports = _make_ports(
+            chat=InMemoryChatClient(responder=_chat_resp),
+            evaluator=InMemoryEvaluatorAdapter(responder=_eval_resp),
+            admin=admin,
+            staging=staging,
+            canary=canary,
+        )
+        raised: BaseException | None = None
+        try:
+            run_block(
+                spec=spec,
+                block=spec.schedule[0],
+                init_code=init_code,
+                eval_src=eval_src,
+                prereg=prereg,
+                ports=ports,
+                out_dir=out_dir,
+                staging_prefix="org/stage-",
+                base_system_prompt="SYS",
+                submit_tool=_dummy_submit_tool(),
+                user_prompt_builder=_dummy_prompt_builder,
+                starting_recipe=_dummy_recipe(),
+            )
+        except BaseException as exc:  # noqa: BLE001
+            raised = exc
+        return staging, raised
+
+    admin_ok = InMemoryCartridgeAdminClient()
+    staging_ok, exc_ok = _run_case(tmp_path / "ok", admin_ok)
+    assert isinstance(exc_ok, RuntimeError) and "boom inside worker" in str(exc_ok)
+    assert len(staging_ok.created) == 1
+    assert staging_ok.deleted == staging_ok.created
+    assert [c["uri"] for c in admin_ok.calls if c["route"] == "role/coding"][-1] == "hf://org/base-code"
+
+    admin_fail = InMemoryCartridgeAdminClient(
+        responses=[
+            {"swapped": True, "route": "role/coding", "new_lora": "base"},
+            {"swapped": True, "route": "role/orch", "new_lora": "orch"},
+            {"swapped": True, "route": "role/coding", "new_lora": "challenger"},
+            RuntimeError("proxy unreachable"),
+        ]
+    )
+    staging_fail, exc_fail = _run_case(tmp_path / "fail", admin_fail)
+    assert isinstance(exc_fail, RuntimeError) and "final route reset" in str(exc_fail)
+    assert len(staging_fail.created) == 1
+    assert staging_fail.deleted == []
+
+
+def test_late_completion_excluded_from_primary_best_score_and_curve(tmp_path: Path) -> None:
+    curve = compute_incumbent_curve_metrics(
+        [(1.0, 0.5), (11.0, 0.99)],
+        parent_score=0.3,
+        wall_budget_s=10.0,
+    )
+    assert curve["terminal_best_score"] == 0.5
+
+    spec = CampaignSpec(
+        schema="s/v1",
+        campaign_name="late-test",
+        task_name="circle_packing",
+        block_wall_s=0.10,
+        worker_count=1,
+        stock_baseline_score=0.3,
+        arms={
+            "s": ArmPolicy(
+                arm_id="s",
+                mode="static",
+                starting_coding_uri="hf://org/base-code",
+                starting_orch_uri="hf://org/base-orch",
+            )
+        },
+        schedule=(
+            BlockSpec(block_id="S1", arm_id="s", pair_idx=0, within_pair_pos=0, pair_order="S", base_seed=7),
+        ),
+    )
+    init_code = "def solve():\n    return 0\n"
+    eval_src = "def evaluate(p): return {'combined_score': 0.3}\n"
+    prereg = spec.to_prereg_dict(
+        initial_program_sha256=hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
+        evaluator_sha256=hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
+    )
+    called = {"n": 0}
+
+    def _chat_resp(**_kwargs: Any) -> tuple[dict[str, Any], dict[str, Any], str, float, str]:
+        called["n"] += 1
+        return _make_chat_reply(f"def solve():\n    return {called['n']}\n")
+
+    def _slow_eval(_e: str, _src: str) -> EvalOutcome:
+        time.sleep(0.18)
+        return EvalOutcome(score=0.99, metrics={"combined_score": 0.99}, wall_s=0.18, failed=False, error="")
+
+    summary = run_block(
+        spec=spec,
+        block=spec.schedule[0],
+        init_code=init_code,
+        eval_src=eval_src,
+        prereg=prereg,
+        ports=_make_ports(
+            chat=InMemoryChatClient(responder=_chat_resp),
+            evaluator=InMemoryEvaluatorAdapter(responder=_slow_eval),
+        ),
+        out_dir=tmp_path,
+        base_system_prompt="SYS",
+        submit_tool=_dummy_submit_tool(),
+        user_prompt_builder=_dummy_prompt_builder,
+        starting_recipe=_dummy_recipe(),
+    )
+    assert summary["best_score"] == 0.3
+    assert summary["curve"]["terminal_best_score"] == 0.3
+    assert summary["late_completions"] == 1
+    assert summary["late_best_score"] == 0.99
+    events = [
+        json.loads(ln) for ln in (tmp_path / "block_S1_events.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert events[-1]["late_after_budget"] is True
+
+
+def test_invalid_pairing_rejected_and_order_invariant() -> None:
+    arm_a = ArmPolicy(arm_id="a", mode="static")
+    arm_b = ArmPolicy(arm_id="b", mode="static")
+    b0_a = BlockSpec(block_id="A0", arm_id="a", pair_idx=0, within_pair_pos=0, pair_order="AB", base_seed=10)
+    b0_b = BlockSpec(block_id="B0", arm_id="b", pair_idx=0, within_pair_pos=1, pair_order="AB", base_seed=10)
+    b1_a = BlockSpec(block_id="A1", arm_id="a", pair_idx=1, within_pair_pos=0, pair_order="AB", base_seed=20)
+    b1_b = BlockSpec(block_id="B1", arm_id="b", pair_idx=1, within_pair_pos=1, pair_order="AB", base_seed=20)
+
+    # Duplicate (pair_idx, arm_id) rejected at spec level.
+    with pytest.raises(ValueError, match="Duplicate \\(pair_idx, arm_id\\)"):
+        CampaignSpec(
+            schema="s/v1",
+            campaign_name="dup",
+            task_name="circle_packing",
+            block_wall_s=1.0,
+            worker_count=1,
+            arms={"a": arm_a, "b": arm_b},
+            schedule=(
+                b0_a,
+                BlockSpec(block_id="A0b", arm_id="a", pair_idx=0, within_pair_pos=1, pair_order="AB", base_seed=10),
+            ),
+            stock_baseline_score=0.1,
+        )
+
+    # Incomplete pair rejected at spec level.
+    with pytest.raises(ValueError, match="Incomplete pair 0"):
+        CampaignSpec(
+            schema="s/v1",
+            campaign_name="inc",
+            task_name="circle_packing",
+            block_wall_s=1.0,
+            worker_count=1,
+            arms={"a": arm_a, "b": arm_b},
+            schedule=(b0_a,),
+            stock_baseline_score=0.1,
+        )
+
+    # Mismatched base_seed within pair rejected at spec level.
+    with pytest.raises(ValueError, match="Mismatched base_seed"):
+        CampaignSpec(
+            schema="s/v1",
+            campaign_name="seed",
+            task_name="circle_packing",
+            block_wall_s=1.0,
+            worker_count=1,
+            arms={"a": arm_a, "b": arm_b},
+            schedule=(
+                b0_a,
+                BlockSpec(block_id="B0", arm_id="b", pair_idx=0, within_pair_pos=1, pair_order="AB", base_seed=99),
+            ),
+            stock_baseline_score=0.1,
+        )
+
+    spec = CampaignSpec(
+        schema="s/v1",
+        campaign_name="ok",
+        task_name="circle_packing",
+        block_wall_s=1.0,
+        worker_count=1,
+        arms={"a": arm_a, "b": arm_b},
+        schedule=(b0_a, b0_b, b1_a, b1_b),
+        stock_baseline_score=0.1,
+    )
+    rows = [
+        {"block_id": "A0", "arm_id": "a", "pair_idx": 0, "pair_base_seed": 10, "best_score": 0.7},
+        {"block_id": "B0", "arm_id": "b", "pair_idx": 0, "pair_base_seed": 10, "best_score": 0.4},
+        {"block_id": "A1", "arm_id": "a", "pair_idx": 1, "pair_base_seed": 20, "best_score": 0.8},
+        {"block_id": "B1", "arm_id": "b", "pair_idx": 1, "pair_base_seed": 20, "best_score": 0.5},
+    ]
+    assert compute_paired_summary(spec, rows) == compute_paired_summary(spec, list(reversed(rows)))
+
+    with pytest.raises(ValueError, match="Duplicate \\(pair_idx, arm_id\\)"):
+        compute_paired_summary(spec, [rows[0], rows[0]])
+    with pytest.raises(ValueError, match="Incomplete pair 0"):
+        compute_paired_summary(spec, [rows[0]])
+    with pytest.raises(ValueError, match="Mismatched base_seed"):
+        compute_paired_summary(spec, [rows[0], {**rows[1], "pair_base_seed": 999}])
+
+
+def test_run_campaign_verifies_supplied_prereg_hashes(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    _init_git_repo(repo)
+    spec = CampaignSpec(
+        schema="s/v1",
+        campaign_name="hash-check",
+        task_name="circle_packing",
+        block_wall_s=0.1,
+        worker_count=1,
+        stock_baseline_score=0.3,
+        arms={"s": ArmPolicy(arm_id="s", mode="static")},
+        schedule=(
+            BlockSpec(block_id="S1", arm_id="s", pair_idx=0, within_pair_pos=0, pair_order="S", base_seed=1),
+        ),
+    )
+    init_code = "def solve():\n    return 0\n"
+    eval_src = "def evaluate(p): return {'combined_score': 0.3}\n"
+    bank = {"sources": {"A1": []}}
+    raw_bank_sha = hashlib.sha256(json.dumps(bank, indent=2).encode("utf-8")).hexdigest()
+    prereg = spec.to_prereg_dict(
+        initial_program_sha256=hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
+        evaluator_sha256=hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
+        placebo_bank_sha256=raw_bank_sha,
+    )
+    session = CampaignSession.open(
+        out_dir=tmp_path / "out",
+        config=prereg,
+        repo_dir=repo,
+        model_revision="m@1",
+        image_digest="sha256:1",
+        seed=1,
+    )
+    ports = _make_ports()
+
+    with pytest.raises(ValueError, match="initial_program_sha256"):
+        run_campaign(
+            spec=spec,
+            session=session,
+            init_code="def solve():\n    return 999\n",
+            eval_src=eval_src,
+            ports=ports,
+            prereg=prereg,
+            placebo_bank=bank,
+            placebo_bank_sha256=raw_bank_sha,
+        )
+    with pytest.raises(ValueError, match="evaluator_sha256"):
+        run_campaign(
+            spec=spec,
+            session=session,
+            init_code=init_code,
+            eval_src="def evaluate(p): return {'combined_score': 1.0}\n",
+            ports=ports,
+            prereg=prereg,
+            placebo_bank=bank,
+            placebo_bank_sha256=raw_bank_sha,
+        )
+    with pytest.raises(ValueError, match="placebo_bank_sha256"):
+        run_campaign(
+            spec=spec,
+            session=session,
+            init_code=init_code,
+            eval_src=eval_src,
+            ports=ports,
+            prereg=prereg,
+            placebo_bank={"sources": {"A1": [{"x": 1}]}},
+            placebo_bank_sha256="deadbeef",
+        )
+    tampered_prereg = dict(prereg, block_wall_s=999.0)
+    with pytest.raises(RuntimeError, match="config_sha256 invalid"):
+        run_campaign(
+            spec=spec,
+            session=session,
+            init_code=init_code,
+            eval_src=eval_src,
+            ports=ports,
+            prereg=tampered_prereg,
+            placebo_bank=bank,
+            placebo_bank_sha256=raw_bank_sha,
+        )
+
+
+class _IsolatedSubprocessFanoutRunner:
+    """Test-only FanoutRunner executing generated remote scripts in fresh `python -I -B`."""
+
+    def run(self, cmd: Any, *, input_text: str, timeout_s: float | None = None) -> subprocess.CompletedProcess[str]:
+        rows = []
+        for ln in input_text.splitlines():
+            if not ln.strip():
+                continue
+            item = json.loads(ln)
+            proc = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", item["code"]],
+                capture_output=True,
+                text=True,
+                timeout=float(item.get("timeout", 30.0)),
+                check=False,
+            )
+            rows.append(json.dumps({"id": item["id"], "stdout": proc.stdout, "stderr": proc.stderr, "error": ""}))
+        return subprocess.CompletedProcess(list(cmd), 0, "\n".join(rows) + "\n", "")
+
+
+def test_local_reference_vs_substrate_evaluator_parity(tmp_path: Path) -> None:
+    eval_src = (
+        "import importlib.util\n"
+        "def evaluate(path):\n"
+        "    spec = importlib.util.spec_from_file_location('cand', path)\n"
+        "    mod = importlib.util.module_from_spec(spec)\n"
+        "    spec.loader.exec_module(mod)\n"
+        "    val = mod.solve()\n"
+        "    return {'combined_score': float(val)}\n"
+    )
+    eval_path = tmp_path / "evaluator.py"
+    eval_path.write_text(eval_src, encoding="utf-8")
+    adapter = SubstratePythonEvaluatorAdapter(
+        atespace="parity-space", runner=_IsolatedSubprocessFanoutRunner()
+    )
+
+    # 1. Valid candidate: exact 0.0 score delta.
+    valid_src = "def solve():\n    return 0.625\n"
+    valid_path = tmp_path / "valid.py"
+    valid_path.write_text(valid_src, encoding="utf-8")
+    loc_valid = run_evaluator_local(eval_path, valid_path, timeout_s=10.0)
+    sub_valid = adapter.evaluate(eval_src, valid_src, timeout_s=10.0)
+    assert not sub_valid.failed
+    assert loc_valid.artifacts.get("eval_failed") != "true"
+    assert abs(loc_valid.metrics["combined_score"] - sub_valid.score) == 0.0
+
+    # 2. Invalid candidate: both fail with error diagnostic.
+    bad_src = "def solve():\n    raise ValueError('bad candidate')\n"
+    bad_path = tmp_path / "bad.py"
+    bad_path.write_text(bad_src, encoding="utf-8")
+    loc_bad = run_evaluator_local(eval_path, bad_path, timeout_s=10.0)
+    sub_bad = adapter.evaluate(eval_src, bad_src, timeout_s=10.0)
+    assert loc_bad.artifacts.get("eval_failed") == "true"
+    assert sub_bad.failed is True
+    assert "bad candidate" in sub_bad.error
+
+    # 3. Timeout: enforced inner deadline emits structured failure.
+    slow_src = "import time\ndef solve():\n    time.sleep(5.0)\n    return 1.0\n"
+    slow_path = tmp_path / "slow.py"
+    slow_path.write_text(slow_src, encoding="utf-8")
+    loc_slow = run_evaluator_local(eval_path, slow_path, timeout_s=1.0)
+    sub_slow = adapter.evaluate(eval_src, slow_src, timeout_s=1.0)
+    assert loc_slow.artifacts.get("eval_failed") == "true"
+    assert sub_slow.failed is True
+    assert "timed out" in sub_slow.error
+
+    # 4. Malformed outputs: missing marker and invalid JSON both fail closed.
+    missing_marker = SubstratePythonEvaluatorAdapter(
+        runner=_FakeFanoutRunner(json.dumps({"id": "eval", "stdout": "junk output", "stderr": "", "error": ""}) + "\n")
+    ).evaluate(eval_src, valid_src)
+    assert missing_marker.failed is True and "no_eval_marker" in missing_marker.error
+
+    bad_json = SubstratePythonEvaluatorAdapter(
+        runner=_FakeFanoutRunner(
+            json.dumps({"id": "eval", "stdout": "EVOSWARM_EVAL:{not-json\n", "stderr": "", "error": ""}) + "\n"
+        )
+    ).evaluate(eval_src, valid_src)
+    assert bad_json.failed is True and "no_eval_marker" in bad_json.error

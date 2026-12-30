@@ -163,11 +163,16 @@ def exact_paired_sign_flip_p(diffs: Sequence[float]) -> dict[str, Any]:
     }
 
 
+def canonical_json_sha256(obj: Any) -> str:
+    """Canonical SHA-256 of any JSON-serializable object."""
+    blob = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
+
+
 def canonical_config_sha256(prereg: dict[str, Any]) -> str:
     """Canonical SHA-256 of a preregistration dict excluding volatile timestamps."""
     filtered = {k: v for k, v in prereg.items() if k not in VOLATILE_PREREG_KEYS}
-    blob = json.dumps(filtered, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
-    return hashlib.sha256(blob).hexdigest()
+    return canonical_json_sha256(filtered)
 
 
 def validate_prereg_file(prereg_path: Path, expected_prereg: dict[str, Any]) -> str:
@@ -287,9 +292,9 @@ def compute_incumbent_curve_metrics(
     threshold = parent + float(improvement_delta)
     pts = sorted(
         (
-            (max(0.0, min(budget, float(t))), float(s))
+            (max(0.0, float(t)), float(s))
             for t, s in events
-            if math.isfinite(float(t)) and math.isfinite(float(s))
+            if math.isfinite(float(t)) and math.isfinite(float(s)) and float(t) <= budget
         ),
         key=lambda x: x[0],
     )
@@ -728,6 +733,8 @@ class CampaignSpec:
         if not sched:
             raise ValueError("CampaignSpec.schedule must be non-empty.")
         seen_ids: set[str] = set()
+        seen_pair_arms: set[tuple[int, str]] = set()
+        by_pair: dict[int, list[BlockSpec]] = {}
         for blk in sched:
             if not isinstance(blk, BlockSpec):
                 raise ValueError("CampaignSpec.schedule entries must be BlockSpec instances.")
@@ -738,11 +745,34 @@ class CampaignSpec:
                 raise ValueError(
                     f"Block {blk.block_id!r} references unknown arm_id {blk.arm_id!r}."
                 )
+            pair_arm_key = (blk.pair_idx, blk.arm_id)
+            if pair_arm_key in seen_pair_arms:
+                raise ValueError(
+                    f"Duplicate (pair_idx, arm_id) in CampaignSpec.schedule: "
+                    f"({blk.pair_idx}, {blk.arm_id!r})."
+                )
+            seen_pair_arms.add(pair_arm_key)
+            by_pair.setdefault(blk.pair_idx, []).append(blk)
             if arms_copy[blk.arm_id].mode == "placebo_telemetry" and not blk.placebo_source:
                 raise ValueError(
                     f"Block {blk.block_id!r} uses placebo_telemetry arm {blk.arm_id!r} "
                     "without a placebo_source."
                 )
+        if len(arms_copy) >= 2:
+            expected_arm_ids = set(arms_copy.keys())
+            for pair_idx, pair_blocks in sorted(by_pair.items()):
+                present_arm_ids = {b.arm_id for b in pair_blocks}
+                if present_arm_ids != expected_arm_ids:
+                    missing = sorted(expected_arm_ids - present_arm_ids)
+                    raise ValueError(
+                        f"Incomplete pair {pair_idx} in CampaignSpec.schedule: "
+                        f"missing arm(s) {missing}."
+                    )
+                seeds = {b.base_seed for b in pair_blocks}
+                if len(seeds) > 1:
+                    raise ValueError(
+                        f"Mismatched base_seed within pair {pair_idx}: {sorted(seeds)}."
+                    )
         object.__setattr__(self, "block_wall_s", float(self.block_wall_s))
         object.__setattr__(self, "stock_baseline_score", float(self.stock_baseline_score))
         object.__setattr__(self, "arms", arms_copy)
@@ -1442,40 +1472,55 @@ def _default_recipe_and_bounds() -> tuple[dict[str, Any], Any]:
 
 
 def compute_paired_summary(spec: CampaignSpec, blocks: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    """Compute per-arm aggregates and exact two-sided paired sign-flip p-value when 2 arms exist."""
+    """Compute per-arm aggregates and order-invariant exact paired sign-flip p-value."""
     arm_ids = sorted(spec.arms.keys())
     by_arm: dict[str, list[dict[str, Any]]] = {aid: [] for aid in arm_ids}
+    seen_pair_arms: set[tuple[int, str]] = set()
+    by_pair: dict[int, dict[str, float]] = {}
+    pair_seeds: dict[int, set[int]] = {}
+
     for blk in blocks:
         aid = str(blk.get("arm_id") or blk.get("arm") or "")
+        pid = int(blk["pair_idx"])
+        key = (pid, aid)
+        if key in seen_pair_arms:
+            raise ValueError(f"Duplicate (pair_idx, arm_id) in blocks: ({pid}, {aid!r}).")
+        seen_pair_arms.add(key)
         by_arm.setdefault(aid, []).append(blk)
+        by_pair.setdefault(pid, {})[aid] = float(blk["best_score"])
+        raw_seed = blk.get("pair_base_seed", blk.get("base_seed"))
+        if raw_seed is not None:
+            pair_seeds.setdefault(pid, set()).add(int(raw_seed))
 
     arm_stats: dict[str, Any] = {}
     for aid, rows in by_arm.items():
-        scores = [float(r["best_score"]) for r in rows]
+        sorted_rows = sorted(rows, key=lambda r: (int(r["pair_idx"]), str(r["block_id"])))
+        scores = [float(r["best_score"]) for r in sorted_rows]
         arm_stats[aid] = {
-            "n_blocks": len(rows),
+            "n_blocks": len(sorted_rows),
             "mean_best_score": round(sum(scores) / len(scores), 6) if scores else 0.0,
-            "block_ids": [r["block_id"] for r in rows],
+            "block_ids": [r["block_id"] for r in sorted_rows],
         }
 
     paired_test: dict[str, Any] | None = None
-    if len(arm_ids) == 2:
+    if len(arm_ids) >= 2:
+        expected_arm_ids = set(arm_ids)
+        for pid, pair_map in sorted(by_pair.items()):
+            present = set(pair_map.keys())
+            if present != expected_arm_ids:
+                missing = sorted(expected_arm_ids - present)
+                raise ValueError(f"Incomplete pair {pid} in blocks: missing arm(s) {missing}.")
+            seeds = pair_seeds.get(pid, set())
+            if len(seeds) > 1:
+                raise ValueError(f"Mismatched base_seed within pair {pid}: {sorted(seeds)}.")
+
+    if len(arm_ids) == 2 and by_pair:
         a_id, b_id = arm_ids[0], arm_ids[1]
-        by_pair: dict[int, dict[str, float]] = {}
-        for blk in blocks:
-            aid = str(blk.get("arm_id") or blk.get("arm") or "")
-            pid = int(blk["pair_idx"])
-            by_pair.setdefault(pid, {})[aid] = float(blk["best_score"])
-        diffs = [
-            pair[a_id] - pair[b_id]
-            for _, pair in sorted(by_pair.items())
-            if a_id in pair and b_id in pair
-        ]
-        if diffs:
-            paired_test = {
-                "contrast": f"{a_id} - {b_id}",
-                **exact_paired_sign_flip_p(diffs),
-            }
+        diffs = [pair[a_id] - pair[b_id] for _, pair in sorted(by_pair.items())]
+        paired_test = {
+            "contrast": f"{a_id} - {b_id}",
+            **exact_paired_sign_flip_p(diffs),
+        }
     return {"arms": arm_stats, "paired_test": paired_test}
 
 
@@ -1596,18 +1641,23 @@ def run_block(
     attempt_counter = 0
     valid_subs = 0
     eval_failures = 0
+    late_completions = 0
+    late_best_score = parent_score
     truncations = 0
     http_errors = 0
     last_error = ""
     current_recipe = copy.deepcopy(starting_recipe)
     current_uri = starting_coding_uri
     current_sha = "initial"
+    rollback_unconfirmed = False
+    active_unconfirmed_repo: str | None = None
     incumbent_cache = IncumbentCanaryCache()
     swaps_attempted = 0
     swaps_accepted = 0
     swaps_rejected = 0
     swap_errors = 0
     swap_records: list[dict[str, Any]] = []
+    out_dir.mkdir(parents=True, exist_ok=True)
     block_best_path.write_text(best_code, encoding="utf-8")
 
     def _live_window_stats() -> dict[str, Any]:
@@ -1637,8 +1687,17 @@ def run_block(
         pause_event.set()
 
     def _worker(wid: int) -> None:
+        try:
+            _worker_loop(wid)
+        except BaseException:
+            abort_event.set()
+            pause_event.set()
+            raise
+
+    def _worker_loop(wid: int) -> None:
         nonlocal best_code, best_score, last_improve_t, attempt_counter, top_archive
-        nonlocal valid_subs, eval_failures, truncations, http_errors, last_error, inflight_count
+        nonlocal valid_subs, eval_failures, late_completions, late_best_score
+        nonlocal truncations, http_errors, last_error, inflight_count
         while not budget.expired() and not abort_event.is_set():
             if not pause_event.wait(timeout=0.25):
                 continue
@@ -1773,15 +1832,28 @@ def run_block(
                     continue
 
                 ev = ports.evaluator.evaluate(eval_src, code)
-                t_eval = round(budget.elapsed_s, 3)
+                raw_t_eval = budget.elapsed_s
+                t_eval = round(raw_t_eval, 3)
+                is_late = raw_t_eval > wall_budget_s
                 nov = diff_novelty(cur_code, code)
                 improved = False
                 with state_lock:
                     valid_subs += 1
                     budget.eval_s += ev.wall_s
-                    if ev.failed:
+                    if is_late:
+                        late_completions += 1
+                        if (not ev.failed) and ev.score > late_best_score:
+                            late_best_score = ev.score
+                        if ev.failed:
+                            eval_failures += 1
+                    elif ev.failed:
                         eval_failures += 1
                         last_error = ev.error
+                        score_events.append((t_eval, best_score))
+                        recent_window.append({"truncated": is_trunc, "failed": True})
+                        ledger_lines.append(
+                            f"- #{my_idx}: score={ev.score:.5f} fail=True best=False hyp={hyp[:55]}"
+                        )
                     else:
                         if ev.score > 0.0:
                             top_archive = update_top_archive(top_archive, ev.score, code, nsha, max_size=3)
@@ -1792,11 +1864,11 @@ def run_block(
                             last_error = ""
                             improved = True
                             block_best_path.write_text(best_code, encoding="utf-8")
-                    score_events.append((t_eval, best_score))
-                    recent_window.append({"truncated": is_trunc, "failed": ev.failed})
-                    ledger_lines.append(
-                        f"- #{my_idx}: score={ev.score:.5f} fail={ev.failed} best={improved} hyp={hyp[:55]}"
-                    )
+                        score_events.append((t_eval, best_score))
+                        recent_window.append({"truncated": is_trunc, "failed": False})
+                        ledger_lines.append(
+                            f"- #{my_idx}: score={ev.score:.5f} fail=False best={improved} hyp={hyp[:55]}"
+                        )
                 append_jsonl(
                     block_events_path,
                     {
@@ -1817,6 +1889,7 @@ def run_block(
                         "best_score": best_score,
                         "improved": improved,
                         "failed": ev.failed,
+                        "late_after_budget": is_late,
                         "diff_novelty": nov,
                         "hypothesis": hyp,
                         "error": ev.error[:200],
@@ -1831,6 +1904,7 @@ def run_block(
     def _run_steward_tick(tick_idx: int, tick_s: float) -> None:
         nonlocal current_recipe, current_uri, current_sha
         nonlocal swaps_attempted, swaps_accepted, swaps_rejected, swap_errors
+        nonlocal rollback_unconfirmed, active_unconfirmed_repo
         live_stats = _live_window_stats()
         panel_id = (block.pair_idx + tick_idx) % 6
         if arm_policy.mode == "static":
@@ -1994,6 +2068,9 @@ def run_block(
                 rollback_ok = False
                 rollback_err = f"{type(rb_exc).__name__}: {rb_exc}"
             if not rollback_ok:
+                rollback_unconfirmed = True
+                if staging_repo in created_staging_repos:
+                    active_unconfirmed_repo = staging_repo
                 abort_event.set()
                 rec = {
                     "t_s": round(budget.elapsed_s, 2),
@@ -2033,20 +2110,51 @@ def run_block(
         finally:
             _resume_workers()
 
+    block_exc: BaseException | None = None
     with ThreadPoolExecutor(max_workers=worker_count) as pool:
         futs = [pool.submit(_worker, i) for i in range(worker_count)]
         try:
             for tick_idx, tick_s in enumerate(arm_policy.cadence_s):
                 while not budget.expired() and not abort_event.is_set() and budget.elapsed_s < tick_s:
-                    time.sleep(min(0.5, max(0.01, tick_s - budget.elapsed_s)))
+                    if any(f.done() and f.exception() is not None for f in futs):
+                        abort_event.set()
+                        pause_event.set()
+                        break
+                    abort_event.wait(timeout=min(0.5, max(0.01, tick_s - budget.elapsed_s)))
+                if any(f.done() and f.exception() is not None for f in futs):
+                    abort_event.set()
+                    pause_event.set()
                 if budget.expired() or abort_event.is_set():
                     break
                 _run_steward_tick(tick_idx, tick_s)
+        except BaseException as exc:  # noqa: BLE001
+            block_exc = exc
+            abort_event.set()
+            pause_event.set()
         finally:
+            worker_exc: BaseException | None = None
             for fut in futs:
-                fut.result()
+                try:
+                    fut.result()
+                except BaseException as exc:  # noqa: BLE001
+                    abort_event.set()
+                    pause_event.set()
+                    if worker_exc is None:
+                        worker_exc = exc
+            if block_exc is None and worker_exc is not None:
+                block_exc = worker_exc
 
-    if abort_event.is_set():
+    if rollback_unconfirmed:
+        protected = {r for r in created_staging_repos if f"hf://{r}" == current_uri}
+        if active_unconfirmed_repo:
+            protected.add(active_unconfirmed_repo)
+        delete_tracked_staging_repos(
+            created_staging_repos,
+            delete_fn=ports.staging.delete,
+            protected_repos=protected,
+        )
+        if block_exc is not None:
+            raise block_exc
         raise RuntimeError(f"Block {block_id} aborted due to unconfirmed rollback.")
 
     rollback_ok, cleaned_repos, cleanup_errors, reset_err = finalize_block_repos(
@@ -2057,6 +2165,14 @@ def run_block(
         reset_fn=lambda uri: ports.admin.swap("role/coding", uri=uri, require_lora_name=False),
         delete_fn=ports.staging.delete,
     )
+    if block_exc is not None:
+        if not rollback_ok:
+            raise RuntimeError(
+                f"Block {block_id} failed ({type(block_exc).__name__}: {block_exc}) "
+                f"and final route reset to {starting_coding_uri} failed ({reset_err}); "
+                f"retained active repo(s): {cleanup_errors}"
+            ) from block_exc
+        raise block_exc
     if not rollback_ok:
         raise RuntimeError(
             f"Block {block_id} final route reset to {starting_coding_uri} failed ({reset_err}); "
@@ -2092,6 +2208,8 @@ def run_block(
         "attempts": attempt_counter,
         "valid_subs": valid_subs,
         "eval_failures": eval_failures,
+        "late_completions": late_completions,
+        "late_best_score": late_best_score,
         "truncations": truncations,
         "http_errors": http_errors,
         "swaps_attempted": swaps_attempted,
@@ -2111,6 +2229,87 @@ def run_block(
     return summary
 
 
+def _verify_supplied_prereg(
+    *,
+    spec: CampaignSpec,
+    prereg: dict[str, Any],
+    init_sha: str,
+    eval_sha: str,
+    bank_sha: str,
+    has_placebo_bank: bool,
+) -> None:
+    """Verify actual input hashes, config hash, and schedule fields against supplied `prereg`."""
+    if prereg.get("initial_program_sha256") != init_sha:
+        raise ValueError(
+            f"prereg initial_program_sha256 mismatch: "
+            f"expected={prereg.get('initial_program_sha256')!r}, actual={init_sha!r}"
+        )
+    if prereg.get("evaluator_sha256") != eval_sha:
+        raise ValueError(
+            f"prereg evaluator_sha256 mismatch: "
+            f"expected={prereg.get('evaluator_sha256')!r}, actual={eval_sha!r}"
+        )
+    prereg_bank_sha = str(prereg.get("placebo_bank_sha256") or "")
+    if has_placebo_bank or prereg_bank_sha:
+        if prereg_bank_sha != bank_sha:
+            raise ValueError(
+                f"prereg placebo_bank_sha256 mismatch: "
+                f"expected={prereg_bank_sha!r}, actual={bank_sha!r}"
+            )
+    stored_cfg_sha = str(prereg.get("config_sha256") or "")
+    recomp_cfg_sha = canonical_config_sha256(prereg)
+    if stored_cfg_sha and stored_cfg_sha != recomp_cfg_sha:
+        raise RuntimeError(
+            f"Supplied prereg config_sha256 invalid: "
+            f"stored={stored_cfg_sha!r}, recomputed={recomp_cfg_sha!r}"
+        )
+    if "task_name" in prereg and str(prereg["task_name"]) != spec.task_name:
+        raise ValueError(
+            f"prereg task_name mismatch: prereg={prereg['task_name']!r}, spec={spec.task_name!r}"
+        )
+    if "block_wall_s" in prereg and float(prereg["block_wall_s"]) != spec.block_wall_s:
+        raise ValueError(
+            f"prereg block_wall_s mismatch: prereg={prereg['block_wall_s']!r}, spec={spec.block_wall_s!r}"
+        )
+    if "worker_count" in prereg and int(prereg["worker_count"]) != spec.worker_count:
+        raise ValueError(
+            f"prereg worker_count mismatch: prereg={prereg['worker_count']!r}, spec={spec.worker_count!r}"
+        )
+    if "schedule" in prereg:
+        raw_sched = prereg["schedule"]
+        if not isinstance(raw_sched, list) or len(raw_sched) != len(spec.schedule):
+            raise ValueError("prereg schedule length does not match CampaignSpec.schedule.")
+        pair_seeds = prereg.get("pair_base_seeds")
+        for idx, (raw_blk, blk) in enumerate(zip(raw_sched, spec.schedule)):
+            if not isinstance(raw_blk, dict):
+                raise ValueError(f"prereg schedule[{idx}] must be an object.")
+            if str(raw_blk.get("block_id")) != blk.block_id:
+                raise ValueError(
+                    f"prereg schedule[{idx}].block_id mismatch: "
+                    f"{raw_blk.get('block_id')!r} != {blk.block_id!r}"
+                )
+            if int(raw_blk.get("pair_idx", -1)) != blk.pair_idx:
+                raise ValueError(
+                    f"prereg schedule[{idx}].pair_idx mismatch: "
+                    f"{raw_blk.get('pair_idx')!r} != {blk.pair_idx!r}"
+                )
+            raw_arm = str(raw_blk.get("arm_id") or raw_blk.get("arm") or "")
+            if raw_arm != blk.arm_id:
+                raise ValueError(
+                    f"prereg schedule[{idx}].arm_id mismatch: {raw_arm!r} != {blk.arm_id!r}"
+                )
+            if "base_seed" in raw_blk:
+                expected_seed = int(raw_blk["base_seed"])
+            elif isinstance(pair_seeds, list) and blk.pair_idx < len(pair_seeds):
+                expected_seed = int(pair_seeds[blk.pair_idx])
+            else:
+                expected_seed = blk.base_seed
+            if expected_seed != blk.base_seed:
+                raise ValueError(
+                    f"prereg schedule[{idx}] base_seed mismatch: {expected_seed} != {blk.base_seed}"
+                )
+
+
 def run_campaign(
     *,
     spec: CampaignSpec,
@@ -2120,6 +2319,7 @@ def run_campaign(
     ports: CampaignPorts,
     prereg: dict[str, Any] | None = None,
     placebo_bank: dict[str, Any] | None = None,
+    placebo_bank_sha256: str | None = None,
     staging_prefix: str | None = None,
     base_system_prompt: str | None = None,
     submit_tool: dict[str, Any] | None = None,
@@ -2131,22 +2331,28 @@ def run_campaign(
     """Verify preregistration, run all scheduled blocks, and write paired summary JSON."""
     init_sha = hashlib.sha256(init_code.encode("utf-8")).hexdigest()
     eval_sha = hashlib.sha256(eval_src.encode("utf-8")).hexdigest()
-    bank_sha = (
-        hashlib.sha256(
-            json.dumps(placebo_bank, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
-        ).hexdigest()
-        if placebo_bank is not None
-        else ""
-    )
-    effective_prereg = (
-        dict(prereg)
-        if prereg is not None
-        else spec.to_prereg_dict(
+    if placebo_bank_sha256 is not None:
+        bank_sha = str(placebo_bank_sha256)
+    elif placebo_bank is not None:
+        bank_sha = canonical_json_sha256(placebo_bank)
+    else:
+        bank_sha = ""
+    if prereg is not None:
+        _verify_supplied_prereg(
+            spec=spec,
+            prereg=prereg,
+            init_sha=init_sha,
+            eval_sha=eval_sha,
+            bank_sha=bank_sha,
+            has_placebo_bank=placebo_bank is not None,
+        )
+        effective_prereg = dict(prereg)
+    else:
+        effective_prereg = spec.to_prereg_dict(
             initial_program_sha256=init_sha,
             evaluator_sha256=eval_sha,
             placebo_bank_sha256=bank_sha,
         )
-    )
     prereg_path = session.path("prereg.json")
     expected_sha = validate_prereg_file(prereg_path, effective_prereg)
     if not prereg_path.exists():
@@ -2216,6 +2422,7 @@ __all__ = [
     "StaticArmSwapError",
     "SubstratePythonEvaluatorAdapter",
     "canonical_config_sha256",
+    "canonical_json_sha256",
     "compute_attempt_seed",
     "compute_incumbent_curve_metrics",
     "compute_paired_summary",

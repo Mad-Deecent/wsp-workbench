@@ -296,6 +296,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         ports=ports,
         prereg=prereg,
         placebo_bank=placebo_bank,
+        placebo_bank_sha256=actual_bank_sha,
         staging_prefix=getattr(args, "staging_prefix", None),
     )
     print(f"[M4.2 CAMPAIGN COMPLETE] All {len(campaign_spec.schedule)} blocks finished.", flush=True)

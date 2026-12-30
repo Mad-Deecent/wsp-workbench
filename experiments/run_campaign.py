@@ -86,6 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         ports=ports,
         prereg=prereg,
         placebo_bank=placebo_bank,
+        placebo_bank_sha256=bank_sha,
         staging_prefix=args.staging_prefix,
     )
     print(f"[{spec.campaign_name} COMPLETE] {len(spec.schedule)} blocks finished.", flush=True)

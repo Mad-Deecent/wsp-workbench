@@ -127,6 +127,7 @@ def main(
     eval_src = (task_dir / "evaluator.py").read_text(encoding="utf-8")
     bank_bytes = Path(os.environ.get("WSP_PLACEBO_BANK", str(HERE / "placebo_telemetry_bank.json"))).read_bytes()
     bank = json.loads(bank_bytes.decode("utf-8"))
+    bank_sha = hashlib.sha256(bank_bytes).hexdigest()
 
     spec = build_extension_spec(
         tag=args.tag,
@@ -137,7 +138,7 @@ def main(
     prereg = spec.to_prereg_dict(
         initial_program_sha256=hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
         evaluator_sha256=hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
-        placebo_bank_sha256=hashlib.sha256(bank_bytes).hexdigest(),
+        placebo_bank_sha256=bank_sha,
     )
     session = CampaignSession.open(
         out_dir=Path(args.out_dir),
@@ -173,6 +174,7 @@ def main(
         ports=ports,
         prereg=prereg,
         placebo_bank=bank,
+        placebo_bank_sha256=bank_sha,
         staging_prefix=staging_prefix,
         summary_filename=f"campaign_raw_summary_{args.tag}.json",
     )
