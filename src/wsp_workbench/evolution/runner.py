@@ -1316,7 +1316,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 prior_ckpt_rel = session.checkpoint_path
                 baseline_oe_usage = session.baseline_checkpoint_usage()
                 if gen.max_token_budget is not None:
-                    spent = int(session.usage_totals["total_tokens"])
+                    spent = int(session.budget_spent_tokens)
                     remaining = int(gen.max_token_budget) - spent
                     if remaining <= 0:
                         raise SessionError(
@@ -1673,6 +1673,15 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 token_source=token_source,
                 baseline_checkpoint_totals=baseline_oe_usage,
             )
+            oe_delta_total = max(
+                0,
+                int(openevolve_tokens["total_tokens"]) - int(baseline_oe_usage.get("total_tokens", 0) or 0),
+            )
+            proxy_total_with_estimates = int(proxy_tokens["total_tokens"]) if proxy_tokens is not None else 0
+            segment_budget_spent = max(proxy_total_with_estimates, oe_delta_total, int(usage_delta["total_tokens"]))
+            budget_estimated = bool(
+                proxy_estimated_usage and proxy_total_with_estimates >= oe_delta_total
+            )
             seg_record = session.commit_segment(
                 run_id=resolved_run_id,
                 trace=seg_trace,
@@ -1680,6 +1689,8 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 checkpoint_path=new_ckpt_rel,
                 token_source=token_source,
                 usage_delta=usage_delta,
+                budget_spent_tokens=segment_budget_spent,
+                budget_estimated=budget_estimated,
                 raw_openevolve_totals=openevolve_tokens,
                 git_sha=cur_git.git_sha,
                 dirty=cur_git.dirty,
@@ -1689,9 +1700,13 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 proxy_complete=proxy_complete,
             )
             session_totals = session.usage_totals
+            session_budget_spent = session.budget_spent_tokens
             totals = {**totals, **session_totals}
             token_accounting["segment_usage_delta"] = usage_delta
             token_accounting["session_totals"] = session_totals
+            token_accounting["budget_spent_tokens"] = segment_budget_spent
+            token_accounting["budget_estimated"] = budget_estimated
+            token_accounting["session_budget_spent_tokens"] = session_budget_spent
             if effective_proxy_budget is not None:
                 token_accounting["effective_proxy_budget"] = effective_proxy_budget
             session_fields = {
@@ -1702,6 +1717,9 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 "segment_index": seg_record["segment_index"],
                 "segment_usage_delta": usage_delta,
                 "session_totals": session_totals,
+                "budget_spent_tokens": segment_budget_spent,
+                "budget_estimated": budget_estimated,
+                "session_budget_spent_tokens": session_budget_spent,
                 "trace_dir": seg_trace.trace_dir_rel,
                 "events_jsonl": seg_trace.events_jsonl_rel,
                 "resumed": spec.resume_from is not None,

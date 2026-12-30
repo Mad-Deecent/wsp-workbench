@@ -1323,3 +1323,149 @@ def test_resume_deducts_spent_tokens_from_max_token_budget_and_blocks_exhausted(
             run_evolve(RunSpec(**spec_kwargs, resume_from=session_dir))
     assert seen_budgets == [500, 320]
     assert run_calls == 2
+
+
+def test_estimated_proxy_usage_debited_against_resume_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a provider omits usage, proxy estimates must still debit `max_token_budget` on resume."""
+    prog, ev, cfg = _make_task_files(tmp_path)
+    session_dir = tmp_path / "est_budget_sess"
+    seen_budgets: list[int | None] = []
+    proxy_stats_seq = [
+        {"prompt_tokens": 300, "completion_tokens": 178, "total_tokens": 478, "estimated_usage_requests": 1},
+        {"prompt_tokens": 360, "completion_tokens": 208, "total_tokens": 568, "estimated_usage_requests": 1},
+    ]
+    run_calls = 0
+
+    class _FakeEstProxy:
+        def __init__(self, **kwargs: Any) -> None:
+            seen_budgets.append(kwargs.get("max_tokens_budget"))
+            self.url = "http://127.0.0.1:18081/v1"
+            self._stats = proxy_stats_seq[len(seen_budgets) - 1]
+
+        def __enter__(self) -> "_FakeEstProxy":
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+        def stats(self) -> dict[str, int]:
+            return dict(self._stats)
+
+    def _fake_run(**kwargs: Any) -> SimpleNamespace:
+        nonlocal run_calls
+        run_calls += 1
+        # OpenEvolve reports zero usage because upstream omitted `usage`.
+        _write_valid_checkpoint(
+            Path(kwargs["output_dir"]), run_calls * 2, prompt_tokens=0, completion_tokens=0
+        )
+        return SimpleNamespace(
+            best_score=1.0,
+            metrics={"combined_score": 1.0},
+            best_program=SimpleNamespace(artifacts_json="{}"),
+        )
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.HostLLMProxy", _FakeEstProxy)
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolution", _fake_run)
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.runner.git_provenance",
+        lambda _dir=None: GitProvenance(git_sha=_DUMMY_GIT_1, dirty=False),
+    )
+
+    spec_kwargs = dict(
+        initial_program=prog,
+        evaluator=ev,
+        config_path=cfg,
+        iterations=2,
+        seed=7,
+        generator=GeneratorSpec(
+            mode="vllm",
+            model="stub-model",
+            base_url="http://127.0.0.1:9999/v1",
+            api_key="EMPTY",
+            max_token_budget=100_000,
+        ),
+    )
+
+    s0 = run_evolve(RunSpec(**spec_kwargs, session_dir=session_dir))
+    assert seen_budgets == [100_000]
+    assert s0["token_accounting"]["source"] == TOKEN_SOURCE_FALLBACK
+    assert s0["token_accounting"]["proxy_estimated_usage"] is True
+    assert s0["budget_spent_tokens"] == 478
+    assert s0["budget_estimated"] is True
+    assert s0["session_budget_spent_tokens"] == 478
+
+    s1 = run_evolve(RunSpec(**spec_kwargs, resume_from=session_dir))
+    assert seen_budgets == [100_000, 100_000 - 478]
+    assert s1["budget_spent_tokens"] == 568
+    assert s1["budget_estimated"] is True
+    assert s1["session_budget_spent_tokens"] == 478 + 568
+    assert RunSession.load(session_dir).budget_spent_tokens == 1046
+
+
+@pytest.mark.parametrize(
+    "bad_last_iteration",
+    ["MISSING", None, True, 4.5, -1, 1],
+)
+def test_checkpoint_missing_or_invalid_last_iteration_rejected_before_promotion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_last_iteration: Any,
+) -> None:
+    """Malformed or regressed `last_iteration` must fail closed and preserve checkpoint_2."""
+    prog, ev, cfg = _make_task_files(tmp_path)
+    session_dir = tmp_path / "bad_iter_sess"
+    call_idx = 0
+
+    def _fake_run(**kwargs: Any) -> SimpleNamespace:
+        nonlocal call_idx
+        call_idx += 1
+        out = Path(kwargs["output_dir"])
+        if call_idx == 1:
+            _write_valid_checkpoint(out, 2, prompt_tokens=60, completion_tokens=40)
+        else:
+            rel = _write_valid_checkpoint(out, 4, prompt_tokens=120, completion_tokens=80)
+            meta_path = out / rel / "metadata.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if bad_last_iteration == "MISSING":
+                meta.pop("last_iteration", None)
+            else:
+                meta["last_iteration"] = bad_last_iteration
+            meta_path.write_text(json.dumps(meta), encoding="utf-8")
+        return SimpleNamespace(
+            best_score=1.0,
+            metrics={"combined_score": 1.0},
+            best_program=SimpleNamespace(artifacts_json="{}"),
+        )
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolution", _fake_run)
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.runner.git_provenance",
+        lambda _dir=None: GitProvenance(git_sha=_DUMMY_GIT_1, dirty=False),
+    )
+
+    spec_kwargs = dict(
+        initial_program=prog,
+        evaluator=ev,
+        config_path=cfg,
+        iterations=2,
+        seed=7,
+        generator=GeneratorSpec(
+            mode="vllm",
+            model="stub-model",
+            base_url="http://127.0.0.1:9999/v1",
+            api_key="EMPTY",
+        ),
+    )
+    run_evolve(RunSpec(**spec_kwargs, session_dir=session_dir))
+    ckpt2 = RunSession.load(session_dir).checkpoint_path
+    assert ckpt2 is not None and ckpt2.endswith("/checkpoints/checkpoint_2")
+
+    with pytest.raises(SessionCheckpointError):
+        run_evolve(RunSpec(**spec_kwargs, resume_from=session_dir))
+
+    reloaded = RunSession.load(session_dir)
+    assert reloaded.checkpoint_path == ckpt2
+    assert reloaded.iterations_completed == 2
+    assert len(reloaded.segments) == 1

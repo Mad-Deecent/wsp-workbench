@@ -319,9 +319,10 @@ def validate_checkpoint_dir(
             f"Incomplete checkpoint {norm_rel!r}: missing metadata.json."
         )
     metadata = _read_json_dict(meta_path, label="checkpoint metadata.json")
-    if "last_iteration" in metadata and not _is_nonneg_int(metadata["last_iteration"]):
+    if "last_iteration" not in metadata or not _is_nonneg_int(metadata["last_iteration"]):
         raise SessionCheckpointError(
-            f"Invalid checkpoint metadata.json last_iteration: {metadata['last_iteration']!r}."
+            f"Incomplete or invalid checkpoint metadata.json last_iteration: "
+            f"{metadata.get('last_iteration')!r} (expected non-negative int)."
         )
     if "token_usage" in metadata:
         _validate_token_usage_dict(metadata["token_usage"], label="checkpoint metadata.token_usage")
@@ -434,6 +435,17 @@ def sum_segment_usage_deltas(segments: list[dict[str, Any]]) -> dict[str, int]:
     return totals
 
 
+def sum_segment_budget_spent(segments: list[dict[str, Any]]) -> int:
+    """Sum conservative per-segment budget debits (including estimated proxy usage)."""
+    total = 0
+    for seg in segments:
+        raw = seg.get("budget_spent_tokens")
+        if raw is None:
+            raw = (seg.get("usage_delta") or {}).get("total_tokens", 0)
+        total += int(raw or 0)
+    return total
+
+
 def _verify_provenance(
     *,
     recorded_git_sha: str | None,
@@ -538,6 +550,14 @@ def _validate_ledger_dict(session_dir: Path, doc: dict[str, Any]) -> dict[str, A
         seg["usage_delta"] = _validate_token_usage_dict(
             seg.get("usage_delta"), label=f"segment[{idx}].usage_delta"
         )
+        if "budget_spent_tokens" in seg and not _is_nonneg_int(seg["budget_spent_tokens"]):
+            raise SessionError(
+                f"Invalid segment[{idx}].budget_spent_tokens: {seg['budget_spent_tokens']!r}."
+            )
+        if "budget_estimated" in seg and type(seg["budget_estimated"]) is not bool:
+            raise SessionError(
+                f"Invalid segment[{idx}].budget_estimated: {seg['budget_estimated']!r}."
+            )
         trace_dir = seg.get("trace_dir")
         if not isinstance(trace_dir, str):
             raise SessionPathError(f"Invalid segment[{idx}].trace_dir type.")
@@ -731,6 +751,10 @@ class RunSession:
         return sum_segment_usage_deltas(self._state["segments"])
 
     @property
+    def budget_spent_tokens(self) -> int:
+        return sum_segment_budget_spent(self._state["segments"])
+
+    @property
     def next_segment_index(self) -> int:
         return len(self._state["segments"])
 
@@ -738,6 +762,7 @@ class RunSession:
         out = dict(self._state)
         out["segments"] = [dict(s) for s in self._state["segments"]]
         out["usage_totals"] = self.usage_totals
+        out["budget_spent_tokens"] = self.budget_spent_tokens
         return out
 
     def lock(self) -> SessionLock:
@@ -787,6 +812,7 @@ class RunSession:
             "iterations_completed": 0,
             "checkpoint_path": None,
             "usage_totals": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            "budget_spent_tokens": 0,
             "segments": [],
         }
         if resolved_inputs is not None:
@@ -877,6 +903,8 @@ class RunSession:
         checkpoint_path: str | None,
         token_source: str,
         usage_delta: dict[str, int],
+        budget_spent_tokens: int | None = None,
+        budget_estimated: bool = False,
         raw_openevolve_totals: dict[str, int] | None = None,
         git_sha: str | None = None,
         dirty: bool | None = None,
@@ -899,6 +927,15 @@ class RunSession:
         if not _is_nonneg_int(iterations_delta):
             raise ValueError(f"iterations_delta must be non-negative int, got {iterations_delta!r}.")
         norm_delta = _validate_token_usage_dict(usage_delta, label="usage_delta")
+        eff_budget_spent = (
+            norm_delta["total_tokens"]
+            if budget_spent_tokens is None
+            else budget_spent_tokens
+        )
+        if not _is_nonneg_int(eff_budget_spent):
+            raise ValueError(
+                f"budget_spent_tokens must be non-negative int, got {eff_budget_spent!r}."
+            )
         if token_source not in _VALID_TOKEN_SOURCES:
             raise ValueError(f"Unsupported token_source {token_source!r}.")
 
@@ -924,7 +961,12 @@ class RunSession:
         next_segments = list(self._state["segments"])
         seg_index = len(next_segments)
         prev_iters = int(self._state["iterations_completed"])
-        if norm_ckpt is not None and ckpt_meta is not None and "last_iteration" in ckpt_meta:
+        if norm_ckpt is not None:
+            assert ckpt_meta is not None
+            if "last_iteration" not in ckpt_meta or not _is_nonneg_int(ckpt_meta["last_iteration"]):
+                raise SessionCheckpointError(
+                    f"Checkpoint {norm_ckpt!r} missing valid non-negative int last_iteration."
+                )
             ckpt_last_iter = int(ckpt_meta["last_iteration"])
             if ckpt_last_iter < prev_iters:
                 raise SessionCheckpointError(
@@ -954,6 +996,8 @@ class RunSession:
             "token_source": token_source,
             "proxy_complete": bool(proxy_complete),
             "usage_delta": norm_delta,
+            "budget_spent_tokens": eff_budget_spent,
+            "budget_estimated": bool(budget_estimated),
         }
         if raw_openevolve_totals is not None:
             seg_record["raw_openevolve_totals"] = _validate_token_usage_dict(
@@ -971,6 +1015,7 @@ class RunSession:
                 "checkpoint_path": next_ckpt,
                 "segments": next_segments,
                 "usage_totals": sum_segment_usage_deltas(next_segments),
+                "budget_spent_tokens": sum_segment_budget_spent(next_segments),
             }
         )
         write_ledger_atomic(self.session_dir, next_state)
@@ -1003,6 +1048,7 @@ __all__ = [
     "fsync_checkpoint_dir",
     "git_provenance",
     "sha256_file",
+    "sum_segment_budget_spent",
     "sum_segment_usage_deltas",
     "validate_checkpoint_dir",
     "validate_relative_session_path",
