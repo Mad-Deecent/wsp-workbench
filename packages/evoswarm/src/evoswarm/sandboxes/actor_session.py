@@ -111,12 +111,30 @@ def is_not_found_error(detail: str) -> bool:
     return "not found" in low or "notfound" in low or "does not exist" in low
 
 
-def _has_selectable_fileno(stream: Any) -> bool:
+def _is_already_exists_error(detail: str) -> bool:
+    return "already exists" in (detail or "").lower()
+
+
+def _selectable_fileno(stream: Any) -> int | None:
     try:
         fd = stream.fileno()
     except (AttributeError, io.UnsupportedOperation, OSError, TypeError, ValueError):
-        return False
-    return isinstance(fd, int) and fd >= 0
+        return None
+    return fd if isinstance(fd, int) and fd >= 0 else None
+
+
+def _match_proxy_port(buf: bytearray) -> int | None:
+    while True:
+        newline = buf.find(b"\n")
+        if newline < 0:
+            break
+        line = bytes(buf[:newline])
+        del buf[: newline + 1]
+        match = _PROXY_READY_RE.search(line)
+        if match:
+            return int(match.group(1))
+    match = _PROXY_READY_RE.search(buf)
+    return int(match.group(1)) if match else None
 
 
 class SubstrateActorSession:
@@ -145,10 +163,13 @@ class SubstrateActorSession:
         self.boot_ms: float | None = None
         self.last_teardown_error: str = ""
 
-    def _step_timeout(self, deadline: float | None) -> float:
+    def _remaining_timeout(self, deadline: float | None, default_timeout: float) -> float:
         if deadline is None:
-            return self.config.command_timeout_s
-        return max(1.0, min(self.config.command_timeout_s, deadline - time.monotonic()))
+            return default_timeout
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Substrate actor startup deadline expired")
+        return min(default_timeout, remaining)
 
     def _run_ate(
         self, *args: str, check: bool = True, timeout: float | None = None
@@ -163,7 +184,7 @@ class SubstrateActorSession:
             )
         return res
 
-    def _start_proxy(self) -> int:
+    def _start_proxy(self, *, ready_timeout_s: float) -> int:
         cmd = build_ate_cmd(
             self.config,
             "proxy",
@@ -179,27 +200,54 @@ class SubstrateActorSession:
         stderr = proc.stderr
         if stderr is None:
             raise RuntimeError(f"kubectl-ate proxy for actor {self.actor_name} opened no stderr pipe")
-        deadline = time.monotonic() + self.config.proxy_ready_timeout_s
-        use_select = _has_selectable_fileno(stderr)
-        while time.monotonic() < deadline:
-            remaining = max(0.05, deadline - time.monotonic())
-            if use_select:
+        deadline = time.monotonic() + ready_timeout_s
+        fd = _selectable_fileno(stderr)
+        if fd is not None:
+            try:
+                os.set_blocking(fd, False)
+                nonblocking = True
+            except (AttributeError, OSError):
+                nonblocking = False
+            buf = bytearray()
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
                 try:
-                    ready, _, _ = select.select([stderr], [], [], remaining)
-                except (io.UnsupportedOperation, OSError, TypeError, ValueError):
-                    use_select = False
-                else:
-                    if not ready:
+                    ready, _, _ = select.select([fd], [], [], remaining)
+                except (OSError, TypeError, ValueError):
+                    fd = None
+                    break
+                if not ready:
+                    break
+                eof = False
+                while True:
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except BlockingIOError:
                         break
-            line = stderr.readline()
-            if not line:
-                break
-            match = _PROXY_READY_RE.search(line)
-            if match:
-                return int(match.group(1))
+                    if not chunk:
+                        eof = True
+                        break
+                    buf.extend(chunk)
+                    port = _match_proxy_port(buf)
+                    if port is not None:
+                        return port
+                    if not nonblocking:
+                        break
+                if eof:
+                    break
+        if fd is None:
+            while time.monotonic() < deadline:
+                line = stderr.readline()
+                if not line:
+                    break
+                match = _PROXY_READY_RE.search(line)
+                if match:
+                    return int(match.group(1))
         raise TimeoutError(
             f"Timed out starting kubectl-ate proxy for actor {self.actor_name} "
-            f"after {self.config.proxy_ready_timeout_s}s"
+            f"after {ready_timeout_s}s"
         )
 
     def _stop_proxy(self) -> None:
@@ -245,29 +293,45 @@ class SubstrateActorSession:
             create_args.append(f"--template={self.config.template}")
 
         try:
+            create_timeout = self._remaining_timeout(deadline, self.config.command_timeout_s)
             self.actor_attempted = True
-            res = self._run_ate(*create_args, check=False, timeout=self._step_timeout(deadline))
+            res = self._run_ate(*create_args, check=False, timeout=create_timeout)
             if res.returncode != 0:
                 detail = (res.stderr or res.stdout or "").strip()
-                if idempotent_recreate and "already exists" in detail.lower():
+                if _is_already_exists_error(detail):
+                    if not idempotent_recreate:
+                        self.actor_attempted = False
+                        raise RuntimeError(
+                            f"kubectl-ate {' '.join(create_args)} failed (rc={res.returncode}): {detail}"
+                        )
                     # Clean up stale actor/policy from a crashed run and retry once.
                     for cleanup_args in (
                         ("suspend", "actor", self.actor_name, "-a", self.config.atespace, "--mode=sync"),
                         ("delete", "egress-policy", self.actor_name, "-a", self.config.atespace),
                         ("delete", "actor", self.actor_name, "-a", self.config.atespace),
                     ):
-                        self._run_ate(
-                            *cleanup_args,
-                            check=False,
-                            timeout=self._step_timeout(deadline),
+                        cleanup_timeout = self._remaining_timeout(
+                            deadline, self.config.command_timeout_s
                         )
-                    self._run_ate(*create_args, check=True, timeout=self._step_timeout(deadline))
+                        self._run_ate(*cleanup_args, check=False, timeout=cleanup_timeout)
+                    retry_timeout = self._remaining_timeout(deadline, self.config.command_timeout_s)
+                    self.actor_attempted = True
+                    retry_res = self._run_ate(*create_args, check=False, timeout=retry_timeout)
+                    if retry_res.returncode != 0:
+                        retry_detail = (retry_res.stderr or retry_res.stdout or "").strip()
+                        if _is_already_exists_error(retry_detail):
+                            self.actor_attempted = False
+                        raise RuntimeError(
+                            f"kubectl-ate {' '.join(create_args)} failed "
+                            f"(rc={retry_res.returncode}): {retry_detail}"
+                        )
                 else:
                     raise RuntimeError(
                         f"kubectl-ate {' '.join(create_args)} failed (rc={res.returncode}): {detail}"
                     )
 
             if egress_policy is not None:
+                policy_timeout = self._remaining_timeout(deadline, self.config.command_timeout_s)
                 with tempfile.NamedTemporaryFile(
                     "w", suffix=".json", delete=False, encoding="utf-8"
                 ) as tf:
@@ -275,7 +339,7 @@ class SubstrateActorSession:
                     tf_path = tf.name
                 try:
                     self.policy_attempted = True
-                    self._run_ate(
+                    policy_res = self._run_ate(
                         "create",
                         "egress-policy",
                         self.actor_name,
@@ -283,12 +347,22 @@ class SubstrateActorSession:
                         self.config.atespace,
                         "-f",
                         tf_path,
-                        check=True,
-                        timeout=self._step_timeout(deadline),
+                        check=False,
+                        timeout=policy_timeout,
                     )
+                    if policy_res.returncode != 0:
+                        policy_detail = (policy_res.stderr or policy_res.stdout or "").strip()
+                        if _is_already_exists_error(policy_detail):
+                            self.policy_attempted = False
+                        raise RuntimeError(
+                            f"kubectl-ate create egress-policy {self.actor_name} "
+                            f"-a {self.config.atespace} -f {tf_path} failed "
+                            f"(rc={policy_res.returncode}): {policy_detail}"
+                        )
                 finally:
                     Path(tf_path).unlink(missing_ok=True)
 
+            resume_timeout = self._remaining_timeout(deadline, self.config.command_timeout_s)
             self._run_ate(
                 "resume",
                 "actor",
@@ -296,9 +370,10 @@ class SubstrateActorSession:
                 "-a",
                 self.config.atespace,
                 check=True,
-                timeout=self._step_timeout(deadline),
+                timeout=resume_timeout,
             )
-            port = self._start_proxy()
+            proxy_timeout = self._remaining_timeout(deadline, self.config.proxy_ready_timeout_s)
+            port = self._start_proxy(ready_timeout_s=proxy_timeout)
             self.port = port
             self.boot_ms = (time.monotonic() - t0) * 1000.0
             return port

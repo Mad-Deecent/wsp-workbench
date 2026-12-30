@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -451,3 +454,223 @@ def test_csandbox_session_delegates_to_actor_session() -> None:
         ("delete", "actor"),
     ]
     assert runner.handles[0].events == ["terminate", "wait_after_terminate"]
+
+
+def test_actor_session_already_exists_does_not_delete_unowned_actor() -> None:
+    def _handler(cmd: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if cmd[1:3] == ["create", "actor"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="actor already exists")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    runner = FakeProcessRunner(run_handler=_handler)
+    cfg = SubstrateActorConfig(atespace="demo", template="tpl", ate_bin="mock-ate")
+    session = SubstrateActorSession("existing-act", cfg, runner=runner)
+
+    with pytest.raises(RuntimeError, match="already exists"):
+        session.start(idempotent_recreate=False)
+
+    assert session.actor_attempted is False
+    assert [tuple(c[1:3]) for c in runner.run_calls] == [("create", "actor")]
+    assert session.stop() == ""
+
+
+def test_actor_session_idempotent_recreate_retry_already_exists_clears_ownership() -> None:
+    def _handler(cmd: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if cmd[1:3] == ["create", "actor"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="actor already exists")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    runner = FakeProcessRunner(run_handler=_handler)
+    cfg = SubstrateActorConfig(atespace="demo", template="tpl", ate_bin="mock-ate")
+    session = SubstrateActorSession("race-act", cfg, runner=runner)
+
+    with pytest.raises(RuntimeError, match="already exists"):
+        session.start(idempotent_recreate=True)
+
+    assert session.actor_attempted is False
+    assert [tuple(c[1:3]) for c in runner.run_calls] == [
+        ("create", "actor"),
+        ("suspend", "actor"),
+        ("delete", "egress-policy"),
+        ("delete", "actor"),
+        ("create", "actor"),
+    ]
+
+
+def test_actor_session_policy_already_exists_deletes_actor_only() -> None:
+    def _handler(cmd: list[str], _timeout: float) -> subprocess.CompletedProcess[str]:
+        if cmd[1:3] == ["create", "egress-policy"]:
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout="", stderr="egress-policy already exists"
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    runner = FakeProcessRunner(run_handler=_handler)
+    cfg = SubstrateActorConfig(atespace="demo", template="tpl", ate_bin="mock-ate")
+    session = SubstrateActorSession("pol-act", cfg, runner=runner)
+    policy = {"rules": [{"http": {"hostnames": ["r.internal"], "ports": {"numbers": [80]}}}]}
+
+    with pytest.raises(RuntimeError, match="already exists"):
+        session.start(egress_policy=policy)
+
+    assert session.actor_attempted is False
+    assert session.policy_attempted is False
+    assert [tuple(c[1:3]) for c in runner.run_calls] == [
+        ("create", "actor"),
+        ("create", "egress-policy"),
+        ("suspend", "actor"),
+        ("delete", "actor"),
+    ]
+
+
+def test_actor_session_expired_and_tight_deadline_enforcement() -> None:
+    # 1) Pre-expired deadline fails before any command or proxy dispatch.
+    runner = FakeProcessRunner()
+    cfg = SubstrateActorConfig(
+        atespace="demo",
+        template="tpl",
+        ate_bin="mock-ate",
+        proxy_ready_timeout_s=5.0,
+    )
+    session = SubstrateActorSession("exp-act", cfg, runner=runner)
+    with pytest.raises(TimeoutError, match="deadline expired"):
+        session.start(deadline=time.monotonic() - 0.5)
+
+    assert runner.run_calls == []
+    assert runner.popen_calls == []
+    assert session.actor_attempted is False
+
+    # 2) Tight deadline clamps proxy readiness timeout cleanly below proxy_ready_timeout_s.
+    zombie = FakePopenHandle(stderr_data=b"still waiting...\n")
+    runner2 = FakeProcessRunner(popen_factory=lambda _cmd: zombie)
+    session2 = SubstrateActorSession("tight-act", cfg, runner=runner2)
+    import re
+
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError, match="Timed out starting kubectl-ate proxy") as exc_info:
+        session2.start(deadline=t0 + 0.15)
+    elapsed = time.monotonic() - t0
+    m = re.search(r"after ([0-9.]+)s", str(exc_info.value))
+    assert m is not None and float(m.group(1)) <= 0.15
+    assert elapsed < 1.5
+    assert zombie.events == ["terminate", "wait_after_terminate"]
+    # Teardown still runs cleanly with its own timeout despite expired startup deadline.
+    assert [tuple(c[1:3]) for c in runner2.run_calls] == [
+        ("create", "actor"),
+        ("resume", "actor"),
+        ("suspend", "actor"),
+        ("delete", "actor"),
+    ]
+
+
+def test_actor_session_partial_pipe_stderr_does_not_block_past_timeout() -> None:
+    class _PipePopenHandle:
+        def __init__(self, r_fd: int) -> None:
+            self.stderr = os.fdopen(r_fd, "rb", buffering=0)
+            self.events: list[str] = []
+
+        def terminate(self) -> None:
+            self.events.append("terminate")
+
+        def kill(self) -> None:
+            self.events.append("kill")
+
+        def wait(self, timeout: float | None = None) -> int:
+            del timeout
+            self.events.append("wait")
+            with contextlib.suppress(OSError):
+                self.stderr.close()
+            return 0
+
+        def poll(self) -> int | None:
+            return 0 if "terminate" in self.events else None
+
+    r_fd, w_fd = os.pipe()
+    stop_writer = threading.Event()
+
+    def _writer() -> None:
+        try:
+            # Write partial line with NO trailing newline and hold writer open past timeout.
+            os.write(w_fd, b"starting proxy (no newline yet)")
+            stop_writer.wait(timeout=1.5)
+        finally:
+            with contextlib.suppress(OSError):
+                os.close(w_fd)
+
+    wt = threading.Thread(target=_writer, daemon=True)
+    wt.start()
+    handle = _PipePopenHandle(r_fd)
+    runner = FakeProcessRunner(popen_factory=lambda _cmd: handle)
+    cfg = SubstrateActorConfig(
+        atespace="demo",
+        template="tpl",
+        ate_bin="mock-ate",
+        proxy_ready_timeout_s=0.1,
+    )
+    session = SubstrateActorSession("pipe-act", cfg, runner=runner)
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(TimeoutError, match="Timed out starting kubectl-ate proxy"):
+            session.start()
+        elapsed = time.monotonic() - t0
+    finally:
+        stop_writer.set()
+        wt.join(timeout=2.0)
+
+    assert elapsed < 0.8
+    assert handle.events == ["terminate", "wait"]
+    assert [tuple(c[1:3]) for c in runner.run_calls] == [
+        ("create", "actor"),
+        ("resume", "actor"),
+        ("suspend", "actor"),
+        ("delete", "actor"),
+    ]
+
+
+def test_actor_session_pipe_stderr_matches_chunked_ready_without_newline() -> None:
+    class _PipePopenHandle:
+        def __init__(self, r_fd: int) -> None:
+            self.stderr = os.fdopen(r_fd, "rb", buffering=0)
+
+        def terminate(self) -> None:
+            with contextlib.suppress(OSError):
+                self.stderr.close()
+
+        def kill(self) -> None:
+            self.terminate()
+
+        def wait(self, timeout: float | None = None) -> int:
+            del timeout
+            return 0
+
+        def poll(self) -> int | None:
+            return 0
+
+    r_fd, w_fd = os.pipe()
+
+    def _writer() -> None:
+        try:
+            os.write(w_fd, b"Proxying 127.0.0.1:43")
+            time.sleep(0.03)
+            os.write(w_fd, b"210 ->")
+            time.sleep(0.2)
+        finally:
+            with contextlib.suppress(OSError):
+                os.close(w_fd)
+
+    wt = threading.Thread(target=_writer, daemon=True)
+    wt.start()
+    runner = FakeProcessRunner(popen_factory=lambda _cmd: _PipePopenHandle(r_fd))
+    cfg = SubstrateActorConfig(
+        atespace="demo",
+        template="tpl",
+        ate_bin="mock-ate",
+        proxy_ready_timeout_s=1.0,
+    )
+    session = SubstrateActorSession("chunk-act", cfg, runner=runner)
+    try:
+        port = session.start()
+        assert port == 43210
+    finally:
+        session.stop()
+        wt.join(timeout=2.0)
