@@ -7,11 +7,16 @@ import unittest
 from pathlib import Path
 
 from wsp_workbench.weights.arch import (
+    ArchFamily,
     ArchSpec,
+    ModelType,
     classify_tensor,
+    discover_checkpoint_arch,
     list_registered_archs,
+    list_registered_model_types,
     register_arch,
     resolve_arch,
+    resolve_declared_arch,
 )
 
 
@@ -59,6 +64,77 @@ class TestArchTaxonomy(unittest.TestCase):
         self.assertEqual((attn.role, attn.layer_idx, attn.module_name), ("attn", 7, "q_proj"))
         mlp = classify_tensor("model.layers.12.mlp.down_proj.weight", spec)
         self.assertEqual((mlp.role, mlp.layer_idx, mlp.module_name), ("mlp", 12, "down_proj"))
+
+    def test_conflicting_registration_rejected(self):
+        with self.assertRaises(ValueError):
+            register_arch(
+                ArchSpec(family="qwen2", model_types=("qwen2",), attn_modules=("bad",))
+            )
+        with self.assertRaises(ValueError):
+            register_arch(
+                ArchSpec(family="new_conflicting_family", model_types=("qwen3",))
+            )
+
+    def test_declared_and_discovered_arch_separation(self):
+        # Registry-validated string wrappers accept known values and reject typos.
+        self.assertEqual(str(ArchFamily("qwen2")), "qwen2")
+        self.assertEqual(str(ModelType("qwen3")), "qwen3")
+        self.assertIn("qwen3", list_registered_model_types())
+        with self.assertRaises(ValueError):
+            ArchFamily("banana")
+        with self.assertRaises(ValueError):
+            ModelType("not_a_real_model_type")
+
+        # Legacy arch alias preserved.
+        decl = resolve_declared_arch(arch="qwen3")
+        self.assertEqual(decl.arch_family, "qwen2")
+        self.assertEqual(decl.model_type, "qwen3")
+
+        # Family name + compatible model_type accepted.
+        decl2 = resolve_declared_arch(arch="qwen2", model_type="qwen3")
+        self.assertEqual(decl2.arch_family, "qwen2")
+        self.assertEqual(decl2.model_type, "qwen3")
+
+        # Contradictory explicit fields fail closed.
+        with self.assertRaises(ValueError):
+            resolve_declared_arch(arch_family="llama", model_type="qwen3")
+        with self.assertRaises(ValueError):
+            resolve_declared_arch(arch="llama", model_type="qwen3")
+        with self.assertRaises(ValueError):
+            resolve_declared_arch(arch="qwen3", arch_family="llama")
+        with self.assertRaises(ValueError):
+            resolve_declared_arch(arch="banana")
+
+        # Replacing a family removes obsolete model_type aliases consistently.
+        old_spec = ArchSpec(family="temp_replace_fam", model_types=("temp_old_mt", "temp_keep_mt"))
+        register_arch(old_spec)
+        new_spec = ArchSpec(family="temp_replace_fam", model_types=("temp_keep_mt", "temp_new_mt"))
+        register_arch(new_spec, replace=True)
+        self.assertNotIn("temp_old_mt", list_registered_model_types())
+        self.assertEqual(discover_checkpoint_arch("temp_old_mt").source, "unknown")
+        with self.assertRaises(ValueError):
+            resolve_declared_arch(model_type="temp_old_mt")
+        self.assertEqual(discover_checkpoint_arch("temp_new_mt").arch_family, "temp_replace_fam")
+        self.assertEqual(resolve_declared_arch(model_type="temp_new_mt").arch_family, "temp_replace_fam")
+
+        # Checkpoint discovery surfaces exact, heuristic (including Gemma2!), and unknown provenance.
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            (p / "config.json").write_text(json.dumps({"model_type": "qwen3"}))
+            d1 = discover_checkpoint_arch(p)
+            self.assertEqual((d1.arch_family, d1.model_type, d1.source), ("qwen2", "qwen3", "exact_model_type"))
+
+            (p / "config.json").write_text(json.dumps({"architectures": ["LlamaForCausalLM"]}))
+            d2 = discover_checkpoint_arch(p)
+            self.assertEqual((d2.arch_family, d2.model_type, d2.source), ("llama", None, "heuristic_architectures"))
+
+            (p / "config.json").write_text(json.dumps({"architectures": ["Gemma2ForCausalLM"]}))
+            dg = discover_checkpoint_arch(p)
+            self.assertEqual((dg.arch_family, dg.model_type, dg.source), ("gemma2", None, "heuristic_architectures"))
+
+            (p / "config.json").write_text(json.dumps({"model_type": "mystery_net"}))
+            d3 = discover_checkpoint_arch(p)
+            self.assertEqual((d3.arch_family, d3.model_type, d3.source), ("generic_decoder", "mystery_net", "unknown"))
 
 
 if __name__ == "__main__":

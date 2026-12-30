@@ -10,7 +10,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from wsp_workbench.weights.arch import ArchSpec
+from wsp_workbench.weights.arch import ArchSpec, resolve_declared_arch
 
 _SLICE_RE = re.compile(r"^(\d+):(\d+)$")
 _OVERRIDE_RE = re.compile(r"^L(\d+)\.(?:(self_attn|mlp)\.)?([a-z0-9_]+)$")
@@ -111,7 +111,39 @@ class BaseModelSpec(BaseModel):
     model_id: str
     revision: str | None = None
     arch: str | None = None
+    arch_family: str | None = None
+    model_type: str | None = None
     num_layers: int = Field(default=28, ge=1)
+
+    @model_validator(mode="after")
+    def _validate_arch_fields(self) -> BaseModelSpec:
+        if self.arch is not None or self.arch_family is not None or self.model_type is not None:
+            resolve_declared_arch(
+                arch=self.arch,
+                arch_family=self.arch_family,
+                model_type=self.model_type,
+            )
+        return self
+
+    @property
+    def resolved_arch_family(self) -> str | None:
+        if self.arch is None and self.arch_family is None and self.model_type is None:
+            return None
+        return resolve_declared_arch(
+            arch=self.arch,
+            arch_family=self.arch_family,
+            model_type=self.model_type,
+        ).arch_family
+
+    @property
+    def resolved_model_type(self) -> str | None:
+        if self.arch is None and self.arch_family is None and self.model_type is None:
+            return None
+        return resolve_declared_arch(
+            arch=self.arch,
+            arch_family=self.arch_family,
+            model_type=self.model_type,
+        ).model_type
 
 
 class DonorSpec(BaseModel):
@@ -182,10 +214,24 @@ class RecipeSpec(BaseModel):
         return v
 
     def canonical_sha256(self) -> str:
-        """Stable SHA-256 over the mathematically active fields of the recipe."""
+        """Stable SHA-256 over the mathematically active fields of the recipe.
+
+        Preserves exact `wsp-recipe/v1` base_model hashing when `arch_family` /
+        `model_type` are omitted so historical scorecard hashes remain invariant.
+        """
+        base_payload: dict[str, Any] = {
+            "model_id": self.base_model.model_id,
+            "revision": self.base_model.revision,
+            "arch": self.base_model.arch,
+            "num_layers": self.base_model.num_layers,
+        }
+        if self.base_model.arch_family is not None:
+            base_payload["arch_family"] = self.base_model.arch_family
+        if self.base_model.model_type is not None:
+            base_payload["model_type"] = self.base_model.model_type
         payload = {
             "schema_version": self.schema_version,
-            "base_model": self.base_model.model_dump(mode="json"),
+            "base_model": base_payload,
             "max_rank": self.max_rank,
             "global_alpha": self.global_alpha,
             "donors": [d.model_dump(mode="json") for d in self.donors],
@@ -204,6 +250,9 @@ class ScorecardSpec(BaseModel):
     schema_version: Literal["wsp-scorecard/v1"] = "wsp-scorecard/v1"
     recipe_slug: str
     recipe_sha256: str = ""
+    base_model_id: str | None = None
+    arch_family: str | None = None
+    model_type: str | None = None
     dataset_name: str
     dataset_n: int = Field(ge=1)
     dataset_md5: str
@@ -215,7 +264,18 @@ class ScorecardSpec(BaseModel):
     guardrails_passed: bool
     notes: str = ""
 
-    def verify_scorecard_gates(self, recipe: RecipeSpec | None = None) -> list[str]:
+    @model_validator(mode="after")
+    def _validate_arch_metadata(self) -> ScorecardSpec:
+        if self.arch_family is not None or self.model_type is not None:
+            resolve_declared_arch(arch_family=self.arch_family, model_type=self.model_type)
+        return self
+
+    def verify_scorecard_gates(
+        self,
+        recipe: RecipeSpec | None = None,
+        *,
+        require_metadata: bool = False,
+    ) -> list[str]:
         """Return list of failed scorecard gates (empty list = PASS)."""
         failures: list[str] = []
         if self.n_errors != 0:
@@ -234,10 +294,36 @@ class ScorecardSpec(BaseModel):
             )
         if not self.guardrails_passed:
             failures.append("guardrails_passed is False")
-        if recipe is not None and self.recipe_sha256 and self.recipe_sha256 != recipe.canonical_sha256():
-            failures.append(
-                f"recipe_sha256 mismatch: scorecard={self.recipe_sha256[:12]} vs recipe={recipe.canonical_sha256()[:12]}"
-            )
+        if recipe is not None:
+            sc_sha = self.recipe_sha256.strip()
+            expected_sha = recipe.canonical_sha256()
+            if not sc_sha:
+                failures.append("recipe_sha256 is required and cannot be empty")
+            elif sc_sha != expected_sha:
+                failures.append(
+                    f"recipe_sha256 mismatch: scorecard={sc_sha[:12]} vs recipe={expected_sha[:12]}"
+                )
+        if require_metadata:
+            if not (self.base_model_id or "").strip():
+                failures.append("base_model_id metadata is required for new scorecard publications")
+            if not (self.arch_family or "").strip():
+                failures.append("arch_family metadata is required for new scorecard publications")
+            if recipe is not None:
+                if self.base_model_id and self.base_model_id != recipe.base_model.model_id:
+                    failures.append(
+                        f"base_model_id mismatch: scorecard={self.base_model_id!r} "
+                        f"vs recipe={recipe.base_model.model_id!r}"
+                    )
+                rec_fam = recipe.base_model.resolved_arch_family
+                if self.arch_family and rec_fam and self.arch_family.lower() != rec_fam.lower():
+                    failures.append(
+                        f"arch_family mismatch: scorecard={self.arch_family!r} vs recipe={rec_fam!r}"
+                    )
+                rec_mt = recipe.base_model.resolved_model_type
+                if self.model_type and rec_mt and self.model_type.lower() != rec_mt.lower():
+                    failures.append(
+                        f"model_type mismatch: scorecard={self.model_type!r} vs recipe={rec_mt!r}"
+                    )
         return failures
 
 

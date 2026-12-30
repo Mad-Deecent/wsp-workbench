@@ -13,7 +13,13 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 
-from wsp_workbench.weights.arch import ArchSpec, classify_tensor, resolve_arch
+from wsp_workbench.weights.arch import (
+    ArchSpec,
+    DiscoveredArch,
+    classify_tensor,
+    discover_checkpoint_arch,
+    resolve_arch,
+)
 from wsp_workbench.weights.schema import RecipeSpec, parse_band_slice
 
 _CRITICAL_CONFIG_KEYS = (
@@ -323,11 +329,15 @@ class DonorCheckResult:
     config_check: dict[str, Any]
     tokenizer_check: dict[str, Any]
     tensor_parity: dict[str, Any]
+    model_type: str | None = None
+    arch_source: str = "exact_model_type"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "donor_id": self.donor_id,
             "arch_family": self.arch_family,
+            "model_type": self.model_type,
+            "arch_source": self.arch_source,
             "verdict": self.verdict,
             "reasons": self.reasons,
             "n_proj2d": self.n_proj2d,
@@ -353,6 +363,8 @@ class CompatibilityReport:
     arch_family: str
     recommended_lora_dtype: str
     donors: list[DonorCheckResult]
+    base_model_type: str | None = None
+    base_arch_source: str = "exact_model_type"
 
     @property
     def overall_verdict(self) -> str:
@@ -367,6 +379,8 @@ class CompatibilityReport:
         return {
             "base_id": self.base_id,
             "arch_family": self.arch_family,
+            "base_model_type": self.base_model_type,
+            "base_arch_source": self.base_arch_source,
             "recommended_lora_dtype": self.recommended_lora_dtype,
             "overall_verdict": self.overall_verdict,
             "donors": [d.to_dict() for d in self.donors],
@@ -380,9 +394,11 @@ def _check_single_donor(
     device: torch.device,
     topk: int = 64,
     donor_label: str | None = None,
+    donor_arch: DiscoveredArch | None = None,
 ) -> DonorCheckResult:
     cfg_chk = check_config_parity(base_dir, donor_dir)
     tok_chk = check_tokenizer_parity(base_dir, donor_dir)
+    d_disc = donor_arch if donor_arch is not None else discover_checkpoint_arch(donor_dir)
 
     with SafeTensorReader(base_dir) as br, SafeTensorReader(donor_dir) as dr:
         tpar = check_tensor_parity(br, dr)
@@ -466,12 +482,22 @@ def _check_single_donor(
         reasons.append(
             f"mean_rel_fro={m_proj*100:.4f}% is below bf16 ULP (~0.78%): use unmerged LoRA or fp32/fp16 merge"
         )
+    if d_disc.arch_family != arch.family:
+        reasons.append(
+            f"donor architecture family {d_disc.arch_family!r} differs from base {arch.family!r}"
+        )
+    if d_disc.source == "unknown":
+        reasons.append(
+            f"donor architecture unknown (model_type={d_disc.model_type!r}); verify tensor/ABI parity carefully"
+        )
     if verdict == "green" and not reasons:
         reasons.append("compatible ABI and concentrated spectrum suitable for low-rank cartridge extraction")
 
     return DonorCheckResult(
         donor_id=donor_label or str(donor_dir),
-        arch_family=arch.family,
+        arch_family=d_disc.arch_family,
+        model_type=d_disc.model_type,
+        arch_source=d_disc.source,
         verdict=verdict,
         reasons=reasons,
         n_proj2d=len(proj_rel),
@@ -500,17 +526,28 @@ def check_compatibility(
     """Run streaming pre-flight ABI and spectral-concentration checks across 1+ donors."""
     dev = resolve_device(device)
     base_dir = resolve_model_dir(base_model)
-    arch = resolve_arch(base_dir)
+    base_disc = discover_checkpoint_arch(base_dir)
     rec_dtype = resolve_lora_dtype("auto", dev)
     results = []
     for d_ref in donors:
         d_dir = resolve_model_dir(d_ref)
+        donor_disc = discover_checkpoint_arch(d_dir)
         results.append(
-            _check_single_donor(base_dir, d_dir, arch, dev, topk=topk, donor_label=str(d_ref))
+            _check_single_donor(
+                base_dir,
+                d_dir,
+                base_disc.spec,
+                dev,
+                topk=topk,
+                donor_label=str(d_ref),
+                donor_arch=donor_disc,
+            )
         )
     return CompatibilityReport(
         base_id=str(base_model),
-        arch_family=arch.family,
+        arch_family=base_disc.arch_family,
+        base_model_type=base_disc.model_type,
+        base_arch_source=base_disc.source,
         recommended_lora_dtype=rec_dtype,
         donors=results,
     )

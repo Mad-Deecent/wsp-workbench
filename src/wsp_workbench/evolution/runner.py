@@ -91,6 +91,24 @@ def _normalize_role_models(
     return {str(k): str(v) for k, v in role_models}
 
 
+def _normalize_role_counts(
+    role_counts: tuple[tuple[str, int], ...] | dict[str, int] | None,
+) -> dict[str, int] | None:
+    if role_counts is None:
+        return None
+    items = role_counts.items() if isinstance(role_counts, dict) else role_counts
+    out: dict[str, int] = {}
+    for k, v in items:
+        name = str(k).strip()
+        if not name:
+            raise ValueError("Role name in role_counts cannot be empty.")
+        count = int(v)
+        if count < 1:
+            raise ValueError(f"role_counts[{name!r}] must be >= 1, got {count}.")
+        out[name] = count
+    return out
+
+
 def synthesizer_timeout_budget_s(
     *,
     timeout_s: float = DEFAULT_SYNTH_TIMEOUT_S,
@@ -149,6 +167,7 @@ class GeneratorSpec:
     synthesizer_base_url: str = ""
     synthesizer_api_key: str = ""
     role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = None
+    role_counts: tuple[tuple[str, int], ...] | dict[str, int] | None = None
     select_best: bool = True
     verify_cmd: str = ""
     msgboard: bool = False
@@ -336,6 +355,7 @@ class OpenEvolveClientFactory:
         synthesizer_base_url: str = "",
         synthesizer_api_key: str = "",
         role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = None,
+        role_counts: tuple[tuple[str, int], ...] | dict[str, int] | None = None,
         select_best: bool = True,
         roles: list[tuple[str, str]] | None = None,
         resolved_eval_sandbox: str = "none",
@@ -372,6 +392,7 @@ class OpenEvolveClientFactory:
         self.synthesizer_base_url = synthesizer_base_url
         self.synthesizer_api_key = synthesizer_api_key
         self.role_models = _normalize_role_models(role_models)
+        self.role_counts = _normalize_role_counts(role_counts)
         self.select_best = bool(select_best)
         self.roles = roles
         self.resolved_eval_sandbox = resolved_eval_sandbox
@@ -450,6 +471,7 @@ class OpenEvolveClientFactory:
             synthesizer_base_url=self.eff_synth_base_url,
             synthesizer_api_key=self.eff_synth_api_key,
             role_models=self.role_models,
+            role_counts=self.role_counts,
             program_filename=self.program_filename,
             seed_code=self.seed_code,
             sandbox_backend=self.sandbox_backend,
@@ -567,6 +589,7 @@ def build_openevolve_config(
             synthesizer_base_url=gen.synthesizer_base_url,
             synthesizer_api_key=gen.synthesizer_api_key,
             role_models=gen.role_models,
+            role_counts=gen.role_counts,
             select_best=gen.select_best,
             resolved_eval_sandbox=eff_eval_sandbox,
             eval_image=sb.eval_image,
