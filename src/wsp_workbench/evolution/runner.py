@@ -206,6 +206,7 @@ class RunSpec:
     config_path: Path | str | None = None
     iterations: int | None = None
     parallel_evaluations: int | None = None
+    seed: int | None = None
     out_dir: Path | str = "runs/evolve"
     sandbox: SandboxSpec = field(default_factory=SandboxSpec)
     generator: GeneratorSpec = field(default_factory=GeneratorSpec)
@@ -674,6 +675,8 @@ def build_openevolve_config(
         oe.max_iterations = int(spec.iterations)
     if spec.parallel_evaluations is not None:
         oe.evaluator.parallel_evaluations = int(spec.parallel_evaluations)
+    if spec.seed is not None:
+        oe.random_seed = int(spec.seed)
 
     resolved_base = (
         gen.base_url
@@ -689,12 +692,24 @@ def build_openevolve_config(
     )
     if resolved_ensemble is not None:
         eff_role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = resolved_role_models
+        eff_roles: list[tuple[str, str]] | None = resolved_ensemble.compile_role_prompts()
         default_model_name = gen.model or (
             resolved_synth_model or next(iter(resolved_role_models.values()))
         )
+        eff_swarm_agents = (
+            sum(int(v) for v in (gen.role_counts.values() if isinstance(gen.role_counts, dict) else (c for _, c in gen.role_counts)))
+            if gen.role_counts is not None
+            else (
+                int(gen.swarm_agents)
+                if gen.swarm_agents != len(eff_roles) and gen.swarm_agents != 3
+                else len(eff_roles)
+            )
+        )
     else:
         eff_role_models = gen.role_models
+        eff_roles = None
         default_model_name = gen.model or os.environ.get("EVOSWARM_MODEL", "gpt-4o-mini")
+        eff_swarm_agents = int(gen.swarm_agents)
 
     if not oe.llm.models:
         oe.llm.models = [
@@ -743,12 +758,13 @@ def build_openevolve_config(
             timeout=120.0,
             max_turns=max_turns,
             slot_timeout_s=gen.pi_slot_timeout,
-            swarm_agents=gen.swarm_agents,
+            swarm_agents=eff_swarm_agents,
             synthesizer_model=resolved_synth_model,
             synthesizer_base_url=gen.synthesizer_base_url,
             synthesizer_api_key=gen.synthesizer_api_key,
             role_models=eff_role_models,
             role_counts=gen.role_counts,
+            roles=eff_roles,
             select_best=gen.select_best,
             resolved_eval_sandbox=eff_eval_sandbox,
             eval_image=sb.eval_image,
@@ -765,7 +781,7 @@ def build_openevolve_config(
             synthesis_s = synthesizer_timeout_budget_s() if gen.mode == "swarm" else 0.0
             selection_s = (
                 swarm_selection_budget_s(
-                    swarm_agents=gen.swarm_agents,
+                    swarm_agents=eff_swarm_agents,
                     role_models=eff_role_models,
                     eval_timeout_s=eval_timeout_s,
                     select_best=gen.select_best,
@@ -1144,6 +1160,8 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
         summary["ensemble_sha256"] = resolved_ensemble.canonical_sha256()
         summary["ensemble_frozen_roles"] = resolved_ensemble.frozen_roles()
         summary["ensemble_mutable_roles"] = resolved_ensemble.mutable_roles()
+    if spec.seed is not None:
+        summary["seed"] = int(spec.seed)
     if resolved_synth_role:
         summary["synthesizer_role"] = resolved_synth_role
     if board_stats is not None:

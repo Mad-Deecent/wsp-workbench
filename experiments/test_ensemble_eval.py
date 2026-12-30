@@ -155,3 +155,112 @@ def test_run_ensemble_eval_rejects_local_backend_when_remote_parity_required(
             require_remote_parity=True,
             allow_dirty=True,
         )
+
+
+def test_remote_benchmark_auto_runs_valid_parity_and_tracks_provenance_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+
+    from wsp_workbench.serving.ensemble import EnsembleRoleSpec, EnsembleSpec, save_ensemble
+    from wsp_workbench.weights.schema import BaseModelSpec
+
+    ens_path = tmp_path / "ensemble.yaml"
+    save_ensemble(
+        EnsembleSpec(
+            name="tiny",
+            base_model=BaseModelSpec(model_id="base-m", arch="qwen3", num_layers=2),
+            roles={
+                "orch": EnsembleRoleSpec(
+                    adapter_id="hf://org/orch",
+                    summary="o",
+                    use_for=["plan"],
+                    avoid_for=["code"],
+                    budget_share=1.0,
+                )
+            },
+        ),
+        ens_path,
+    )
+    prog = tmp_path / "p.py"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(yaml.safe_dump({"max_iterations": 1}), encoding="utf-8")
+
+    # 1. Remote eval_sandbox="docker" MUST automatically run valid-fixture parity (even without flag).
+    parity_calls: list[str] = []
+
+    def _fail_parity(program_path: Path, evaluator_path: Path, **kw: Any) -> dict[str, Any]:
+        del evaluator_path, kw
+        parity_calls.append(program_path.name)
+        return {
+            "local_score": 1.0,
+            "remote_score": 0.0,
+            "local_failed": False,
+            "remote_failed": False,
+            "delta": 1.0,
+            "passed": False,
+        }
+
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.evaluators.sandboxed.check_evaluator_parity", _fail_parity
+    )
+    with pytest.raises(RuntimeError, match="Remote evaluator parity check failed"):
+        ree.run_ensemble_eval(
+            ensemble_path=ens_path,
+            initial_program=prog,
+            evaluator=ev,
+            config_path=cfg,
+            out_dir=tmp_path / "remote_out",
+            model_revision="rev-1",
+            image_digest="sha256:x",
+            sandbox="docker",
+            eval_sandbox="docker",
+            allow_dirty=True,
+        )
+    assert parity_calls == ["p.py"]
+
+    # 2. Seed is forwarded into run_evolve and EVERY material config drift fails resume.
+    seen_seeds: list[int | None] = []
+
+    def _fake_run_evolve(spec: Any) -> dict[str, Any]:
+        seen_seeds.append(spec.seed)
+        return {"best_score": 1.0, "seed": spec.seed}
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolve", _fake_run_evolve)
+    out_dir = tmp_path / "drift_out"
+    base_kwargs: dict[str, Any] = {
+        "ensemble_path": ens_path,
+        "initial_program": prog,
+        "evaluator": ev,
+        "config_path": cfg,
+        "out_dir": out_dir,
+        "model_revision": "rev-1",
+        "image_digest": "sha256:x",
+        "seed": 77,
+        "sandbox": "local",
+        "eval_sandbox": "none",
+        "msgboard": False,
+        "proxy_remote_hf_passthrough": False,
+        "eval_image": "python:3.12-slim",
+        "allow_dirty": True,
+    }
+    res = ree.run_ensemble_eval(**base_kwargs)
+    assert seen_seeds == [77]
+    assert res["run_summary"]["seed"] == 77
+
+    # Resume rejection for msgboard, proxy_remote_hf_passthrough, eval_image, seed, and config file content.
+    for key, val in (
+        ("msgboard", True),
+        ("proxy_remote_hf_passthrough", True),
+        ("eval_image", "python:3.13-slim"),
+        ("seed", 88),
+    ):
+        with pytest.raises((RuntimeError, ValueError)):
+            ree.run_ensemble_eval(**{**base_kwargs, key: val})
+
+    cfg.write_text(yaml.safe_dump({"max_iterations": 2}), encoding="utf-8")
+    with pytest.raises((RuntimeError, ValueError)):
+        ree.run_ensemble_eval(**base_kwargs)

@@ -419,3 +419,112 @@ def test_release_criterion_cli_experiments_and_legion_share_resolved_ensemble(
         backend.shutdown()
         backend.server_close()
         t_back.join(timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_custom_and_single_role_ensembles_dispatch_cleanly(tmp_path: Path) -> None:
+    from wsp_workbench.evolution.runner import build_openevolve_config
+    from wsp_workbench.runtime.sandboxes import SandboxExecResult
+
+    prog = tmp_path / "sol.py"
+    prog.write_text("def f():\n    return 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p):\n    return {'combined_score': 1.0}\n", encoding="utf-8")
+
+    # 1. Custom non-hardcoded role `criticx` + 2. Single-role `solver` ensemble
+    for ens_name, roles in (
+        (
+            "custom-criticx",
+            {
+                "planner": EnsembleRoleSpec(
+                    adapter_id="hf://org/plan",
+                    summary="Plan moves.",
+                    use_for=["planning"],
+                    avoid_for=["edits"],
+                    budget_share=0.5,
+                ),
+                "criticx": EnsembleRoleSpec(
+                    adapter_id="hf://org/crit",
+                    summary="Custom adversarial reviewer.",
+                    use_for=["edge-case auditing"],
+                    avoid_for=["rewriting files"],
+                    budget_share=0.5,
+                ),
+            },
+        ),
+        (
+            "single-solver",
+            {
+                "solver": EnsembleRoleSpec(
+                    adapter_id="hf://org/solve",
+                    summary="Single specialist.",
+                    use_for=["solving"],
+                    avoid_for=["nothing"],
+                    budget_share=1.0,
+                ),
+            },
+        ),
+    ):
+        ens_path = tmp_path / f"{ens_name}.yaml"
+        save_ensemble(
+            EnsembleSpec(
+                name=ens_name,
+                base_model=BaseModelSpec(model_id="base-m", arch="qwen3", num_layers=36),
+                roles=roles,
+            ),
+            ens_path,
+        )
+        oe_cfg = build_openevolve_config(
+            RunSpec(
+                initial_program=prog,
+                evaluator=ev,
+                generator=GeneratorSpec(
+                    mode="swarm",
+                    base_url="http://127.0.0.1:8000/v1",
+                    ensemble_path=ens_path,
+                    select_best=False,
+                ),
+            )
+        )
+        m_cfg = oe_cfg.llm.models[0]
+        swarm = m_cfg.init_client(m_cfg)  # type: ignore[misc]
+        assert [r for r, _ in swarm._roster] == list(roles.keys())
+
+        seen_sids: list[str] = []
+
+        class _FakeSB:
+            workdir = "/workspace"
+            supports_host_loopback = True
+
+            def host_url(self, u: str) -> str:
+                return u
+
+            async def start(self) -> None:
+                return None
+
+            async def stop(self) -> None:
+                return None
+
+            async def exec(self, command: str, **kw: Any) -> SandboxExecResult:
+                del kw
+                if "cat " in command:
+                    return SandboxExecResult(0, "def f():\n    return 2\n", "")
+                return SandboxExecResult(0, "", "")
+
+        class _FakeSynth:
+            last_usage = {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10}
+
+            async def generate_with_context(self, **kw: Any) -> str:
+                del kw
+                return "```python\ndef f():\n    return 2\n```"
+
+        def _mk_sb(sid: str) -> _FakeSB:
+            seen_sids.append(sid)
+            return _FakeSB()
+
+        swarm.sandbox_factory = _mk_sb
+        swarm._synthesizer = _FakeSynth()
+        await swarm.generate("improve sol.py")
+        assert len(seen_sids) == len(roles)
+        for rname in roles:
+            assert any(rname in sid for sid in seen_sids)

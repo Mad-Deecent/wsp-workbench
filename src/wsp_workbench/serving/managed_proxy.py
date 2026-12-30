@@ -61,6 +61,19 @@ def _serialize_proxy_config(cfg: ProxyConfig) -> dict[str, Any]:
     }
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects on loopback admin probes to prevent token leakage."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+_LOOPBACK_OPENER = urllib.request.build_opener(
+    urllib.request.ProxyHandler({}),
+    _NoRedirectHandler(),
+)
+
+
 def _http_get_status(
     url: str,
     *,
@@ -69,7 +82,7 @@ def _http_get_status(
 ) -> tuple[int, str]:
     req = urllib.request.Request(url, headers=headers or {}, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _LOOPBACK_OPENER.open(req, timeout=timeout_s) as resp:
             return int(resp.status), resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""

@@ -162,12 +162,65 @@ class TestEnsembleSpec(unittest.TestCase):
             guardrails_passed=True,
         )
         self.assertEqual(sc.verify_binding(ens, execution_config_sha256="exec-sha-1"), [])
+        # Missing or whitespace hashes MUST fail at construction
+        with self.assertRaises(ValidationError):
+            EnsembleScorecardSpec(
+                ensemble_name=ens.name,
+                ensemble_sha256="",
+                execution_config_sha256="exec-sha-1",
+                base_model_id=ens.base_model.model_id,
+                arch_family="qwen2",
+                guardrails_passed=True,
+            )
+        with self.assertRaises(ValidationError):
+            EnsembleScorecardSpec(
+                ensemble_name=ens.name,
+                ensemble_sha256=ens.canonical_sha256(),
+                execution_config_sha256="   ",
+                base_model_id=ens.base_model.model_id,
+                arch_family="qwen2",
+                guardrails_passed=True,
+            )
+        # Wrong execution hash, wrong ensemble name, wrong arch_family/model_type all fail
         self.assertTrue(
-            any("empty" in f for f in sc.model_copy(update={"ensemble_sha256": ""}).verify_binding(ens))
+            any("execution_config_sha256 mismatch" in f for f in sc.verify_binding(ens, execution_config_sha256="other"))
         )
         self.assertTrue(
-            any("mismatch" in f for f in sc.verify_binding(ens, execution_config_sha256="other"))
+            any("ensemble_name mismatch" in f for f in sc.model_copy(update={"ensemble_name": "other"}).verify_binding(ens, execution_config_sha256="exec-sha-1"))
         )
+        self.assertTrue(
+            any("arch_family mismatch" in f for f in sc.model_copy(update={"arch_family": "llama", "model_type": "llama"}).verify_binding(ens, execution_config_sha256="exec-sha-1"))
+        )
+        self.assertTrue(
+            any("model_type mismatch" in f for f in sc.model_copy(update={"model_type": "qwen2"}).verify_binding(ens, execution_config_sha256="exec-sha-1"))
+        )
+
+    def test_compile_role_prompts_uses_manifest_contracts(self):
+        ens = _sample_ensemble()
+        prompts = dict(ens.compile_role_prompts())
+        self.assertEqual(sorted(prompts.keys()), ["coding", "critic", "orch"])
+        self.assertIn("implementation", prompts["coding"])
+        self.assertIn("abstention gating", prompts["coding"])
+        self.assertIn("{program}", prompts["coding"])
+
+        # Literal braces in summary/use_for/avoid_for must format cleanly with {program}.
+        ens_braces = EnsembleSpec(
+            name="brace-test",
+            base_model=BaseModelSpec(model_id="base-m", arch="qwen3", num_layers=36),
+            roles={
+                "json_role": EnsembleRoleSpec(
+                    adapter_id="hf://org/json",
+                    summary='Emit {"k": "v"} cleanly.',
+                    use_for=['valid {"ok": true} payloads'],
+                    avoid_for=["broken {syntax}"],
+                    budget_share=1.0,
+                )
+            },
+        )
+        tmpl = dict(ens_braces.compile_role_prompts())["json_role"]
+        rendered = tmpl.format(program="sol.py")
+        self.assertIn('{"k": "v"}', rendered)
+        self.assertIn("sol.py", rendered)
 
 
 if __name__ == "__main__":

@@ -207,6 +207,27 @@ class EnsembleSpec(BaseModel):
         """Return ordered mapping from role name to `Cartridge Proxy` route name."""
         return {name: f"role/{name}" for name in self.roles}
 
+    def compile_role_prompts(self) -> list[tuple[str, str]]:
+        """Compile explicit `(role_name, prompt_template)` pairs from role contracts.
+
+        Uses each Role's `summary`, `use_for`, and `avoid_for` declarations so
+        custom role names dispatch cleanly without hardcoded prompt lists.
+        Escapes literal braces so `.format(program=...)` stays safe on JSON examples.
+        """
+        prompts: list[tuple[str, str]] = []
+        for name, role in self.roles.items():
+            esc = lambda s: s.replace("{", "{{").replace("}", "}}")  # noqa: E731
+            summary_txt = esc(role.summary)
+            use_txt = esc("; ".join(role.use_for))
+            avoid_txt = esc("; ".join(role.avoid_for))
+            tmpl = (
+                f"Role: {name.upper()}. {summary_txt} "
+                f"Focus on: {use_txt}. Avoid: {avoid_txt}. "
+                "Apply verified improvements to `{program}`."
+            )
+            prompts.append((name, tmpl))
+        return prompts
+
     def frozen_roles(self) -> list[str]:
         return [name for name, r in self.roles.items() if r.adaptation.mode == "frozen"]
 
@@ -246,17 +267,25 @@ class EnsembleScorecardSpec(BaseModel):
     """Published benchmark record bound to both an Ensemble and its execution config."""
 
     schema_version: Literal["wsp-ensemble-scorecard/v1"] = ENSEMBLE_SCORECARD_SCHEMA_VERSION
-    ensemble_name: str
-    ensemble_sha256: str = ""
-    execution_config_sha256: str = ""
-    base_model_id: str
-    arch_family: str
+    ensemble_name: str = Field(min_length=1)
+    ensemble_sha256: str = Field(min_length=1)
+    execution_config_sha256: str = Field(min_length=1)
+    base_model_id: str = Field(min_length=1)
+    arch_family: str = Field(min_length=1)
     model_type: str | None = None
     metrics: dict[str, float] = Field(default_factory=dict)
     vs_base_delta: float | None = None
     vs_randctrl_delta: float | None = None
     guardrails_passed: bool = False
     notes: str = ""
+
+    @field_validator("ensemble_sha256", "execution_config_sha256", "ensemble_name", "base_model_id")
+    @classmethod
+    def _non_blank_required(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Required scorecard binding field cannot be empty or whitespace.")
+        return s
 
     @model_validator(mode="after")
     def _validate_arch_metadata(self) -> EnsembleScorecardSpec:
@@ -267,9 +296,13 @@ class EnsembleScorecardSpec(BaseModel):
         self,
         ensemble: EnsembleSpec,
         *,
-        execution_config_sha256: str | None = None,
+        execution_config_sha256: str,
     ) -> list[str]:
         failures: list[str] = []
+        if self.ensemble_name != ensemble.name:
+            failures.append(
+                f"ensemble_name mismatch: scorecard={self.ensemble_name!r} vs ensemble={ensemble.name!r}"
+            )
         ens_sha = self.ensemble_sha256.strip()
         if not ens_sha:
             failures.append("ensemble_sha256 is required and cannot be empty")
@@ -277,17 +310,29 @@ class EnsembleScorecardSpec(BaseModel):
             failures.append(
                 f"ensemble_sha256 mismatch: scorecard={ens_sha[:12]} vs ensemble={ensemble.canonical_sha256()[:12]}"
             )
-        if execution_config_sha256 is not None:
-            exec_sha = self.execution_config_sha256.strip()
-            if not exec_sha:
-                failures.append("execution_config_sha256 is required and cannot be empty")
-            elif exec_sha != execution_config_sha256:
-                failures.append(
-                    f"execution_config_sha256 mismatch: scorecard={exec_sha[:12]} vs expected={execution_config_sha256[:12]}"
-                )
+        expected_exec = execution_config_sha256.strip()
+        exec_sha = self.execution_config_sha256.strip()
+        if not expected_exec:
+            failures.append("expected execution_config_sha256 is required and cannot be empty")
+        elif not exec_sha:
+            failures.append("execution_config_sha256 is required and cannot be empty")
+        elif exec_sha != expected_exec:
+            failures.append(
+                f"execution_config_sha256 mismatch: scorecard={exec_sha[:12]} vs expected={expected_exec[:12]}"
+            )
         if self.base_model_id != ensemble.base_model.model_id:
             failures.append(
                 f"base_model_id mismatch: scorecard={self.base_model_id!r} vs ensemble={ensemble.base_model.model_id!r}"
+            )
+        ens_fam = ensemble.base_model.resolved_arch_family
+        if ens_fam is not None and self.arch_family.lower() != ens_fam.lower():
+            failures.append(
+                f"arch_family mismatch: scorecard={self.arch_family!r} vs ensemble={ens_fam!r}"
+            )
+        ens_mt = ensemble.base_model.resolved_model_type
+        if ens_mt is not None and self.model_type is not None and self.model_type.lower() != ens_mt.lower():
+            failures.append(
+                f"model_type mismatch: scorecard={self.model_type!r} vs ensemble={ens_mt!r}"
             )
         if not self.guardrails_passed:
             failures.append("guardrails_passed is False")

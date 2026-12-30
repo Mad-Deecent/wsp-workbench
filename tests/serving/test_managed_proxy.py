@@ -254,6 +254,49 @@ def test_managed_proxy_startup_failures_and_exception_teardown(tmp_path: Path) -
     assert hanging.pid is not None and not _pid_exists(hanging.pid)
 
 
+def test_loopback_probe_ignores_ambient_proxy_and_redirects(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wsp_workbench.serving.managed_proxy import _http_get_status
+
+    hits: list[str] = []
+
+    class _TargetHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            hits.append(self.path)
+            if self.path == "/redir":
+                self.send_response(302)
+                self.send_header("Location", "http://127.0.0.1:1/leak")
+                self.end_headers()
+                return
+            raw = b'{"ok":true}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _TargetHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    port = srv.server_address[1]
+    try:
+        # Bogus ambient proxy MUST be ignored for loopback probes.
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+        monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+        st_ok, _ = _http_get_status(f"http://127.0.0.1:{port}/ok", timeout_s=2.0)
+        assert st_ok == 200
+        # 302 redirect MUST NOT be followed.
+        st_redir, _ = _http_get_status(f"http://127.0.0.1:{port}/redir", timeout_s=2.0)
+        assert st_redir == 302
+        assert hits == ["/ok", "/redir"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        t.join(timeout=5)
+
+
 def test_managed_proxy_exits_after_abrupt_parent_sigkill(tmp_path: Path) -> None:
     backend, _state, t_back = _start_mock_vllm()
     b_url = f"http://127.0.0.1:{backend.server_address[1]}/v1"

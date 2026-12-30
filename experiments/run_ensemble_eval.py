@@ -119,20 +119,36 @@ def run_ensemble_eval(
         else (sum(role_counts.values()) if role_counts else len(ens.roles))
     )
 
+    cfg_sha = (
+        hashlib.sha256(Path(config_path).read_bytes()).hexdigest()
+        if config_path is not None
+        else ""
+    )
+    inv_sha = (
+        hashlib.sha256(Path(invalid_fixture).read_bytes()).hexdigest()
+        if invalid_fixture is not None
+        else ""
+    )
     prereg_cfg = {
         "schema": "wsp-ensemble-eval/v1",
         "ensemble_name": ens.name,
         "ensemble_sha256": ens.canonical_sha256(),
         "initial_program_sha256": hashlib.sha256(prog_p.read_bytes()).hexdigest(),
         "evaluator_sha256": hashlib.sha256(eval_p.read_bytes()).hexdigest(),
+        "config_file_sha256": cfg_sha,
+        "invalid_fixture_sha256": inv_sha,
         "mode": mode,
         "sandbox": sandbox,
         "eval_sandbox": eff_eval_sb,
+        "eval_image": eval_image,
+        "atespace": atespace,
         "iterations": iterations,
         "swarm_agents": eff_swarm_agents,
         "role_counts": role_counts,
         "synthesizer_role": synthesizer_role,
         "manage_proxy": bool(manage_proxy),
+        "proxy_remote_hf_passthrough": bool(proxy_remote_hf_passthrough),
+        "msgboard": bool(msgboard),
         "max_token_budget": max_token_budget,
         "seed": int(seed),
     }
@@ -147,11 +163,13 @@ def run_ensemble_eval(
     )
 
     parity_result: dict[str, Any] | None = None
-    if require_remote_parity or (invalid_fixture is not None and eff_eval_sb in ("docker", "substrate")):
-        if eff_eval_sb not in ("docker", "substrate"):
-            raise ValueError(
-                f"require_remote_parity=True requires an isolating remote eval_sandbox, got {eff_eval_sb!r}."
-            )
+    if require_remote_parity and eff_eval_sb not in ("docker", "substrate"):
+        raise ValueError(
+            f"require_remote_parity=True requires an isolating remote eval_sandbox, got {eff_eval_sb!r}."
+        )
+    if eff_eval_sb in ("docker", "substrate"):
+        # Per CHARTER.md, remote developer benchmarks always verify valid-fixture parity;
+        # invalid-fixture parity runs additionally when supplied.
         parity_result = verify_parity_fixtures(
             evaluator_path=eval_p,
             valid_program=prog_p,
@@ -170,6 +188,7 @@ def run_ensemble_eval(
             evaluator=eval_p,
             config_path=config_path,
             iterations=iterations,
+            seed=int(seed),
             out_dir=out_p / "run",
             sandbox=SandboxSpec(
                 backend=sandbox,  # type: ignore[arg-type]
