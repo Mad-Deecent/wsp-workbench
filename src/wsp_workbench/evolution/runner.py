@@ -46,6 +46,21 @@ from wsp_workbench.evolution.generators.vllm_openai import (
     DEFAULT_TIMEOUT_S as DEFAULT_SYNTH_TIMEOUT_S,
 )
 from wsp_workbench.evolution.generators.vllm_openai import VLLMOpenAILLM
+from wsp_workbench.evolution.session import (
+    SESSION_LEDGER_FILENAME,
+    TOKEN_SOURCE_FALLBACK,
+    TOKEN_SOURCE_PROXY,
+    RunSession,
+    SessionError,
+    SessionLock,
+    SessionPathError,
+    canonical_json_sha256,
+    compute_segment_usage_delta,
+    find_latest_checkpoint_rel,
+    git_provenance,
+    sha256_file,
+    validate_checkpoint_dir,
+)
 from wsp_workbench.runtime.sandboxes import (
     DEFAULT_ACTOR_ROUTER_HOST,
     DEFAULT_ATESPACE,
@@ -231,6 +246,9 @@ class RunSpec:
     generator: GeneratorSpec = field(default_factory=GeneratorSpec)
     telemetry: TelemetrySpec = field(default_factory=TelemetrySpec)
     preserve_zero_candidate_outcome: bool = False
+    session_dir: Path | str | None = None
+    resume_from: Path | str | None = None
+    strict_resume: bool = False
 
 
 @dataclass(frozen=True)
@@ -953,12 +971,165 @@ def build_openevolve_config(
     return oe
 
 
+def _resolve_session_config_inputs(
+    *,
+    spec: RunSpec,
+    prog_path: Path,
+    eval_path: Path,
+    cfg_path: Path | None,
+    probe_cfg: OpenEvolveConfig,
+    effective_eval_sandbox: str,
+    resolved_ensemble: EnsembleSpec | None,
+    resolved_role_models: dict[str, str],
+    resolved_synth_model: str,
+    resolved_synth_role: str,
+    backend_upstream: str,
+) -> tuple[str, dict[str, Any]]:
+    """Compute canonical `config_sha256` over resolved, credential-free run inputs."""
+    gen = spec.generator
+    sb = spec.sandbox
+    eff_iterations = int(
+        spec.iterations if spec.iterations is not None else probe_cfg.max_iterations
+    )
+    eff_parallel = int(
+        spec.parallel_evaluations
+        if spec.parallel_evaluations is not None
+        else probe_cfg.evaluator.parallel_evaluations
+    )
+    eff_seed = int(spec.seed) if spec.seed is not None else probe_cfg.random_seed
+    norm_role_counts = _normalize_role_counts(gen.role_counts)
+    resolved_inputs: dict[str, Any] = {
+        "initial_program": {
+            "filename": prog_path.name,
+            "sha256": sha256_file(prog_path),
+        },
+        "evaluator": {
+            "filename": eval_path.name,
+            "sha256": sha256_file(eval_path),
+        },
+        "config_yaml_sha256": sha256_file(cfg_path) if cfg_path is not None else None,
+        "ensemble_sha256": (
+            resolved_ensemble.canonical_sha256() if resolved_ensemble is not None else None
+        ),
+        "iterations": eff_iterations,
+        "parallel_evaluations": eff_parallel,
+        "seed": eff_seed,
+        "preserve_zero_candidate_outcome": bool(spec.preserve_zero_candidate_outcome),
+        "sandbox": {
+            "backend": sb.backend,
+            "eval_sandbox": effective_eval_sandbox,
+            "docker_image": sb.docker_image,
+            "eval_image": sb.eval_image,
+            "atespace": sb.atespace,
+            "template": sb.template,
+            "actor_router_host": sb.actor_router_host,
+        },
+        "generator": {
+            "mode": gen.mode,
+            "model": gen.model,
+            "base_url": backend_upstream,
+            "enable_thinking": gen.enable_thinking,
+            "pi_max_turns": int(gen.pi_max_turns),
+            "pi_slot_timeout": float(gen.pi_slot_timeout),
+            "swarm_agents": int(gen.swarm_agents),
+            "synthesizer_model": resolved_synth_model,
+            "synthesizer_base_url": gen.synthesizer_base_url.strip(),
+            "synthesizer_role": resolved_synth_role,
+            "role_models": dict(sorted(resolved_role_models.items())),
+            "role_counts": (
+                dict(sorted(norm_role_counts.items()))
+                if norm_role_counts is not None
+                else None
+            ),
+            "select_best": bool(gen.select_best),
+            "verify_cmd": gen.verify_cmd,
+            "msgboard": bool(gen.msgboard),
+            "max_token_budget": gen.max_token_budget,
+            "manage_proxy": bool(gen.manage_proxy),
+            "proxy_remote_hf_passthrough": bool(gen.proxy_remote_hf_passthrough),
+            "preflight_evaluator": bool(gen.preflight_evaluator),
+            "proxy_max_loras": int(gen.proxy_max_loras),
+        },
+    }
+    return canonical_json_sha256(resolved_inputs), resolved_inputs
+
+
+def _extract_segment_openevolve_totals(
+    output_dir: Path,
+    *,
+    prior_logs: set[Path] | None = None,
+) -> dict[str, int]:
+    """Read token totals for this segment, ignoring stale pre-resume OpenEvolve log files."""
+    if prior_logs is None:
+        return extract_usage_totals(output_dir)
+    ckpts = sorted(output_dir.glob("checkpoints/checkpoint_*"), key=_checkpoint_sort_key)
+    programs = 0
+    meta_path: Path | None = None
+    if ckpts:
+        programs_dir = ckpts[-1] / "programs"
+        programs = len(list(programs_dir.glob("*.json"))) if programs_dir.exists() else 0
+        meta_path = ckpts[-1] / "metadata.json"
+
+    new_logs = [
+        p
+        for p in sorted(output_dir.glob("logs/openevolve_*.log"))
+        if p not in prior_logs
+    ]
+    if new_logs:
+        try:
+            log_text = new_logs[-1].read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            log_text = ""
+        matches = _LOG_TOKEN_RE.findall(log_text)
+        if matches:
+            _calls, total_s, prompt_s, completion_s = matches[-1]
+            return {
+                "prompt_tokens": int(prompt_s),
+                "completion_tokens": int(completion_s),
+                "total_tokens": int(total_s),
+                "programs": programs,
+            }
+
+    if meta_path is None or not meta_path.exists():
+        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "programs": programs}
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "programs": programs}
+    usage = meta.get("token_usage") or meta.get("total_token_usage") or {}
+    p = int(usage.get("prompt_tokens", 0) or 0)
+    c = int(usage.get("completion_tokens", 0) or 0)
+    t = int(usage.get("total_tokens", p + c) or (p + c))
+    return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t, "programs": programs}
+
+
 def run_evolve(spec: RunSpec) -> dict[str, Any]:
     """Run upstream OpenEvolve on any user `initial_program` + `evaluator.py`."""
+    if spec.strict_resume and spec.resume_from is None:
+        raise ValueError("strict_resume=True requires resume_from to be set.")
+    if (
+        spec.resume_from is not None
+        and spec.session_dir is not None
+        and Path(spec.resume_from).resolve() != Path(spec.session_dir).resolve()
+    ):
+        raise ValueError("session_dir must match resume_from when resuming a Run Session.")
+
+    use_session = spec.session_dir is not None or spec.resume_from is not None
+    session_root: Path | None = None
+    if spec.resume_from is not None:
+        session_root = Path(spec.resume_from).resolve()
+        if not session_root.is_dir():
+            raise SessionError(f"Resume session directory not found: {session_root}")
+        out_path = session_root
+    elif spec.session_dir is not None:
+        session_root = Path(spec.session_dir).resolve()
+        out_path = session_root
+    else:
+        out_path = Path(spec.out_dir)
+
     prog_path = Path(spec.initial_program).resolve()
     eval_path = Path(spec.evaluator).resolve()
     cfg_path = Path(spec.config_path).resolve() if spec.config_path else None
-    out_path = Path(spec.out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     gen = spec.generator
     sb = spec.sandbox
@@ -998,6 +1169,32 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
     eval_timeout_s = float(probe_cfg.evaluator.timeout or 60)
     if gen.mode in ("pi", "swarm"):
         eval_timeout_s = float(max(int(eval_timeout_s), 120))
+
+    resolved_ensemble, resolved_role_models, resolved_synth_model, resolved_synth_role = (
+        _resolve_ensemble_overrides(gen)
+    )
+    if gen.manage_proxy and resolved_ensemble is None:
+        raise ValueError("manage_proxy=True requires ensemble_path (wsp-ensemble/v1).")
+
+    backend_upstream = (
+        gen.base_url
+        or probe_cfg.llm.api_base
+        or os.environ.get("OPENAI_BASE_URL", "http://localhost:8000/v1")
+    )
+    backend_key = gen.api_key or probe_cfg.llm.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
+    clean_synth_url = gen.synthesizer_base_url.strip()
+    effective_synth_key = (
+        gen.synthesizer_api_key or os.environ.get("EVOSWARM_SYNTHESIZER_API_KEY", "") or backend_key
+    )
+
+    session: RunSession | None = None
+    seg_trace = None
+    resume_ckpt_path: Path | None = None
+    prior_ckpt_rel: str | None = None
+    baseline_oe_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    prior_logs: set[Path] | None = None
+    cur_git = git_provenance(Path.cwd()) if use_session else None
+    seg_started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     def _run_with_services(
         board: BoardEndpoint | None,
@@ -1046,20 +1243,17 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             resolved_eval_sandbox=effective_eval_sandbox,
             candidate_evaluator=candidate_evaluator,
         )
-        return oe_cfg, run_evolution(
-            initial_program=str(prog_path),
-            evaluator=oe_eval,
-            config=oe_cfg,
-            iterations=oe_cfg.max_iterations,
-            output_dir=str(out_path),
-            cleanup=False,
-        )
-
-    resolved_ensemble, resolved_role_models, resolved_synth_model, resolved_synth_role = (
-        _resolve_ensemble_overrides(gen)
-    )
-    if gen.manage_proxy and resolved_ensemble is None:
-        raise ValueError("manage_proxy=True requires ensemble_path (wsp-ensemble/v1).")
+        run_kwargs: dict[str, Any] = {
+            "initial_program": str(prog_path),
+            "evaluator": oe_eval,
+            "config": oe_cfg,
+            "iterations": oe_cfg.max_iterations,
+            "output_dir": str(out_path),
+            "cleanup": False,
+        }
+        if resume_ckpt_path is not None:
+            run_kwargs["checkpoint_path"] = str(resume_ckpt_path)
+        return oe_cfg, run_evolution(**run_kwargs)
 
     clean_board_host = sb.board_advertise_host.strip().lower().rstrip(".")
     clean_proxy_host = sb.proxy_advertise_host.strip().lower().rstrip(".")
@@ -1083,16 +1277,6 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
     if gen.msgboard and sb.backend == "substrate" and clean_board_host and desired_board_port == 0:
         desired_board_port = _pick_free_port(exclude=used_ports)
         used_ports.add(desired_board_port)
-    backend_upstream = (
-        gen.base_url
-        or probe_cfg.llm.api_base
-        or os.environ.get("OPENAI_BASE_URL", "http://localhost:8000/v1")
-    )
-    backend_key = gen.api_key or probe_cfg.llm.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
-    clean_synth_url = gen.synthesizer_base_url.strip()
-    effective_synth_key = (
-        gen.synthesizer_api_key or os.environ.get("EVOSWARM_SYNTHESIZER_API_KEY", "") or backend_key
-    )
 
     proxy_timeout_s = _resolve_proxy_timeout_s(probe_cfg.llm, floor_s=180.0)
     board_stats: dict[str, int] | None = None
@@ -1101,6 +1285,62 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
     managed_proxy_pid: int | None = None
     t0 = time.monotonic()
     with contextlib.ExitStack() as stack:
+        if use_session:
+            assert session_root is not None
+            assert cur_git is not None
+            stack.enter_context(SessionLock(session_root))
+            config_sha, resolved_inputs = _resolve_session_config_inputs(
+                spec=spec,
+                prog_path=prog_path,
+                eval_path=eval_path,
+                cfg_path=cfg_path,
+                probe_cfg=probe_cfg,
+                effective_eval_sandbox=effective_eval_sandbox,
+                resolved_ensemble=resolved_ensemble,
+                resolved_role_models=resolved_role_models,
+                resolved_synth_model=resolved_synth_model,
+                resolved_synth_role=resolved_synth_role,
+                backend_upstream=backend_upstream,
+            )
+            if spec.resume_from is not None:
+                session = RunSession.open_for_resume(
+                    session_root,
+                    config_sha256=config_sha,
+                    current_git=cur_git,
+                    strict=bool(spec.strict_resume),
+                    require_checkpoint=True,
+                )
+                resume_ckpt_path = session.resolved_checkpoint_path()
+                prior_ckpt_rel = session.checkpoint_path
+                baseline_oe_usage = session.baseline_checkpoint_usage()
+            else:
+                if (session_root / SESSION_LEDGER_FILENAME).exists():
+                    raise SessionError(
+                        f"Run session ledger already exists at "
+                        f"{session_root / SESSION_LEDGER_FILENAME}; pass resume_from/--resume "
+                        "to resume it or pick a new session directory."
+                    )
+                session = RunSession.create(
+                    session_root,
+                    config_sha256=config_sha,
+                    git_sha=cur_git.git_sha,
+                    dirty=cur_git.dirty,
+                    resolved_inputs=resolved_inputs,
+                )
+            seg_trace = session.allocate_segment_trace(resolved_run_id)
+            if tel.events_jsonl and Path(tel.events_jsonl).resolve() != seg_trace.events_jsonl:
+                raise SessionPathError(
+                    "Per-segment traces are managed inside <session-dir>/segments/; "
+                    "omit telemetry.events_jsonl when running under a Run Session."
+                )
+            resolved_events = str(seg_trace.events_jsonl)
+            use_proxy = True
+            prior_logs = (
+                set((out_path / "logs").glob("openevolve_*.log"))
+                if (out_path / "logs").is_dir()
+                else set()
+            )
+
         # Enter ManagedCartridgeProxy FIRST so LIFO ExitStack stops dependents
         # (HostLLMProxy, board, sandboxes) BEFORE shutting down the cartridge proxy.
         proxy_upstream = backend_upstream
@@ -1248,121 +1488,189 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             board_stats = endpoint.stats()
         if proxy_obj is not None:
             proxy_stats = proxy_obj.stats()
-    wall_s = round(time.monotonic() - t0, 2)
-    trace_stats = _summarize_proxy_trace(resolved_events, resolved_run_id)
-    if zero_cand_exc is not None:
-        completed_iters, last_error = _extract_zero_candidate_info(zero_cand_exc)
-        has_trace_file = bool(resolved_events and Path(resolved_events).is_file())
-        log_files = (
-            sorted((out_path / "logs").glob("openevolve_*.log"))
-            if (out_path / "logs").is_dir()
-            else []
-        )
-        log_rejection: str | None
-        if len(log_files) != 1:
-            log_rejection = f"expected exactly 1 OpenEvolve log, found {len(log_files)}"
-        else:
-            log_rejection = _validate_zero_candidate_log(
-                log_files[0].read_text(encoding="utf-8"), completed_iters
+        wall_s = round(time.monotonic() - t0, 2)
+        trace_stats = _summarize_proxy_trace(resolved_events, resolved_run_id)
+        if zero_cand_exc is not None:
+            completed_iters, last_error = _extract_zero_candidate_info(zero_cand_exc)
+            has_trace_file = bool(resolved_events and Path(resolved_events).is_file())
+            log_candidates = (
+                [
+                    p
+                    for p in sorted((out_path / "logs").glob("openevolve_*.log"))
+                    if prior_logs is None or p not in prior_logs
+                ]
+                if (out_path / "logs").is_dir()
+                else []
             )
-        is_infra = (
-            completed_iters <= 0
-            or baseline_preflight is None
-            or not has_trace_file
-            or trace_stats["bad_lines"] > 0
-            or trace_stats["http_errors"] > 0
-            or trace_stats["ok_requests"] < completed_iters
-            or not _is_allowed_generation_failure(last_error)
-            or log_rejection is not None
-        )
-        if is_infra:
-            raise zero_cand_exc
-        assert baseline_preflight is not None
-        baseline_score = float(baseline_preflight["score"])
-        best_score = baseline_score
-        best_generated_score: float | None = None
-        improvement_over_baseline: float | None = 0.0
-        outcome_status = "completed_zero_valid_candidates"
-        zero_valid_candidates = True
-        valid_candidates: int | None = 0
-        iterations_completed = completed_iters
-        search_failure_reason: str | None = last_error
-        best_metrics: dict[str, Any] = {}
-        best_artifacts: dict[str, Any] = {}
-        eff_iterations = int(
-            spec.iterations if spec.iterations is not None else probe_cfg.max_iterations
-        )
-        model_label = (
-            resolved_synth_model
-            or gen.model
-            or (resolved_ensemble.base_model.model_id if resolved_ensemble is not None else "")
-        )
-    else:
-        assert result is not None
-        baseline_score = (
-            float(baseline_preflight["score"]) if baseline_preflight is not None else None
-        )
-        best_score = float(result.best_score)
-        best_generated_score = best_score
-        improvement_over_baseline = (
-            best_score - baseline_score if baseline_score is not None else None
-        )
-        outcome_status = "completed"
-        zero_valid_candidates = False
-        valid_candidates = None
-        iterations_completed = int(oe_cfg.max_iterations)
-        search_failure_reason = None
-        best_metrics = dict(result.metrics or {})
-        best_artifacts = _decode_artifacts(result.best_program)
-        eff_iterations = int(oe_cfg.max_iterations)
-        model_label = oe_cfg.llm.models[0].name if oe_cfg.llm.models else ""
+            log_rejection: str | None
+            if len(log_candidates) != 1:
+                log_rejection = f"expected exactly 1 OpenEvolve log, found {len(log_candidates)}"
+            else:
+                log_rejection = _validate_zero_candidate_log(
+                    log_candidates[0].read_text(encoding="utf-8"), completed_iters
+                )
+            is_infra = (
+                completed_iters <= 0
+                or baseline_preflight is None
+                or not has_trace_file
+                or trace_stats["bad_lines"] > 0
+                or trace_stats["http_errors"] > 0
+                or trace_stats["ok_requests"] < completed_iters
+                or not _is_allowed_generation_failure(last_error)
+                or log_rejection is not None
+            )
+            if is_infra:
+                raise zero_cand_exc
+            assert baseline_preflight is not None
+            baseline_score = float(baseline_preflight["score"])
+            best_score = baseline_score
+            best_generated_score: float | None = None
+            improvement_over_baseline: float | None = 0.0
+            outcome_status = "completed_zero_valid_candidates"
+            zero_valid_candidates = True
+            valid_candidates: int | None = 0
+            iterations_completed = completed_iters
+            search_failure_reason: str | None = last_error
+            best_metrics: dict[str, Any] = {}
+            best_artifacts: dict[str, Any] = {}
+            eff_iterations = int(
+                spec.iterations if spec.iterations is not None else probe_cfg.max_iterations
+            )
+            model_label = (
+                resolved_synth_model
+                or gen.model
+                or (resolved_ensemble.base_model.model_id if resolved_ensemble is not None else "")
+            )
+        else:
+            assert result is not None
+            baseline_score = (
+                float(baseline_preflight["score"]) if baseline_preflight is not None else None
+            )
+            best_score = float(result.best_score)
+            best_generated_score = best_score
+            improvement_over_baseline = (
+                best_score - baseline_score if baseline_score is not None else None
+            )
+            outcome_status = "completed"
+            zero_valid_candidates = False
+            valid_candidates = None
+            iterations_completed = int(oe_cfg.max_iterations)
+            search_failure_reason = None
+            best_metrics = dict(result.metrics or {})
+            best_artifacts = _decode_artifacts(result.best_program)
+            eff_iterations = int(oe_cfg.max_iterations)
+            model_label = oe_cfg.llm.models[0].name if oe_cfg.llm.models else ""
 
-    openevolve_totals = extract_usage_totals(out_path)
-    openevolve_tokens = {
-        "prompt_tokens": int(openevolve_totals.get("prompt_tokens", 0) or 0),
-        "completion_tokens": int(openevolve_totals.get("completion_tokens", 0) or 0),
-        "total_tokens": int(openevolve_totals.get("total_tokens", 0) or 0),
-    }
-    proxy_tokens = (
-        {
-            "prompt_tokens": int(proxy_stats.get("prompt_tokens", 0) or 0),
-            "completion_tokens": int(proxy_stats.get("completion_tokens", 0) or 0),
-            "total_tokens": int(proxy_stats.get("total_tokens", 0) or 0),
+        openevolve_totals = _extract_segment_openevolve_totals(out_path, prior_logs=prior_logs)
+        openevolve_tokens = {
+            "prompt_tokens": int(openevolve_totals.get("prompt_tokens", 0) or 0),
+            "completion_tokens": int(openevolve_totals.get("completion_tokens", 0) or 0),
+            "total_tokens": int(openevolve_totals.get("total_tokens", 0) or 0),
         }
-        if proxy_stats is not None
-        else None
-    )
-    proxy_estimated_usage = bool(
-        proxy_stats is not None
-        and int(proxy_stats.get("estimated_usage_requests", 0) or 0) > 0
-    )
-    has_separate_evaluator_models = _has_separate_evaluator_models(
-        oe_cfg, proxy_url=proxy_url
-    )
-    proxy_complete = bool(
-        proxy_stats is not None
-        and int(proxy_stats.get("total_tokens", 0) or 0) > 0
-        and not proxy_estimated_usage
-        and not has_separate_evaluator_models
-    )
-    if proxy_complete:
-        assert proxy_tokens is not None
-        totals = {
-            **openevolve_totals,
-            **proxy_tokens,
+        proxy_tokens = (
+            {
+                "prompt_tokens": int(proxy_stats.get("prompt_tokens", 0) or 0),
+                "completion_tokens": int(proxy_stats.get("completion_tokens", 0) or 0),
+                "total_tokens": int(proxy_stats.get("total_tokens", 0) or 0),
+            }
+            if proxy_stats is not None
+            else None
+        )
+        proxy_estimated_usage = bool(
+            proxy_stats is not None
+            and int(proxy_stats.get("estimated_usage_requests", 0) or 0) > 0
+        )
+        has_separate_evaluator_models = _has_separate_evaluator_models(
+            oe_cfg, proxy_url=proxy_url
+        )
+        proxy_complete = bool(
+            proxy_stats is not None
+            and int(proxy_stats.get("total_tokens", 0) or 0) > 0
+            and not proxy_estimated_usage
+            and not has_separate_evaluator_models
+        )
+        if proxy_complete:
+            assert proxy_tokens is not None
+            totals = {
+                **openevolve_totals,
+                **proxy_tokens,
+            }
+            token_source = TOKEN_SOURCE_PROXY
+        else:
+            totals = openevolve_totals
+            token_source = TOKEN_SOURCE_FALLBACK
+        token_accounting: dict[str, Any] = {
+            "source": token_source,
+            "proxy_complete": proxy_complete,
+            "proxy_estimated_usage": proxy_estimated_usage,
+            "has_separate_evaluator_models": has_separate_evaluator_models,
+            "proxy_tokens": proxy_tokens,
+            "openevolve_tokens": openevolve_tokens,
         }
-        token_source = "proxy"
-    else:
-        totals = openevolve_totals
-        token_source = "openevolve_log_or_checkpoint"
-    token_accounting: dict[str, Any] = {
-        "source": token_source,
-        "proxy_complete": proxy_complete,
-        "proxy_estimated_usage": proxy_estimated_usage,
-        "has_separate_evaluator_models": has_separate_evaluator_models,
-        "proxy_tokens": proxy_tokens,
-        "openevolve_tokens": openevolve_tokens,
-    }
+
+        session_fields: dict[str, Any] = {}
+        if session is not None and seg_trace is not None:
+            assert cur_git is not None
+            candidate_ckpt_rel = find_latest_checkpoint_rel(session.session_dir)
+            prior_ckpt_num = (
+                _checkpoint_sort_key(Path(prior_ckpt_rel))[0]
+                if prior_ckpt_rel is not None
+                else -1
+            )
+            candidate_ckpt_num = (
+                _checkpoint_sort_key(Path(candidate_ckpt_rel))[0]
+                if candidate_ckpt_rel is not None
+                else -1
+            )
+            new_ckpt_rel = (
+                candidate_ckpt_rel
+                if candidate_ckpt_rel is not None
+                and candidate_ckpt_rel != prior_ckpt_rel
+                and (prior_ckpt_rel is None or candidate_ckpt_num > prior_ckpt_num)
+                else None
+            )
+            # Validate any new checkpoint BEFORE deriving usage deltas from it so
+            # incomplete/corrupt checkpoints always fail closed with SessionCheckpointError.
+            if new_ckpt_rel is not None:
+                validate_checkpoint_dir(session.session_dir, new_ckpt_rel)
+            seg_reported = proxy_tokens if proxy_complete else openevolve_tokens
+            assert seg_reported is not None
+            usage_delta = compute_segment_usage_delta(
+                reported_totals=seg_reported,
+                token_source=token_source,
+                baseline_checkpoint_totals=baseline_oe_usage,
+            )
+            seg_record = session.commit_segment(
+                run_id=resolved_run_id,
+                trace=seg_trace,
+                iterations_delta=iterations_completed,
+                checkpoint_path=new_ckpt_rel,
+                token_source=token_source,
+                usage_delta=usage_delta,
+                raw_openevolve_totals=openevolve_tokens,
+                git_sha=cur_git.git_sha,
+                dirty=cur_git.dirty,
+                started_at=seg_started_at,
+                finished_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                status=outcome_status,
+                proxy_complete=proxy_complete,
+            )
+            session_totals = session.usage_totals
+            totals = {**totals, **session_totals}
+            token_accounting["segment_usage_delta"] = usage_delta
+            token_accounting["session_totals"] = session_totals
+            session_fields = {
+                "session_id": session.session_id,
+                "session_path": str(session.ledger_path),
+                "session_iterations_completed": session.iterations_completed,
+                "checkpoint_path": session.checkpoint_path,
+                "segment_index": seg_record["segment_index"],
+                "segment_usage_delta": usage_delta,
+                "session_totals": session_totals,
+                "trace_dir": seg_trace.trace_dir_rel,
+                "events_jsonl": seg_trace.events_jsonl_rel,
+                "resumed": spec.resume_from is not None,
+            }
 
     norm_role_models = resolved_role_models
     parent_lineage = _extract_parent_lineage(out_path)
@@ -1390,6 +1698,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
         "out_dir": str(out_path),
         "token_accounting": token_accounting,
         "parent_lineage": parent_lineage,
+        **session_fields,
         **totals,
     }
     if baseline_score is not None:
