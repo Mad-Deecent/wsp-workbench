@@ -9,7 +9,7 @@
 flowchart TB
     subgraph Loop1["Loop 1: Candidate Program Evolution (wsp evolve)"]
         Archive["MAP-Elites / Archive\n(OpenEvolve controller)"] --> Gen["Generate Candidate\nvia Auth Proxy + Cartridge Proxy"]
-        Gen --> Eval["Isolated Evaluator Sandbox\n(network=none, python -I -B)"]
+        Gen --> Eval["Configured Evaluator Backend\n(docker: network=none, python -I -B)"]
         Eval -->|"metrics + validity"| Archive
     end
 
