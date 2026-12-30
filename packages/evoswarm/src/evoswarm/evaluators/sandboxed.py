@@ -37,6 +37,7 @@ EvalSandboxKind = Literal["docker", "substrate"]
 
 DEFAULT_FAILURE_SCORE: float = -1e9
 _RESULT_PREFIX = "EVOSWARM_EVAL:"
+_SUBSTRATE_WRAPPER_OVERHEAD_S = 10.0
 _NOISY_STDOUT_PREFIXES = (
     "Running in subprocess",
     "Program path:",
@@ -118,6 +119,67 @@ class SubprocessFanoutRunner:
         )
 
 
+def _decode_timeout_stream(stream: str | bytes | None) -> str:
+    if stream is None:
+        return ""
+    if isinstance(stream, bytes):
+        return stream.decode("utf-8", errors="replace")
+    return stream
+
+
+def _wave_timeout_s(tasks: Sequence[FanoutTask], eff_concurrency: int) -> float:
+    """Compute an LPT wave-aware outer timeout covering queued tasks plus headroom."""
+    loads = [0.0] * eff_concurrency
+    for dur in sorted((max(0.0, float(t.timeout_s)) for t in tasks), reverse=True):
+        idx = loads.index(min(loads))
+        loads[idx] += dur
+    return max(loads) + 30.0
+
+
+def _parse_fanout_jsonl(
+    proc_stdout: str,
+    requested_set: set[str],
+) -> dict[str, FanoutRecord]:
+    """Parse JSONL fanout output, skipping malformed lines and failing closed on duplicate IDs."""
+    parsed: dict[str, FanoutRecord] = {}
+    seen_ids: set[str] = set()
+    duplicate_ids: set[str] = set()
+    for raw_line in proc_stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        rec_id = rec.get("id")
+        if not isinstance(rec_id, str) or rec_id not in requested_set:
+            continue
+        if rec_id in seen_ids:
+            duplicate_ids.add(rec_id)
+            parsed[rec_id] = FanoutRecord(
+                task_id=rec_id,
+                stdout="",
+                stderr="",
+                error="duplicate_result_id",
+            )
+            continue
+        seen_ids.add(rec_id)
+        if rec_id in duplicate_ids:
+            continue
+        rec_err = rec.get("error")
+        err_str = str(rec_err)[:1000] if rec_err else ""
+        parsed[rec_id] = FanoutRecord(
+            task_id=rec_id,
+            stdout=str(rec.get("stdout") or ""),
+            stderr=str(rec.get("stderr") or ""),
+            error=err_str,
+        )
+    return parsed
+
+
 def run_substrate_fanout_batch(
     tasks: Sequence[FanoutTask],
     *,
@@ -132,13 +194,23 @@ def run_substrate_fanout_batch(
     if not tasks:
         return {}
 
-    requested_ids = [t.task_id for t in tasks]
-    requested_set = set(requested_ids)
+    requested_ids: list[str] = []
+    seen_requested: set[str] = set()
+    duplicate_requested: list[str] = []
+    for task in tasks:
+        if task.task_id in seen_requested:
+            duplicate_requested.append(task.task_id)
+        seen_requested.add(task.task_id)
+        requested_ids.append(task.task_id)
+    if duplicate_requested:
+        raise ValueError(f"Duplicate fanout task IDs: {sorted(set(duplicate_requested))}")
+
+    requested_set = seen_requested
     eff_concurrency = max(1, min(concurrency, len(tasks)))
     fanout_timeout_s = (
         float(outer_timeout_s)
         if outer_timeout_s is not None
-        else max(float(t.timeout_s) for t in tasks) + 30.0
+        else _wave_timeout_s(tasks, eff_concurrency)
     )
     cmd = [
         fanout_bin,
@@ -170,10 +242,16 @@ def run_substrate_fanout_batch(
     active_runner = runner if runner is not None else SubprocessFanoutRunner()
     try:
         proc = active_runner.run(cmd, input_text=input_text, timeout_s=fanout_timeout_s)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         err = f"substrate-fanout timed out after {fanout_timeout_s}s"
+        partial_stdout = _decode_timeout_stream(exc.stdout)
+        partial_stderr = _decode_timeout_stream(exc.stderr)
+        parsed = _parse_fanout_jsonl(partial_stdout, requested_set) if partial_stdout else {}
         return {
-            tid: FanoutRecord(task_id=tid, stdout="", stderr="", error=err)
+            tid: parsed.get(
+                tid,
+                FanoutRecord(task_id=tid, stdout="", stderr=partial_stderr, error=err),
+            )
             for tid in requested_ids
         }
     except OSError as exc:
@@ -209,29 +287,7 @@ def run_substrate_fanout_batch(
             for tid in requested_ids
         }
 
-    parsed: dict[str, FanoutRecord] = {}
-    for raw_line in proc_stdout.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(rec, dict):
-            continue
-        rec_id = rec.get("id")
-        if not isinstance(rec_id, str) or rec_id not in requested_set:
-            continue
-        rec_err = rec.get("error")
-        err_str = str(rec_err)[:1000] if rec_err else ""
-        parsed[rec_id] = FanoutRecord(
-            task_id=rec_id,
-            stdout=str(rec.get("stdout") or ""),
-            stderr=str(rec.get("stderr") or ""),
-            error=err_str,
-        )
-
+    parsed = _parse_fanout_jsonl(proc_stdout, requested_set)
     stderr_tail = proc_stderr.strip()[-400:]
     missing_error = f"missing_result: {stderr_tail}" if stderr_tail else "missing_result"
     return {
@@ -381,13 +437,20 @@ def _parse_payload(
                 data = json.loads(line[len(_RESULT_PREFIX) :])
                 if not isinstance(data, dict):
                     break
-                artifacts = {
-                    str(k): str(v)[:1500] for k, v in (data.get("artifacts") or {}).items()
-                }
+                raw_artifacts = data.get("artifacts")
+                if raw_artifacts is None:
+                    raw_artifacts = {}
+                if not isinstance(raw_artifacts, dict):
+                    break
+                artifacts = {str(k): str(v)[:1500] for k, v in raw_artifacts.items()}
                 if data.get("failed"):
                     err = artifacts.get("error") or stderr or stdout or "evaluation failed"
                     return _failure_result(err, failure_score=failure_score)
-                raw_metrics = data.get("metrics") or {}
+                raw_metrics = data.get("metrics")
+                if raw_metrics is None:
+                    raw_metrics = {}
+                if not isinstance(raw_metrics, dict):
+                    break
                 metrics: dict[str, float] = {}
                 for k, v in raw_metrics.items():
                     if (
@@ -505,6 +568,10 @@ def _run_in_docker(
     return asyncio.run(_go())
 
 
+def _inner_timeout_s(timeout_s: float) -> int:
+    return max(1, math.ceil(float(timeout_s)))
+
+
 def _build_substrate_eval_code(
     evaluator_source: str,
     program_source: str,
@@ -512,7 +579,7 @@ def _build_substrate_eval_code(
     *,
     timeout_s: float,
 ) -> str:
-    inner_timeout_s = int(max(1, math.ceil(float(timeout_s))))
+    inner_timeout_s = _inner_timeout_s(timeout_s)
     return (
         "import json, subprocess, sys, tempfile\n"
         "from pathlib import Path\n"
@@ -552,15 +619,16 @@ def _run_in_substrate(
     failure_score: float = DEFAULT_FAILURE_SCORE,
     runner: FanoutRunner | None = None,
 ) -> EvaluationResult:
+    inner_timeout_s = _inner_timeout_s(timeout_s)
     task = FanoutTask(
         task_id="eval",
         code=_build_substrate_eval_code(
             evaluator_source,
             program_source,
             program_filename,
-            timeout_s=timeout_s,
+            timeout_s=inner_timeout_s,
         ),
-        timeout_s=timeout_s,
+        timeout_s=float(inner_timeout_s) + _SUBSTRATE_WRAPPER_OVERHEAD_S,
     )
     rec = run_substrate_fanout_batch(
         [task],
@@ -660,6 +728,15 @@ class SandboxedEvaluator:
         """Evaluate `(key, program_source)` pairs in a single substrate fanout batch or per-item Docker runs."""
         if not programs:
             return {}
+        seen_keys: set[str] = set()
+        duplicate_keys: list[str] = []
+        for key, _ in programs:
+            if key in seen_keys:
+                duplicate_keys.append(key)
+            seen_keys.add(key)
+        if duplicate_keys:
+            raise ValueError(f"Duplicate program keys: {sorted(set(duplicate_keys))}")
+
         if self.backend == "docker":
             return {
                 key: self.evaluate_source(program_source, runner=runner)
@@ -671,6 +748,8 @@ class SandboxedEvaluator:
         start_ns = time.time_ns()
         t0 = time.monotonic()
         eval_src = Path(self.evaluator_path).read_text(encoding="utf-8")
+        inner_timeout_s = _inner_timeout_s(self.timeout_s)
+        task_timeout_s = float(inner_timeout_s) + _SUBSTRATE_WRAPPER_OVERHEAD_S
         tasks = [
             FanoutTask(
                 task_id=key,
@@ -678,9 +757,9 @@ class SandboxedEvaluator:
                     eval_src,
                     program_source,
                     self.program_filename,
-                    timeout_s=self.timeout_s,
+                    timeout_s=inner_timeout_s,
                 ),
-                timeout_s=self.timeout_s,
+                timeout_s=task_timeout_s,
             )
             for key, program_source in programs
         ]
@@ -706,7 +785,13 @@ class SandboxedEvaluator:
             if rec.error:
                 res = _failure_result(rec.error, failure_score=self.failure_score)
             else:
-                res = _parse_payload(rec.stdout, rec.stderr, failure_score=self.failure_score)
+                try:
+                    res = _parse_payload(rec.stdout, rec.stderr, failure_score=self.failure_score)
+                except Exception as exc:  # noqa: BLE001
+                    res = _failure_result(
+                        f"evaluation payload parse error: {exc}",
+                        failure_score=self.failure_score,
+                    )
             for dim in self.feature_dimensions:
                 res.metrics.setdefault(dim, 0.0)
             _emit_eval_span(

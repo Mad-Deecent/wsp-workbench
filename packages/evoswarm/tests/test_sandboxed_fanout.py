@@ -20,6 +20,7 @@ from evoswarm.evaluators import (
     SandboxedEvaluator,
     SubprocessFanoutRunner,
     extract_stdout_diagnostic,
+    run_evaluator_local,
     run_substrate_fanout_batch,
 )
 from evoswarm.evaluators.sandboxed import DEFAULT_FAILURE_SCORE
@@ -116,16 +117,18 @@ def test_remote_script_sets_inner_timeout_and_catches_timeout(tmp_path: Path) ->
     payload = json.loads(runner.calls[0]["input_text"].strip())
     code = payload["code"]
     assert "timeout=1" in code
+    assert payload["timeout"] >= 1 + 10.0
     assert "except subprocess.TimeoutExpired:" in code
     assert "EVOSWARM_EVAL:" in code
     assert "'failed': True" in code
 
-    # Execute the emitted snippet directly to confirm inner timeout returns a clean failure marker.
+    # Execute the emitted snippet directly under its enclosing deadline to confirm
+    # inner timeout emits a structured failure marker before the outer timeout fires.
     proc = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True,
         text=True,
-        timeout=10.0,
+        timeout=payload["timeout"],
         check=False,
     )
     assert proc.returncode == 0
@@ -136,7 +139,7 @@ def test_remote_script_sets_inner_timeout_and_catches_timeout(tmp_path: Path) ->
     assert parsed["artifacts"]["eval_failed"] == "true"
     assert "timed out after 1s" in parsed["artifacts"]["error"]
 
-    # Fractional > 1.0 rounds up cleanly via math.ceil.
+    # Fractional > 1.0 rounds up cleanly via math.ceil and retains wrapper overhead.
     ev_ceil = SandboxedEvaluator(
         evaluator_path=str(ev),
         backend="substrate",
@@ -145,6 +148,7 @@ def test_remote_script_sets_inner_timeout_and_catches_timeout(tmp_path: Path) ->
     ev_ceil.evaluate_source("x = 1\n", runner=runner)
     payload_ceil = json.loads(runner.calls[1]["input_text"].strip())
     assert "timeout=2" in payload_ceil["code"]
+    assert payload_ceil["timeout"] >= 2 + 10.0
 
 
 @pytest.mark.parametrize(
@@ -384,3 +388,178 @@ def test_sandboxed_evaluator_picklable_and_string_metrics_via_public_api(tmp_pat
     # Sanity-check Protocol typing and default runner instantiation.
     default_runner: FanoutRunner = SubprocessFanoutRunner()
     assert default_runner is not None
+
+
+def test_wave_timeout_and_partial_stdout_preserved_on_timeout() -> None:
+    tasks = [
+        FanoutTask(task_id="t1", code="pass", timeout_s=60.0),
+        FanoutTask(task_id="t2", code="pass", timeout_s=60.0),
+    ]
+    runner_wave = FakeFanoutRunner(
+        stdout=(
+            json.dumps({"id": "t1", "stdout": "ok1", "stderr": ""})
+            + "\n"
+            + json.dumps({"id": "t2", "stdout": "ok2", "stderr": ""})
+            + "\n"
+        )
+    )
+    run_substrate_fanout_batch(tasks, concurrency=1, runner=runner_wave)
+    assert float(_flag_value(runner_wave.calls[0]["cmd"], "--timeout")) >= 150.0
+    assert runner_wave.calls[0]["timeout_s"] == 150.0
+
+    # At concurrency 2, two 60s tasks run in one wave: 60 + 30 = 90s.
+    run_substrate_fanout_batch(tasks, concurrency=2, runner=runner_wave)
+    assert float(_flag_value(runner_wave.calls[1]["cmd"], "--timeout")) == 90.0
+
+    # TimeoutExpired with partial stdout (bytes) preserves completed tasks and times out only missing ones.
+    partial_line = json.dumps({"id": "t1", "stdout": "done", "stderr": ""}).encode("utf-8") + b"\n"
+    timeout_exc = subprocess.TimeoutExpired(
+        cmd=["substrate-fanout"],
+        timeout=150.0,
+        output=partial_line,
+        stderr=b"hung on t2",
+    )
+    timeout_runner = FakeFanoutRunner(exc=timeout_exc)
+    records = run_substrate_fanout_batch(tasks, concurrency=1, runner=timeout_runner)
+    assert records["t1"] == FanoutRecord(task_id="t1", stdout="done", stderr="", error="")
+    assert "timed out" in records["t2"].error
+    assert records["t2"].stderr == "hung on t2"
+
+
+def test_duplicate_input_ids_rejected_and_duplicate_response_ids_fail_closed(tmp_path: Path) -> None:
+    runner = FakeFanoutRunner()
+    dup_tasks = [
+        FanoutTask(task_id="dup", code="print(1)", timeout_s=5.0),
+        FanoutTask(task_id="dup", code="print(2)", timeout_s=5.0),
+    ]
+    with pytest.raises(ValueError, match="Duplicate fanout task IDs"):
+        run_substrate_fanout_batch(dup_tasks, runner=runner)
+    assert runner.calls == []
+
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p):\n    return {'combined_score': 1.0}\n", encoding="utf-8")
+    evaluator = SandboxedEvaluator(evaluator_path=str(ev), backend="substrate", timeout_s=5.0)
+    with pytest.raises(ValueError, match="Duplicate program keys"):
+        evaluator.evaluate_sources_batch([("k", "x = 1"), ("k", "x = 2")], runner=runner)
+    assert runner.calls == []
+
+    # Duplicate response IDs in JSONL fail closed without overwriting silently.
+    dup_resp_runner = FakeFanoutRunner(
+        stdout="\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "a",
+                        "stdout": 'EVOSWARM_EVAL:{"metrics": {"combined_score": 1.0}, "artifacts": {}}\n',
+                        "stderr": "",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "a",
+                        "stdout": 'EVOSWARM_EVAL:{"metrics": {"combined_score": 9.0}, "artifacts": {}}\n',
+                        "stderr": "",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "b",
+                        "stdout": 'EVOSWARM_EVAL:{"metrics": {"combined_score": 2.0}, "artifacts": {}}\n',
+                        "stderr": "",
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+    results = evaluator.evaluate_sources_batch([("a", "x = 1"), ("b", "x = 2")], runner=dup_resp_runner)
+    assert results["a"].metrics["combined_score"] == DEFAULT_FAILURE_SCORE
+    assert results["a"].artifacts["eval_failed"] == "true"
+    assert results["a"].artifacts["error"] == "duplicate_result_id"
+    assert results["b"].metrics["combined_score"] == 2.0
+
+
+def test_malformed_metrics_and_artifacts_do_not_abort_siblings(tmp_path: Path) -> None:
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p):\n    return {'combined_score': 1.0}\n", encoding="utf-8")
+    evaluator = SandboxedEvaluator(evaluator_path=str(ev), backend="substrate", timeout_s=5.0)
+
+    runner = FakeFanoutRunner(
+        stdout="\n".join(
+            [
+                json.dumps({"id": "bad_metrics", "stdout": 'EVOSWARM_EVAL:{"metrics":[1]}\n', "stderr": ""}),
+                json.dumps(
+                    {"id": "bad_artifacts", "stdout": 'EVOSWARM_EVAL:{"metrics":{"combined_score":1.0},"artifacts":[1]}\n', "stderr": ""}
+                ),
+                json.dumps(
+                    {"id": "good", "stdout": 'EVOSWARM_EVAL:{"metrics":{"combined_score":3.25},"artifacts":{}}\n', "stderr": ""}
+                ),
+            ]
+        )
+        + "\n"
+    )
+    results = evaluator.evaluate_sources_batch(
+        [("bad_metrics", "a"), ("bad_artifacts", "b"), ("good", "c")],
+        runner=runner,
+    )
+    assert results["bad_metrics"].metrics["combined_score"] == DEFAULT_FAILURE_SCORE
+    assert results["bad_metrics"].artifacts["eval_failed"] == "true"
+    assert results["bad_artifacts"].metrics["combined_score"] == DEFAULT_FAILURE_SCORE
+    assert results["bad_artifacts"].artifacts["eval_failed"] == "true"
+    assert results["good"].metrics["combined_score"] == 3.25
+
+
+def test_local_vs_substrate_batch_score_parity(tmp_path: Path) -> None:
+    ev = tmp_path / "ev.py"
+    prog = tmp_path / "sol.py"
+    ev.write_text(
+        "import importlib.util\n"
+        "def evaluate(p):\n"
+        "    spec = importlib.util.spec_from_file_location('sol', p)\n"
+        "    mod = importlib.util.module_from_spec(spec)\n"
+        "    spec.loader.exec_module(mod)\n"
+        "    return {'combined_score': float(mod.VALUE * 2)}\n",
+        encoding="utf-8",
+    )
+    src = "VALUE = 3.5\n"
+    prog.write_text(src, encoding="utf-8")
+
+    local_res = run_evaluator_local(ev, prog, timeout_s=10.0)
+
+    class _LocalExecFanoutRunner:
+        def run(
+            self,
+            cmd: Sequence[str],
+            *,
+            input_text: str,
+            timeout_s: float | None = None,
+        ) -> subprocess.CompletedProcess[str]:
+            del timeout_s
+            out_lines: list[str] = []
+            for raw in input_text.splitlines():
+                item = json.loads(raw)
+                proc = subprocess.run(
+                    [sys.executable, "-c", item["code"]],
+                    capture_output=True,
+                    text=True,
+                    timeout=item["timeout"],
+                    check=False,
+                )
+                out_lines.append(
+                    json.dumps(
+                        {"id": item["id"], "stdout": proc.stdout, "stderr": proc.stderr}
+                    )
+                )
+            return subprocess.CompletedProcess(
+                args=list(cmd),
+                returncode=0,
+                stdout="\n".join(out_lines) + "\n",
+                stderr="",
+            )
+
+    evaluator = SandboxedEvaluator(evaluator_path=str(ev), backend="substrate", timeout_s=10.0)
+    batch_res = evaluator.evaluate_sources_batch([("s1", src)], runner=_LocalExecFanoutRunner())
+    assert batch_res["s1"].metrics["combined_score"] == pytest.approx(
+        local_res.metrics["combined_score"]
+    )
+    assert batch_res["s1"].artifacts == local_res.artifacts
