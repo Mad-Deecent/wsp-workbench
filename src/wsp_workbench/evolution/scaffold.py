@@ -15,9 +15,31 @@ def scaffold_project(
     recipe: RecipeSpec,
     donor_bases: Mapping[str, str] | None = None,
     vllm_url: str = "http://localhost:8000/v1",
+    *,
+    force: bool = False,
 ) -> Path:
-    """Write a 1:1 OpenEvolve + Legion multi-cartridge starter workspace."""
+    """Write a 1:1 OpenEvolve + Legion multi-cartridge starter workspace.
+
+    Preflights every destination file before creating directories or writing any
+    file so existing files are never partially overwritten unless ``force=True``.
+    """
     root = Path(out_dir)
+    target_names = (
+        "base_recipe.yaml",
+        "initial_program.py",
+        "evaluator.py",
+        "config.yaml",
+        "rerank_mirage_filter.py",
+        "legion_multi_cartridge.yaml",
+    )
+    existing = [str(root / name) for name in target_names if (root / name).exists()]
+    if existing and not force:
+        joined = ", ".join(existing)
+        raise FileExistsError(
+            f"Refusing to overwrite existing scaffold file(s): {joined}. "
+            "Pass --force (or force=True) to overwrite."
+        )
+
     root.mkdir(parents=True, exist_ok=True)
     save_recipe(recipe, root / "base_recipe.yaml")
 

@@ -282,7 +282,7 @@ def render_model_card(
     alias = re.sub(r"[^a-zA-Z0-9._-]+", "-", Path(destination).name).strip("-") or "wsp-lora"
     is_adapter = fmt in ("peft", "gguf")
 
-    tags = ["wsp-evolve", "weight-space-programming"]
+    tags = ["wsp-workbench", "weight-space-programming"]
     if is_adapter:
         tags.append("lora")
     tags.append(fmt)
@@ -294,7 +294,7 @@ def render_model_card(
     fm: dict[str, Any] = {
         "license": "other",
         "license_name": "mitnc-1.0",
-        "license_link": "https://github.com/Mad-Deecent/wsp-evolve/blob/main/LICENSE",
+        "license_link": "https://github.com/Mad-Deecent/wsp-workbench/blob/main/LICENSE",
         "tags": tags,
     }
     if base_model:
@@ -317,12 +317,12 @@ def render_model_card(
         lines.append(
             f"A compact **{size_label} LoRA adapter** (*not* a standalone LLM) that snaps onto "
             f"{base_link} — built with **zero fine-tuning and zero gradient descent** using "
-            "[wsp-evolve](https://github.com/Mad-Deecent/wsp-evolve)."
+            "[wsp-workbench](https://github.com/Mad-Deecent/wsp-workbench)."
         )
     else:
         lines.append(
             f"A merged checkpoint compiled from {base_link} with **zero fine-tuning** using "
-            "[wsp-evolve](https://github.com/Mad-Deecent/wsp-evolve)."
+            "[wsp-workbench](https://github.com/Mad-Deecent/wsp-workbench)."
         )
 
     if recipe is not None and recipe.description:
@@ -392,10 +392,10 @@ def render_model_card(
                 f"  --lora-modules {alias}=<local-path-to-{destination.split('/')[-1]}>",
                 "```",
                 "",
-                "### With `evoswarm`",
+                "### With `wsp`",
                 "",
                 "```bash",
-                "evoswarm evolve initial_program.py evaluator.py \\",
+                "wsp evolve initial_program.py evaluator.py \\",
                 "  --mode swarm --role-model solver=" + alias,
                 "```",
             ]
@@ -461,7 +461,7 @@ def render_model_card(
                 "",
                 "## How It Was Built (Donor Recipe)",
                 "",
-                r"For each donor sharing the same base architecture and tokenizer, `wsp-evolve` computes the weight delta $\Delta W = W_{\text{donor}} - W_{\text{base}}$, extracts its top singular directions via streaming SVD, and blends them using the recipe profile below.",
+                r"For each donor sharing the same base architecture and tokenizer, `wsp-workbench` computes the weight delta $\Delta W = W_{\text{donor}} - W_{\text{base}}$, extracts its top singular directions via streaming SVD, and blends them using the recipe profile below.",
                 "",
                 "| Donor | Weight | Layer Profile |",
                 "| --- | :---: | --- |",
@@ -490,7 +490,7 @@ def render_model_card(
             ]
         )
     lines.append(
-        "- **License:** Distributed under **MITNC-1.0** (source-available license with specific exclusions — see [LICENSE](https://github.com/Mad-Deecent/wsp-evolve/blob/main/LICENSE))."
+        "- **License:** Distributed under **MITNC-1.0** (source-available license with specific exclusions — see [LICENSE](https://github.com/Mad-Deecent/wsp-workbench/blob/main/LICENSE))."
     )
 
     # Technical provenance at the bottom (progressive disclosure)
@@ -519,7 +519,7 @@ def render_model_card(
         lines.append(f"| Base `config.json` SHA-256 | `{_md_cell(base_sha[:12])}` |")
     if recipe is not None:
         lines.append(f"| Recipe SHA-256 | `{recipe.canonical_sha256()[:12]}` |")
-        lines.append(f"| Rebuild command | `wsp build {_md_cell(recipe.slug)} --bases-dir ./bases --out ./out` |")
+        lines.append(f"| Rebuild command | `wsp weights build {_md_cell(recipe.slug)} --bases-dir ./bases --out ./out` |")
 
     lines.append("")
     return "\n".join(lines)
@@ -637,7 +637,7 @@ class HuggingFacePublisher:
                     from huggingface_hub import HfApi
                 except ImportError as exc:
                     raise ImportError(
-                        "Install huggingface_hub (`pip install 'wsp-evolve[hub]'`) "
+                        "Install huggingface_hub (`pip install 'wsp-workbench[hub]'`) "
                         "to push to Hugging Face."
                     ) from exc
                 resolved_token = token or os.environ.get("HF_TOKEN") or None
@@ -727,7 +727,7 @@ class GitHubReleasePublisher:
             api_headers = {
                 "Authorization": f"Bearer {gh_token}",
                 "Accept": "application/vnd.github+json",
-                "User-Agent": "wsp-evolve/0.1.0",
+                "User-Agent": "wsp-workbench/0.4.0",
             }
 
             def _json_req(method: str, url: str, payload: dict[str, Any] | None = None) -> Any:
@@ -855,7 +855,7 @@ class S3Publisher:
                     import boto3
                 except ImportError as exc:
                     raise ImportError(
-                        "Install boto3 (`pip install 'wsp-evolve[s3]'`) to push to S3."
+                        "Install boto3 (`pip install 'wsp-workbench[s3]'`) to push to S3."
                     ) from exc
                 s3_client = boto3.client(
                     "s3",

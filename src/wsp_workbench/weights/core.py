@@ -93,7 +93,7 @@ def resolve_model_dir(
     except ImportError as exc:
         raise ImportError(
             f"Model path {model_id_or_path!r} does not exist locally and 'huggingface_hub' is not "
-            "installed. Install with: pip install 'wsp-evolve[hub]'"
+            "installed. Install with: pip install 'wsp-workbench[hub]'"
         ) from exc
     local = snapshot_download(
         repo_id=str(model_id_or_path),

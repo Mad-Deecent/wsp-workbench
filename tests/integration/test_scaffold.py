@@ -64,3 +64,77 @@ def test_scaffold_executes_with_nullable_layer_profile(tmp_path: Path) -> None:
     assert round_tripped.slug == "test/nullable-profile-evolved"
     assert len(round_tripped.donors) == 1
     assert Path(out_dir / "base_recipe.yaml").is_file()
+
+
+def test_scaffold_preflights_existing_files_without_partial_writes(tmp_path: Path) -> None:
+    """Existing evaluator.py must remain untouched and no sibling files written without force."""
+    import pytest
+    from typer.testing import CliRunner
+
+    from wsp_workbench.cli import app
+
+    recipe = RecipeSpec.model_validate(
+        {
+            "schema_version": "wsp-recipe/v1",
+            "slug": "test/preflight",
+            "title": "Preflight Test",
+            "description": "Ensure scaffold refuses to clobber existing files.",
+            "base_model": {"model_id": "Qwen/Qwen3-8B", "arch": "qwen3", "num_layers": 36},
+            "max_rank": 16,
+            "global_alpha": 1.0,
+            "lora_dtype": "fp16",
+            "donors": [
+                {
+                    "name": "donor-a",
+                    "model_id": "org/donor-a",
+                    "weight": 1.0,
+                    "band_weights": {"0:16": 1.0},
+                    "module_weights": {"attn": 1.0, "mlp": 1.0},
+                }
+            ],
+        }
+    )
+
+    proj = tmp_path / "existing-proj"
+    proj.mkdir()
+    eval_py = proj / "evaluator.py"
+    sentinel = "# DO NOT OVERWRITE\ndef evaluate(path): return {'combined_score': 1.0}\n"
+    eval_py.write_text(sentinel, encoding="utf-8")
+
+    # Direct API call fails closed before writing any sibling file.
+    with pytest.raises(FileExistsError, match="evaluator.py"):
+        scaffold_project(proj, recipe)
+    assert eval_py.read_text(encoding="utf-8") == sentinel
+    assert sorted(p.name for p in proj.iterdir()) == ["evaluator.py"]
+
+    # CLI recipe scaffold also refuses without --force and leaves directory untouched.
+    runner = CliRunner()
+    res_fail = runner.invoke(
+        app,
+        ["scaffold", str(proj), "--recipe", "r1-distill-qwen-1.5b/oe-tapered-safe-r16"],
+    )
+    assert res_fail.exit_code != 0
+    assert "evaluator.py" in res_fail.output
+    assert "--force" in res_fail.output
+    assert eval_py.read_text(encoding="utf-8") == sentinel
+    assert sorted(p.name for p in proj.iterdir()) == ["evaluator.py"]
+
+    # Template scaffold also refuses without --force and leaves directory untouched.
+    res_tpl_fail = runner.invoke(
+        app,
+        ["scaffold", str(proj), "--template", "evolve-quickstart"],
+    )
+    assert res_tpl_fail.exit_code != 0
+    assert eval_py.read_text(encoding="utf-8") == sentinel
+    assert sorted(p.name for p in proj.iterdir()) == ["evaluator.py"]
+
+    # Passing --force succeeds and overwrites cleanly.
+    res_ok = runner.invoke(
+        app,
+        ["scaffold", str(proj), "--recipe", "r1-distill-qwen-1.5b/oe-tapered-safe-r16", "--force"],
+    )
+    assert res_ok.exit_code == 0, res_ok.output
+    assert eval_py.read_text(encoding="utf-8") != sentinel
+    assert "wsp_workbench" in eval_py.read_text(encoding="utf-8")
+    assert (proj / "base_recipe.yaml").is_file()
+

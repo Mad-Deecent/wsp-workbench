@@ -79,16 +79,23 @@ def test_bundled_recipes_discoverable_and_valid() -> None:
 
 
 def test_generated_scaffold_uses_unified_package_only(tmp_path: Path) -> None:
-    """Scaffolded files must import wsp_workbench and invoke wsp CLI, never legacy names."""
+    """Scaffolded files, Legion specs, and evolve configs must use unified wsp commands only."""
+    import re
+
+    from wsp_workbench.evolution.legion import recommend_evolve_config, recommend_legion_spec
     from wsp_workbench.evolution.scaffold import scaffold_project
     from wsp_workbench.weights.catalog import resolve_recipe_ref
+
+    retired_re = re.compile(
+        r"wsp_evolve|wsp-evolve\[|\bwsp build\b|\bevoswarm (?:evolve|swarm|sandbox|mcp)\b"
+    )
 
     entry = resolve_recipe_ref("r1-distill-qwen-1.5b/oe-tapered-safe-r16")
     out_dir = scaffold_project(tmp_path / "proj", entry.recipe)
     for p in out_dir.iterdir():
         if p.suffix in {".py", ".yaml", ".yml"}:
             text = p.read_text(encoding="utf-8")
-            assert "wsp_evolve" not in text, f"Legacy wsp_evolve ref in {p.name}"
+            assert not retired_re.search(text), f"Retired ref in {p.name}: {text}"
             assert "evoswarm" not in text, f"Legacy evoswarm ref in {p.name}"
             assert "wsp_workbench" in text or p.name in {
                 "base_recipe.yaml",
@@ -96,6 +103,14 @@ def test_generated_scaffold_uses_unified_package_only(tmp_path: Path) -> None:
                 "initial_program.py",
                 "legion_multi_cartridge.yaml",
             }
+
+    legion_yaml = recommend_legion_spec(task="solve math", backend="docker", tier="quick")
+    assert not retired_re.search(legion_yaml)
+    assert "wsp swarm run" in legion_yaml
+
+    evolve_yaml = recommend_evolve_config(task="optimize loop", tier="quick")
+    assert not retired_re.search(evolve_yaml)
+    assert "wsp evolve " in evolve_yaml
 
 
 def test_missing_optional_extras_raise_actionable_errors(monkeypatch: pytest.MonkeyPatch) -> None:

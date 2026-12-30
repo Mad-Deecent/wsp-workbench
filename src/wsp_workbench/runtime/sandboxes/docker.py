@@ -12,7 +12,13 @@ from urllib.parse import urlsplit, urlunsplit
 
 from wsp_workbench.runtime.sandboxes.base import SandboxExecResult
 
-DEFAULT_DOCKER_IMAGE = "ghcr.io/mad-deecent/evoswarm-sandbox:latest"
+# Multi-arch image published from this repo (`linux/amd64,linux/arm64`).
+# Rollback digest (previous legacy repo image):
+#   ghcr.io/mad-deecent/evoswarm-sandbox@sha256:cc19890bcb91a90f74543c2d8044f97fd0bdc03a465a389fb6ec8ba5e4ef2f1a
+DEFAULT_DOCKER_IMAGE = (
+    "ghcr.io/mad-deecent/wsp-workbench-sandbox"
+    "@sha256:307d4681a1d899a3036dcca69e68a1fe81f05ee50b244fde9188b8a3c62da7a3"
+)
 
 
 def detect_container_engine(preferred: str = "") -> str:

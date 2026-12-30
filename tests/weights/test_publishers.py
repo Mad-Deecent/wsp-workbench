@@ -382,6 +382,21 @@ class TestPublishers(unittest.TestCase):
                 self.assertEqual(data["provider"], expected_prov)
                 self.assertTrue(data["dry_run"])
 
+            # Generated HF model card must reference unified package & CLI commands only.
+            from wsp_workbench.weights.publishers import render_model_card
+
+            card = render_model_card(
+                peft_dir,
+                destination="alice/demo-cartridge",
+                recipe=recipe,
+            )
+            self.assertIn("wsp weights build", card)
+            self.assertIn("wsp evolve", card)
+            self.assertIn("Mad-Deecent/wsp-workbench", card)
+            self.assertNotIn("wsp-evolve", card)
+            self.assertNotIn("wsp build ", card)
+            self.assertNotIn("evoswarm evolve", card)
+
 
 if __name__ == "__main__":
     unittest.main()

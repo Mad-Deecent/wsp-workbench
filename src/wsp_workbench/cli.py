@@ -752,13 +752,12 @@ def scaffold_cmd(
             from wsp_workbench.weights.catalog import resolve_recipe_ref
 
             entry = resolve_recipe_ref(recipe, catalog=_resolve_catalog(catalog))
-            out = scaffold_project(dest, entry.recipe, vllm_url=vllm_url)
+            out = scaffold_project(dest, entry.recipe, vllm_url=vllm_url, force=force)
             typer.echo(f"Scaffolded recipe evolution workspace -> {out}")
             return
 
         from wsp_workbench.evolution.legion import recommend_evolve_config, recommend_legion_spec
 
-        dest.mkdir(parents=True, exist_ok=True)
         files: dict[str, str] = {}
         if template == "evolve-quickstart":
             files["initial_program.py"] = _QUICKSTART_INITIAL
@@ -783,11 +782,18 @@ def scaffold_cmd(
                 tier="quick",
             )
 
+        existing = [str(dest / rel) for rel in files if (dest / rel).exists()]
+        if existing and not force:
+            typer.echo(
+                f"Refusing to overwrite existing file(s): {', '.join(existing)} "
+                "(pass --force to overwrite)",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+
+        dest.mkdir(parents=True, exist_ok=True)
         for rel, content in files.items():
             path = dest / rel
-            if path.exists() and not force:
-                typer.echo(f"{path} already exists (pass --force to overwrite)", err=True)
-                raise typer.Exit(code=1)
             path.write_text(content, encoding="utf-8")
             typer.echo(f"Wrote {path}")
     except typer.Exit:

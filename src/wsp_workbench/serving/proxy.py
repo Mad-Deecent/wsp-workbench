@@ -828,7 +828,7 @@ class CartridgeResolver:
             from huggingface_hub import HfApi, snapshot_download
         except ImportError as exc:
             raise ImportError(
-                "Fetching hf:// cartridges requires: pip install 'wsp-evolve[hub]'"
+                "Fetching hf:// cartridges requires: pip install 'wsp-workbench[hub]'"
             ) from exc
         if "@" in repo_spec:
             repo_id, revision = repo_spec.split("@", 1)
@@ -877,7 +877,7 @@ class CartridgeResolver:
             import boto3
         except ImportError as exc:
             raise ImportError(
-                "Fetching s3:// cartridges requires: pip install 'wsp-evolve[s3]'"
+                "Fetching s3:// cartridges requires: pip install 'wsp-workbench[s3]'"
             ) from exc
         parts = s3_spec.split("/", 1)
         bucket = parts[0].strip()
@@ -923,7 +923,7 @@ class CartridgeResolver:
             if tag == "latest"
             else f"{_GH_API_BASE}/repos/{owner}/{name}/releases/tags/{urllib.parse.quote(_validate_gh_segment('tag', tag), safe='')}"
         )
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "wsp-evolve-proxy"}
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "wsp-workbench-proxy"}
         tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
         if tok:
             headers["Authorization"] = f"Bearer {tok}"
@@ -944,7 +944,7 @@ class CartridgeResolver:
             dl_parsed = urllib.parse.urlsplit(dl_url)
             if dl_parsed.scheme != "https" or (dl_parsed.hostname or "").lower() not in _GH_ALLOWED_HOSTS:
                 raise CartridgeSecurityError(f"Refusing GitHub asset URL {dl_url!r} for {aname}.")
-            dl_req = urllib.request.Request(dl_url, headers={"User-Agent": "wsp-evolve-proxy"})
+            dl_req = urllib.request.Request(dl_url, headers={"User-Agent": "wsp-workbench-proxy"})
             out_path = dest / aname
             written = 0
             with _GH_OPENER.open(dl_req, timeout=120) as resp, out_path.open("wb") as fh:

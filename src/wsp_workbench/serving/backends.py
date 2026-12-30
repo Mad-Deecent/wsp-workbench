@@ -155,7 +155,7 @@ class PeftTransformersBackend:
             from transformers import AutoModelForCausalLM, AutoTokenizer
         except ImportError as exc:
             raise ImportError(
-                "PeftTransformersBackend requires optional deps: pip install 'wsp-evolve[peft]'"
+                "PeftTransformersBackend requires optional deps: pip install 'wsp-workbench[compile,peft]'"
             ) from exc
 
         from wsp_workbench.weights.core import resolve_device, resolve_lora_dtype

@@ -1,4 +1,4 @@
-# Turn-key Docker Desktop setup for evoswarm.
+# Turn-key Docker Desktop setup for wsp-workbench.
 #
 # Build the sandbox image (Node 24 + Pi 1.5.0 + Python 3):
 #   docker compose build sandbox
@@ -8,7 +8,7 @@
 
 services:
   sandbox:
-    image: ghcr.io/mad-deecent/evoswarm-sandbox:latest
+    image: ghcr.io/mad-deecent/wsp-workbench-sandbox@sha256:307d4681a1d899a3036dcca69e68a1fe81f05ee50b244fde9188b8a3c62da7a3
     build:
       context: .
       dockerfile: Dockerfile.sandbox
