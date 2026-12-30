@@ -913,23 +913,24 @@ class LiveRecipeSteward:
     ) -> dict[str, Any]:
         if self.swap_fn is not None:
             raw = self.swap_fn(route_name, cartridge_path)
-            return validate_swap_response(
-                raw,
-                expected_route=route_name,
-                allow_unchanged=allow_unchanged,
+        else:
+            if self.admin_client is None:
+                self.admin_client = HttpCartridgeAdminClient(
+                    self.proxy_admin_url,
+                    admin_token=self._admin_token,
+                )
+            raw = self.admin_client.swap(
+                route_name,
+                path=cartridge_path,
                 expected_lora_name=expected_lora_name,
+                allow_unchanged=allow_unchanged,
                 require_lora_name=require_lora_name,
             )
-        if self.admin_client is None:
-            self.admin_client = HttpCartridgeAdminClient(
-                self.proxy_admin_url,
-                admin_token=self._admin_token,
-            )
-        return self.admin_client.swap(
-            route_name,
-            path=cartridge_path,
-            expected_lora_name=expected_lora_name,
+        return validate_swap_response(
+            raw,
+            expected_route=route_name,
             allow_unchanged=allow_unchanged,
+            expected_lora_name=expected_lora_name,
             require_lora_name=require_lora_name,
         )
 

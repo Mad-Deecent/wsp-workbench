@@ -140,6 +140,15 @@ def test_http_cartridge_admin_client_swap_modes_and_auth(tmp_path: Path) -> None
         client = HttpCartridgeAdminClient(f"{srv.base_url}/", admin_token="secret-tok", timeout_s=5.0)
         assert isinstance(client, CartridgeAdminClient)
 
+        # 0) Missing required expected_lora_name fails BEFORE sending any HTTP request.
+        with pytest.raises(ValueError, match="expected_lora_name"):
+            client.swap("coder", path=cart_dir)
+        with pytest.raises(ValueError, match="expected_lora_name"):
+            client.swap("coder", path=cart_dir, expected_lora_name="   ")
+        with pytest.raises(ValueError, match="expected_lora_name"):
+            client.swap("coder", path=cart_dir, require_lora_name=False, allow_unchanged=True)
+        assert srv.requests == []
+
         # 1) Local path swap sends resolved path and Bearer token.
         srv.set_json({"swapped": True, "route": "coder", "new_lora": "coder-abc123"})
         res_path = client.swap("coder", path=cart_dir, expected_lora_name="coder-abc123")
@@ -202,7 +211,13 @@ def test_http_cartridge_admin_client_swap_modes_and_auth(tmp_path: Path) -> None
         with pytest.raises(RuntimeError, match="non-JSON"):
             client.swap("coder", path=cart_dir, expected_lora_name="coder-x")
 
-        # 8) No Authorization header sent when token is empty.
+        # 8) Route whitespace is normalized before dispatch and response validation.
+        srv.set_json({"swapped": True, "route": "coder", "new_lora": "coder-ws"})
+        res_ws = client.swap("  coder  ", path=cart_dir, expected_lora_name="coder-ws")
+        assert res_ws["route"] == "coder"
+        assert srv.requests[-1]["json"]["route"] == "coder"
+
+        # 9) No Authorization header sent when token is empty.
         no_tok = HttpCartridgeAdminClient(srv.base_url)
         srv.set_json({"swapped": True, "route": "coder", "new_lora": "coder-nt"})
         no_tok.swap("coder", path=cart_dir, expected_lora_name="coder-nt")
@@ -224,7 +239,13 @@ def test_in_memory_cartridge_admin_client_contract_and_validation(tmp_path: Path
     with pytest.raises(ValueError, match="non-empty"):
         client.swap("   ", path=cart_dir)
     with pytest.raises(ValueError, match="non-empty"):
-        client.swap("coder", uri="   ")
+        client.swap("coder", uri="   ", expected_lora_name="coder-v1")
+    with pytest.raises(ValueError, match="expected_lora_name"):
+        client.swap("coder", path=cart_dir)
+    with pytest.raises(ValueError, match="expected_lora_name"):
+        client.swap("coder", path=cart_dir, expected_lora_name="  ")
+    with pytest.raises(ValueError, match="expected_lora_name"):
+        client.swap("coder", path=cart_dir, require_lora_name=False, allow_unchanged=True)
     assert client.calls == []
 
     # Scripted queue: dict, callable, bad dict (enforces validate_swap_response), exception.
@@ -497,3 +518,100 @@ def test_live_steward_with_in_memory_admin_client(tmp_path: Path) -> None:
     assert len(fail_rb_client.calls) == 2
     susp_payload = json.loads(d_susp.report_path.read_text(encoding="utf-8"))
     assert "candidate_path" not in susp_payload
+
+
+def test_live_steward_validates_non_validating_custom_admin_client(tmp_path: Path) -> None:
+    base = _make_sample_recipe()
+    v1_dir = _make_dummy_cartridge(tmp_path / "v1", marker="v1")
+
+    def _compile_stub(recipe: RecipeSpec, out_dir: Path) -> Path:
+        return _make_dummy_cartridge(out_dir, marker=f"w={recipe.donors[0].weight}")
+
+    class _UnvalidatedAdminClient:
+        def __init__(self, responses: list[dict[str, Any]]) -> None:
+            self._responses = list(responses)
+            self.calls = 0
+
+        def swap(
+            self,
+            _route: str,
+            *,
+            path: Path | str | None = None,
+            uri: str | None = None,
+            recipe: Path | str | None = None,
+            expected_lora_name: str | None = None,
+            allow_unchanged: bool = False,
+            require_lora_name: bool = True,
+        ) -> dict[str, Any]:
+            self.calls += 1
+            return self._responses.pop(0)
+
+    # 1) Mismatched new_lora on promotion + {"swapped": False} on rollback -> rollback_failed & suspended, version unchanged.
+    bad_client = _UnvalidatedAdminClient(
+        [
+            {"swapped": True, "route": "coder", "new_lora": "coder-mismatched"},
+            {"swapped": False},
+        ]
+    )
+    steward = LiveRecipeSteward(
+        base_recipe=base,
+        proxy_admin_url="http://127.0.0.1:8082",
+        route_name="coder",
+        report_dir=tmp_path / "reports_bad_promo",
+        current_cartridge_path=v1_dir,
+        compile_fn=_compile_stub,
+        admin_client=bad_client,
+        canary_fn=lambda _b, _c, _p: CanaryResult(baseline_score=0.5, candidate_score=0.8, guardrails_passed=True),
+    )
+    dec = steward.step({"metrics": ["score_delta"]})
+    assert dec.decision == "rollback_failed"
+    assert dec.reason == "swap_failed"
+    assert dec.rollback_ok is False
+    assert steward.suspended is True
+    assert steward.version == 1
+    assert bad_client.calls == 2
+
+    # 2) Valid promotion followed by smoke failure + {"swapped": False} rollback -> rollback_failed & suspended, version unchanged.
+    def _compile_and_ack(recipe: RecipeSpec, out_dir: Path) -> Path:
+        return _make_dummy_cartridge(out_dir, marker=f"smoke-w={recipe.donors[0].weight}")
+
+    class _PromoThenFalseRollback:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def swap(
+            self,
+            route: str,
+            *,
+            path: Path | str | None = None,
+            uri: str | None = None,
+            recipe: Path | str | None = None,
+            expected_lora_name: str | None = None,
+            allow_unchanged: bool = False,
+            require_lora_name: bool = True,
+        ) -> dict[str, Any]:
+            self.calls += 1
+            if self.calls == 1:
+                assert path is not None
+                return {"swapped": True, "route": route, "new_lora": _expected_lora(route, Path(path))}
+            return {"swapped": False}
+
+    smoke_bad_client = _PromoThenFalseRollback()
+    steward_smoke = LiveRecipeSteward(
+        base_recipe=base,
+        proxy_admin_url="http://127.0.0.1:8082",
+        route_name="coder",
+        report_dir=tmp_path / "reports_bad_rb",
+        current_cartridge_path=v1_dir,
+        compile_fn=_compile_and_ack,
+        admin_client=smoke_bad_client,
+        smoke_fn=lambda _rt: False,
+        canary_fn=lambda _b, _c, _p: CanaryResult(baseline_score=0.5, candidate_score=0.8, guardrails_passed=True),
+    )
+    dec_smoke = steward_smoke.step({"metrics": ["truncation_rate"]})
+    assert dec_smoke.decision == "rollback_failed"
+    assert dec_smoke.reason == "post_swap_smoke_failed"
+    assert dec_smoke.rollback_ok is False
+    assert steward_smoke.suspended is True
+    assert steward_smoke.version == 1
+    assert smoke_bad_client.calls == 2

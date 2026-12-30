@@ -10,6 +10,12 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 
+def _normalize_route(route: Any, *, field_name: str = "route") -> str:
+    if not isinstance(route, str) or not route.strip():
+        raise ValueError(f"Swap {field_name} must be a non-empty string.")
+    return route.strip()
+
+
 def validate_swap_response(
     res: Any,
     *,
@@ -19,6 +25,7 @@ def validate_swap_response(
     require_lora_name: bool = True,
 ) -> dict[str, Any]:
     """Validate a Cartridge Proxy `/admin/swap` acknowledgment fail-closed."""
+    clean_expected_route = _normalize_route(expected_route, field_name="expected_route")
     if not isinstance(res, dict):
         raise RuntimeError(f"Swap returned non-object response: {type(res).__name__}")
     if res.get("error"):
@@ -26,8 +33,8 @@ def validate_swap_response(
     if "ok" in res and res.get("ok") is not True:
         raise RuntimeError(f"Swap returned non-true ok field: {res.get('ok')!r}")
     ack_route = res.get("route")
-    if not isinstance(ack_route, str) or ack_route != expected_route:
-        raise RuntimeError(f"Swap route mismatch: expected {expected_route!r}, got {ack_route!r}")
+    if not isinstance(ack_route, str) or ack_route != clean_expected_route:
+        raise RuntimeError(f"Swap route mismatch: expected {clean_expected_route!r}, got {ack_route!r}")
     swapped = res.get("swapped")
     if not isinstance(swapped, bool):
         raise RuntimeError(f"Swap must return boolean 'swapped', got {type(swapped).__name__}")
@@ -54,16 +61,18 @@ def validate_swap_response(
     raise RuntimeError(f"Swap did not apply (reason={res.get('reason')!r})")
 
 
-def _build_swap_payload(
+def _prepare_swap_request(
     route: str,
     *,
     path: Path | str | None = None,
     uri: str | None = None,
     recipe: Path | str | None = None,
-) -> dict[str, str]:
-    """Build and validate a `/admin/swap` JSON request body with exactly one source."""
-    if not isinstance(route, str) or not route.strip():
-        raise ValueError("Swap route must be a non-empty string.")
+    expected_lora_name: str | None = None,
+    allow_unchanged: bool = False,
+    require_lora_name: bool = True,
+) -> tuple[str, dict[str, str], str | None]:
+    """Validate swap arguments and normalize route before dispatch or call recording."""
+    clean_route = _normalize_route(route)
     supplied = [
         ("path", path),
         ("uri", uri),
@@ -75,15 +84,29 @@ def _build_swap_payload(
             "Exactly one of 'path', 'uri', or 'recipe' must be supplied to swap()."
         )
     key, raw_val = present[0]
-    if key == "path":
-        raw_str = str(raw_val).strip()
-        if not raw_str:
-            raise ValueError("Swap 'path' must be non-empty.")
-        return {"route": route, "path": str(Path(raw_str).resolve())}
     raw_str = str(raw_val).strip()
     if not raw_str:
         raise ValueError(f"Swap {key!r} must be non-empty.")
-    return {"route": route, key: raw_str}
+    if key == "path":
+        payload = {"route": clean_route, "path": str(Path(raw_str).resolve())}
+    else:
+        payload = {"route": clean_route, key: raw_str}
+
+    if expected_lora_name is not None:
+        if not isinstance(expected_lora_name, str) or not expected_lora_name.strip():
+            raise ValueError("Swap 'expected_lora_name' must be a non-empty string when provided.")
+        clean_expected: str | None = expected_lora_name
+    else:
+        if require_lora_name:
+            raise ValueError(
+                "Swap 'expected_lora_name' is required when require_lora_name=True."
+            )
+        if allow_unchanged:
+            raise ValueError(
+                "Swap 'expected_lora_name' is required when allow_unchanged=True."
+            )
+        clean_expected = None
+    return clean_route, payload, clean_expected
 
 
 @runtime_checkable
@@ -129,7 +152,15 @@ class HttpCartridgeAdminClient:
         allow_unchanged: bool = False,
         require_lora_name: bool = True,
     ) -> dict[str, Any]:
-        body = _build_swap_payload(route, path=path, uri=uri, recipe=recipe)
+        clean_route, body, clean_expected = _prepare_swap_request(
+            route,
+            path=path,
+            uri=uri,
+            recipe=recipe,
+            expected_lora_name=expected_lora_name,
+            allow_unchanged=allow_unchanged,
+            require_lora_name=require_lora_name,
+        )
         payload = json.dumps(body).encode("utf-8")
         headers = {
             "Content-Type": "application/json",
@@ -162,9 +193,9 @@ class HttpCartridgeAdminClient:
             raise RuntimeError(f"Admin swap returned non-JSON body: {exc}") from exc
         return validate_swap_response(
             parsed,
-            expected_route=route,
+            expected_route=clean_route,
             allow_unchanged=allow_unchanged,
-            expected_lora_name=expected_lora_name,
+            expected_lora_name=clean_expected,
             require_lora_name=require_lora_name,
         )
 
@@ -200,16 +231,24 @@ class InMemoryCartridgeAdminClient:
         allow_unchanged: bool = False,
         require_lora_name: bool = True,
     ) -> dict[str, Any]:
-        payload = _build_swap_payload(route, path=path, uri=uri, recipe=recipe)
+        clean_route, payload, clean_expected = _prepare_swap_request(
+            route,
+            path=path,
+            uri=uri,
+            recipe=recipe,
+            expected_lora_name=expected_lora_name,
+            allow_unchanged=allow_unchanged,
+            require_lora_name=require_lora_name,
+        )
         resolved_path = Path(path) if path is not None else None
         self.calls.append(
             {
-                "route": route,
+                "route": clean_route,
                 "path": resolved_path,
                 "uri": uri,
                 "recipe": recipe,
                 "payload": payload,
-                "expected_lora_name": expected_lora_name,
+                "expected_lora_name": clean_expected,
                 "allow_unchanged": allow_unchanged,
                 "require_lora_name": require_lora_name,
             }
@@ -220,11 +259,11 @@ class InMemoryCartridgeAdminClient:
                 raise nxt
             if callable(nxt):
                 raw = nxt(
-                    route,
+                    clean_route,
                     path=resolved_path,
                     uri=uri,
                     recipe=recipe,
-                    expected_lora_name=expected_lora_name,
+                    expected_lora_name=clean_expected,
                     allow_unchanged=allow_unchanged,
                     require_lora_name=require_lora_name,
                 )
@@ -232,22 +271,22 @@ class InMemoryCartridgeAdminClient:
                 raw = nxt
         elif self._default_responder is not None:
             raw = self._default_responder(
-                route,
+                clean_route,
                 path=resolved_path,
                 uri=uri,
                 recipe=recipe,
-                expected_lora_name=expected_lora_name,
+                expected_lora_name=clean_expected,
                 allow_unchanged=allow_unchanged,
                 require_lora_name=require_lora_name,
             )
         else:
-            lora_name = expected_lora_name or f"{route}-inmem"
-            raw = {"swapped": True, "route": route, "new_lora": lora_name}
+            lora_name = clean_expected or f"{clean_route}-inmem"
+            raw = {"swapped": True, "route": clean_route, "new_lora": lora_name}
         return validate_swap_response(
             raw,
-            expected_route=route,
+            expected_route=clean_route,
             allow_unchanged=allow_unchanged,
-            expected_lora_name=expected_lora_name,
+            expected_lora_name=clean_expected,
             require_lora_name=require_lora_name,
         )
 
