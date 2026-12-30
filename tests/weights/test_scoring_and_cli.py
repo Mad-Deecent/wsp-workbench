@@ -65,6 +65,21 @@ class TestScoringAndCLI(unittest.TestCase):
             wsp_main(["weights", "validate-recipe", "r1-distill-qwen-1.5b/balanced-seed-r4", "--require-scorecard-gates"]),
             1,
         )
+        # --require-metadata must fail when no scorecard.json exists
+        with tempfile.TemporaryDirectory() as tmp:
+            rp = Path(tmp) / "recipe.yaml"
+            save_recipe(
+                RecipeSpec(
+                    slug="unit/no-sc",
+                    title="No Scorecard",
+                    description="Verify --require-metadata rejects missing scorecard.",
+                    base_model=BaseModelSpec(model_id="org/base", arch="qwen2", num_layers=2),
+                    max_rank=2,
+                    donors=[DonorSpec(name="d1", model_id="org/d1", band_weights={"0:2": 1.0})],
+                ),
+                rp,
+            )
+            self.assertEqual(wsp_main(["weights", "validate-recipe", str(rp), "--require-metadata"]), 1)
         # Verify --catalog local dir & WSP_CATALOG env var routing
         recipes_dir = REPO_ROOT / "recipes"
         buf = io.StringIO()

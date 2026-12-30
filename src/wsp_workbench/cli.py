@@ -264,7 +264,9 @@ def weights_validate_recipe_cmd(
             require_scorecard_gates=require_scorecard_gates,
             catalog=_resolve_catalog(catalog),
         )
-        if require_metadata and sc is not None:
+        if require_metadata:
+            if sc is None:
+                raise ValueError("Scorecard is required when --require-metadata is set.")
             meta_fails = sc.verify_scorecard_gates(spec, require_metadata=True)
             if meta_fails:
                 raise ValueError(f"Scorecard metadata check failed: {'; '.join(meta_fails)}")
@@ -641,6 +643,13 @@ def evolve_cmd(
             help="Per-role model override `role=model` (repeatable).",
         ),
     ] = None,
+    role_count: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--role-count",
+            help="Explicit role replication `role=count` (repeatable; total must equal --swarm-agents).",
+        ),
+    ] = None,
     select_best: Annotated[
         bool,
         typer.Option(
@@ -729,6 +738,11 @@ def evolve_cmd(
                 synthesizer_base_url=synthesizer_base_url,
                 synthesizer_api_key=synthesizer_api_key,
                 role_models=_parse_kv_list(role_model, flag="--role-model"),
+                role_counts=(
+                    {k: int(v) for k, v in _parse_kv_list(role_count, flag="--role-count").items()}
+                    if role_count
+                    else None
+                ),
                 select_best=select_best,
                 verify_cmd=verify_cmd,
                 msgboard=msgboard,

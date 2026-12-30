@@ -259,11 +259,17 @@ class TestSchemaAndCatalog(unittest.TestCase):
         self.assertTrue(any("base_model_id" in f for f in meta_fails))
         self.assertTrue(any("arch_family" in f for f in meta_fails))
 
-        # Complete matching metadata passes
+        # Complete matching metadata passes; mismatched model_type against legacy arch: qwen3 fails
         sc_meta = sc_valid_sha.model_copy(
             update={"base_model_id": "org/base", "arch_family": "qwen2", "model_type": "qwen3"}
         )
         self.assertEqual(sc_meta.verify_scorecard_gates(recipe, require_metadata=True), [])
+        sc_bad_mt = sc_valid_sha.model_copy(
+            update={"base_model_id": "org/base", "arch_family": "qwen2", "model_type": "qwen2"}
+        )
+        self.assertTrue(
+            any("model_type mismatch" in f for f in sc_bad_mt.verify_scorecard_gates(recipe, require_metadata=True))
+        )
 
         # Contradictory BaseModelSpec / ScorecardSpec metadata fails validation
         with self.assertRaises(ValidationError):

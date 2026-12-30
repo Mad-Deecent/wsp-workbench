@@ -294,6 +294,7 @@ def build_mcp_server(registry_dir: Path | str | None = None) -> Any:
         synthesizer_model: str = "",
         synthesizer_base_url: str = "",
         role_models: dict[str, str] | None = None,
+        role_counts: dict[str, int] | None = None,
         max_token_budget: int | None = None,
         msgboard: bool = False,
         proxy_advertise_host: str = "",
@@ -335,6 +336,8 @@ def build_mcp_server(registry_dir: Path | str | None = None) -> Any:
             cmd.extend(["--synthesizer-base-url", synthesizer_base_url])
         for role, role_m in (role_models or {}).items():
             cmd.extend(["--role-model", f"{role}={role_m}"])
+        for role, count in (role_counts or {}).items():
+            cmd.extend(["--role-count", f"{role}={count}"])
         if max_token_budget is not None:
             cmd.extend(["--max-token-budget", str(max_token_budget)])
         if msgboard:

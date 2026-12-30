@@ -95,6 +95,14 @@ def register_arch(spec: ArchSpec, *, replace: bool = False) -> ArchSpec:
                 f"already registered to family {existing_mt.family!r}."
             )
         mt_keys.append(mt_key)
+    # Remove obsolete model_type aliases previously owned by the replaced family spec.
+    if replace and existing_fam is not None:
+        stale_mts = [
+            k for k, v in _MODEL_TYPE_REGISTRY.items()
+            if v == existing_fam and k not in mt_keys
+        ]
+        for k in stale_mts:
+            del _MODEL_TYPE_REGISTRY[k]
     _FAMILY_REGISTRY[fam_key] = spec
     for mt_key in mt_keys:
         _MODEL_TYPE_REGISTRY[mt_key] = spec
@@ -241,6 +249,13 @@ def resolve_declared_arch(
                 f"({list_registered_archs()}) or model_type ({list_registered_model_types()})."
             )
 
+    if legacy_fam is not None and norm_mt is not None:
+        mt_fam = _MODEL_TYPE_REGISTRY[norm_mt].family
+        if mt_fam != legacy_fam:
+            raise ValueError(
+                f"Contradictory architecture declaration: arch={arch!r} (family {legacy_fam!r}) "
+                f"conflicts with model_type={norm_mt!r} (belongs to family {mt_fam!r})."
+            )
     if norm_fam is not None and norm_mt is not None:
         mt_fam = _MODEL_TYPE_REGISTRY[norm_mt].family
         if mt_fam != norm_fam:
@@ -324,7 +339,11 @@ def discover_checkpoint_arch(config_or_dir: Mapping[str, Any] | Path | str | Non
             fam_key = (
                 "qwen2"
                 if candidate == "qwen"
-                else ("llama" if candidate in ("mistral", "nanbeige") else candidate)
+                else (
+                    "llama"
+                    if candidate in ("mistral", "nanbeige")
+                    else ("gemma2" if candidate == "gemma" else candidate)
+                )
             )
             spec = _FAMILY_REGISTRY.get(fam_key, GENERIC_DECODER_SPEC)
             return DiscoveredArch(spec, spec.family, raw_mt, "heuristic_architectures")

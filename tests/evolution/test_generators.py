@@ -826,6 +826,23 @@ def test_swarm_rejects_unknown_role_model_typo_and_implicit_cycling() -> None:
         )
 
 
+def test_runner_threads_role_counts_for_four_agents_across_three_roles() -> None:
+    from types import SimpleNamespace
+
+    from wsp_workbench.evolution.runner import OpenEvolveClientFactory
+
+    fac = OpenEvolveClientFactory(
+        mode="swarm",
+        swarm_agents=4,
+        role_models={"refiner": "m-ref", "explorer": "m-exp", "critic": "m-crit"},
+        role_counts={"refiner": 2, "explorer": 1, "critic": 1},
+    )
+    assert fac.role_counts == {"refiner": 2, "explorer": 1, "critic": 1}
+    assert pickle.loads(pickle.dumps(fac)) == fac
+    client = fac(SimpleNamespace(name="default-m", api_base="http://router.local/v1", api_key="EMPTY"))
+    assert [name for name, _ in client._roster] == ["refiner", "refiner", "explorer", "critic"]
+
+
 @pytest.mark.asyncio
 async def test_run_pi_sandbox_once_substrate_proxy_vs_actor_router() -> None:
     from wsp_workbench.evolution.generators.pi_agent import run_pi_sandbox_once

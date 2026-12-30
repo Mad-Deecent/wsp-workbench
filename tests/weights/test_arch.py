@@ -99,11 +99,25 @@ class TestArchTaxonomy(unittest.TestCase):
         with self.assertRaises(ValueError):
             resolve_declared_arch(arch_family="llama", model_type="qwen3")
         with self.assertRaises(ValueError):
+            resolve_declared_arch(arch="llama", model_type="qwen3")
+        with self.assertRaises(ValueError):
             resolve_declared_arch(arch="qwen3", arch_family="llama")
         with self.assertRaises(ValueError):
             resolve_declared_arch(arch="banana")
 
-        # Checkpoint discovery surfaces exact, heuristic, and unknown provenance explicitly.
+        # Replacing a family removes obsolete model_type aliases consistently.
+        old_spec = ArchSpec(family="temp_replace_fam", model_types=("temp_old_mt", "temp_keep_mt"))
+        register_arch(old_spec)
+        new_spec = ArchSpec(family="temp_replace_fam", model_types=("temp_keep_mt", "temp_new_mt"))
+        register_arch(new_spec, replace=True)
+        self.assertNotIn("temp_old_mt", list_registered_model_types())
+        self.assertEqual(discover_checkpoint_arch("temp_old_mt").source, "unknown")
+        with self.assertRaises(ValueError):
+            resolve_declared_arch(model_type="temp_old_mt")
+        self.assertEqual(discover_checkpoint_arch("temp_new_mt").arch_family, "temp_replace_fam")
+        self.assertEqual(resolve_declared_arch(model_type="temp_new_mt").arch_family, "temp_replace_fam")
+
+        # Checkpoint discovery surfaces exact, heuristic (including Gemma2!), and unknown provenance.
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
             (p / "config.json").write_text(json.dumps({"model_type": "qwen3"}))
@@ -113,6 +127,10 @@ class TestArchTaxonomy(unittest.TestCase):
             (p / "config.json").write_text(json.dumps({"architectures": ["LlamaForCausalLM"]}))
             d2 = discover_checkpoint_arch(p)
             self.assertEqual((d2.arch_family, d2.model_type, d2.source), ("llama", None, "heuristic_architectures"))
+
+            (p / "config.json").write_text(json.dumps({"architectures": ["Gemma2ForCausalLM"]}))
+            dg = discover_checkpoint_arch(p)
+            self.assertEqual((dg.arch_family, dg.model_type, dg.source), ("gemma2", None, "heuristic_architectures"))
 
             (p / "config.json").write_text(json.dumps({"model_type": "mystery_net"}))
             d3 = discover_checkpoint_arch(p)

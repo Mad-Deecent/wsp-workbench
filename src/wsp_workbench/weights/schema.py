@@ -319,6 +319,11 @@ class ScorecardSpec(BaseModel):
                     failures.append(
                         f"arch_family mismatch: scorecard={self.arch_family!r} vs recipe={rec_fam!r}"
                     )
+                rec_mt = recipe.base_model.resolved_model_type
+                if self.model_type and rec_mt and self.model_type.lower() != rec_mt.lower():
+                    failures.append(
+                        f"model_type mismatch: scorecard={self.model_type!r} vs recipe={rec_mt!r}"
+                    )
         return failures
 
 
