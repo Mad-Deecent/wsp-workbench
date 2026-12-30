@@ -262,7 +262,9 @@ def test_remote_benchmark_auto_runs_valid_parity_and_tracks_provenance_drift(
         with pytest.raises((RuntimeError, ValueError)):
             ree.run_ensemble_eval(**{**base_kwargs, key: val})
 
-    # Malformed or non-HTTP(S) endpoints MUST fail closed before creating manifest.json (no echo).
+    # Malformed or non-HTTP(S) endpoints MUST fail closed before creating manifest.json (no echo or traceback leak).
+    import traceback
+
     with pytest.raises(ValueError, match="Invalid backend URL"):
         ree._sanitize_backend_endpoint("")
     for idx, bad_url in enumerate(
@@ -271,12 +273,17 @@ def test_remote_benchmark_auto_runs_valid_parity_and_tracks_provenance_drift(
             "user:dummy@example.invalid/v1",
             "ftp://user:dummy@example.invalid/v1",
             "http://user:dummy@example.invalid:badport/v1",
+            "https://user:dummy@example.invalid\uff1a443/v1",
         )
     ):
         bad_out = tmp_path / f"bad_url_{idx}"
         with pytest.raises(ValueError, match="Invalid backend URL") as exc_info:
             ree.run_ensemble_eval(**{**base_kwargs, "out_dir": bad_out, "base_url": bad_url})
+        formatted_tb = "".join(
+            traceback.format_exception(exc_info.type, exc_info.value, exc_info.tb)
+        )
         assert "dummy" not in str(exc_info.value)
+        assert "dummy" not in formatted_tb
         assert not (bad_out / "manifest.json").exists()
 
     # Sanitized backend endpoint strips credentials/query/fragment before recording in manifest.

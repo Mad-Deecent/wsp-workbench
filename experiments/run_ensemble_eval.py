@@ -73,19 +73,21 @@ def _sanitize_backend_endpoint(url: str) -> str:
     raw = (url or "").strip()
     if not raw:
         raise ValueError("Invalid backend URL: empty endpoint (expected an http(s):// URL).")
-    parts = urlsplit(raw)
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
-        raise ValueError("Invalid backend URL: expected an http(s):// URL with a hostname.")
     try:
+        parts = urlsplit(raw)
+        scheme = parts.scheme.lower()
+        hostname = parts.hostname
         port = parts.port
-    except ValueError as exc:
-        raise ValueError("Invalid backend URL: malformed port.") from exc
-    host = parts.hostname.lower()
+    except ValueError:
+        raise ValueError("Invalid backend URL: malformed endpoint.") from None
+    if scheme not in ("http", "https") or not hostname:
+        raise ValueError("Invalid backend URL: expected an http(s):// URL with a hostname.")
+    host = hostname.lower()
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
     netloc = f"{host}:{port}" if port is not None else host
     path = parts.path.rstrip("/")
-    return urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
+    return urlunsplit((scheme, netloc, path, "", ""))
 
 
 def _resolve_effective_backend_url(
