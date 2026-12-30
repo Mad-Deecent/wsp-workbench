@@ -84,3 +84,24 @@ def test_msgboard_read_findings_returns_newest_past_50(tmp_path: Path) -> None:
             assert f"finding-{idx}" in digest
         assert "finding-10\n" not in digest
         assert ep.stats() == {"messages": 60}
+
+
+def test_msgboard_read_findings_keeps_newest_within_char_budget(tmp_path: Path) -> None:
+    pytest.importorskip("msgboard")
+    with EvoSwarmBoard(tmp_path / "board-budget") as ep:
+        for i in range(1, 9):
+            tag = f"finding-{i} "
+            body = tag + ("x" * (2000 - len(tag)))
+            assert ep.post_finding("agent", body, max_chars=2000)
+
+        # Default max_chars=4000 holds only 1 full 2000-char entry (plus "- [agent] " prefix).
+        digest = ep.read_findings(limit=8, max_chars=4000)
+        assert "finding-8 " in digest
+        assert "finding-1 " not in digest
+
+        # When multiple newest entries fit, they are returned in chronological order.
+        digest_two = ep.read_findings(limit=8, max_chars=5000)
+        assert "finding-7 " in digest_two
+        assert "finding-8 " in digest_two
+        assert "finding-6 " not in digest_two
+        assert digest_two.index("finding-7 ") < digest_two.index("finding-8 ")

@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+import yaml
+
 try:
     from openevolve.api import run_evolution
     from openevolve.config import Config as OpenEvolveConfig
@@ -376,7 +378,8 @@ class OpenEvolveClientFactory:
         sandbox_backend: SandboxKind = "local",
         sandbox_kwargs: dict[str, Any] | None = None,
         enable_thinking: bool | None = None,
-        max_tokens: int = 4096,
+        max_tokens: int = 16384,
+        context_window: int = 32768,
         temperature: float = 0.7,
         timeout: float = 120.0,
         max_turns: int = 8,
@@ -412,12 +415,11 @@ class OpenEvolveClientFactory:
         self.sandbox_kwargs = dict(sandbox_kwargs or {})
         self.enable_thinking = enable_thinking
         self.max_tokens = int(max_tokens)
+        self.context_window = int(context_window)
         self.temperature = float(temperature)
         self.timeout = float(timeout)
         self.max_turns = int(max_turns)
-        self.output_budget = (
-            int(output_budget) if output_budget is not None else (4500 if mode == "swarm" else 5000)
-        )
+        self.output_budget = int(output_budget) if output_budget is not None else 0
         self.command_timeout_s = float(command_timeout_s)
         self.slot_timeout_s = float(slot_timeout_s)
         self.swarm_agents = int(swarm_agents)
@@ -493,6 +495,7 @@ class OpenEvolveClientFactory:
                 command_timeout_s=self.command_timeout_s,
                 slot_timeout_s=self.slot_timeout_s,
                 enable_thinking=self.enable_thinking,
+                context_window=self.context_window,
                 board=self.board,
             )
         return SwarmLLM(
@@ -523,6 +526,7 @@ class OpenEvolveClientFactory:
             command_timeout_s=self.command_timeout_s,
             slot_timeout_s=self.slot_timeout_s,
             enable_thinking=self.enable_thinking,
+            context_window=self.context_window,
             board=self.board,
             candidate_evaluator=self.candidate_evaluator,
             timeout_s=self.eval_timeout_s,
@@ -833,11 +837,54 @@ def build_openevolve_config(
         else resolve_eval_sandbox(sb.backend, sb.eval_sandbox)
     )
 
+    raw_yaml: dict[str, Any] = {}
+    if cfg_path is not None:
+        loaded_yaml = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(loaded_yaml, dict):
+            raw_yaml = loaded_yaml
+    raw_llm = raw_yaml.get("llm") if isinstance(raw_yaml.get("llm"), dict) else {}
+    explicit_llm_max_tokens = raw_llm.get("max_tokens") is not None
+    raw_models = raw_llm.get("models") if isinstance(raw_llm.get("models"), list) else []
+    explicit_model_max_tokens = [
+        isinstance(entry, dict) and entry.get("max_tokens") is not None
+        for entry in raw_models
+    ]
+    raw_eval_models = (
+        raw_llm.get("evaluator_models")
+        if isinstance(raw_llm.get("evaluator_models"), list)
+        else []
+    )
+    explicit_eval_model_max_tokens = [
+        isinstance(entry, dict) and entry.get("max_tokens") is not None
+        for entry in raw_eval_models
+    ]
+
     oe = (
         OpenEvolveConfig.from_yaml(cfg_path)
         if cfg_path is not None
         else OpenEvolveConfig()
     )
+    if not explicit_llm_max_tokens:
+        # Override OpenEvolve's inherited LLMConfig.max_tokens=4096 when omitted in YAML.
+        oe.llm.max_tokens = 16384
+        for idx, m_cfg in enumerate(oe.llm.models):
+            has_explicit = (
+                idx < len(explicit_model_max_tokens) and explicit_model_max_tokens[idx]
+            )
+            if not has_explicit:
+                m_cfg.max_tokens = 16384
+        for idx, m_cfg in enumerate(oe.llm.evaluator_models):
+            if raw_eval_models:
+                has_explicit = (
+                    idx < len(explicit_eval_model_max_tokens)
+                    and explicit_eval_model_max_tokens[idx]
+                )
+            else:
+                has_explicit = (
+                    idx < len(explicit_model_max_tokens) and explicit_model_max_tokens[idx]
+                )
+            if not has_explicit:
+                m_cfg.max_tokens = 16384
     if spec.iterations is not None:
         oe.max_iterations = int(spec.iterations)
     if spec.parallel_evaluations is not None:
@@ -902,7 +949,7 @@ def build_openevolve_config(
 
     seed_code = prog_path.read_text(encoding="utf-8")
     eval_src = eval_path.read_text(encoding="utf-8") if eval_path.exists() else ""
-    max_turns = min(gen.pi_max_turns, 8) if gen.mode == "swarm" else gen.pi_max_turns
+    max_turns = gen.pi_max_turns
     eval_timeout_s = float(oe.evaluator.timeout or 60)
 
     for m_cfg in oe.llm.models:
@@ -925,7 +972,7 @@ def build_openevolve_config(
             sandbox_backend=sb.backend,
             sandbox_kwargs=dict(sandbox_kwargs or {}),
             enable_thinking=gen.enable_thinking,
-            max_tokens=int(m_cfg.max_tokens or oe.llm.max_tokens or 4096),
+            max_tokens=int(m_cfg.max_tokens or oe.llm.max_tokens or 16384),
             temperature=float(
                 m_cfg.temperature if m_cfg.temperature is not None else oe.llm.temperature
             ),

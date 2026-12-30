@@ -7,6 +7,7 @@ CLI with a per-agent token so agents collaborate peer-to-peer mid-run.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import posixpath
@@ -104,9 +105,9 @@ def build_models_json(
     base_url: str,
     *,
     api_key: str = "EMPTY",
-    max_tokens: int = 4096,
+    max_tokens: int = 16384,
     context_window: int = 32768,
-    enable_thinking: bool | None = False,
+    enable_thinking: bool | None = None,
 ) -> dict[str, Any]:
     """Build Pi's `models.json` targeting any OpenAI-compatible endpoint."""
     normalized = base_url.rstrip("/")
@@ -264,18 +265,20 @@ def extension_files(
         )
     except ImportError:
         return files
-    files.extend(
-        [
+    if output_budget > 0:
+        files.append(
             (
                 posixpath.join(ext_root, "legion-output-budget.js"),
                 build_output_budget_extension(output_budget),
-            ),
+            )
+        )
+    if command_timeout_s > 0:
+        files.append(
             (
                 posixpath.join(ext_root, "legion-command-timeout.js"),
                 build_command_timeout_extension(command_timeout_s),
-            ),
-        ]
-    )
+            )
+        )
     return files
 
 
@@ -384,8 +387,29 @@ def build_agent_task_prompt(
         f"{verify_line}"
         f"{board_and_note_block}"
         f"{digest_section}\n"
-        f"Context:\n{oe_context[:2500]}"
+        f"Context:\n{oe_context}"
     )
+
+
+_FILE_INLINE_MAX_BYTES = 32768
+_FILE_CHUNK_RAW_BYTES = 24576  # multiple of 3 for clean base64 chunks (<33 KiB cmd)
+_SETUP_BATCH_MAX_BYTES = 65536
+
+
+def _file_write_commands(path: str, content: str) -> tuple[str | None, list[str]]:
+    """Return `(inline_cmd, chunked_cmds)` keeping every shell command well below `E2BIG`."""
+    raw = content.encode("utf-8")
+    if len(raw) <= _FILE_INLINE_MAX_BYTES:
+        return write_file_command(path, content), []
+    parent = posixpath.dirname(path) or "."
+    cmds = [f"mkdir -p {shlex.quote(parent)} && : > {shlex.quote(path)}"]
+    qpath = shlex.quote(path)
+    for offset in range(0, len(raw), _FILE_CHUNK_RAW_BYTES):
+        chunk_b64 = base64.b64encode(raw[offset : offset + _FILE_CHUNK_RAW_BYTES]).decode(
+            "ascii"
+        )
+        cmds.append(f"printf %s '{chunk_b64}' | base64 -d >> {qpath}")
+    return None, cmds
 
 
 async def run_pi_sandbox_once(
@@ -403,12 +427,12 @@ async def run_pi_sandbox_once(
     evaluator_source: str = "",
     board: BoardEndpoint | None = None,
     agent_name: str = "",
-    max_tokens: int = 4096,
+    max_tokens: int = 16384,
     max_turns: int = 8,
-    output_budget: int = 5000,
+    output_budget: int = 0,
     command_timeout_s: float = 15.0,
     slot_timeout_s: float = 150.0,
-    enable_thinking: bool | None = False,
+    enable_thinking: bool | None = None,
     context_window: int = 32768,
     sandbox_factory: Callable[[str], Any] | None = None,
 ) -> SandboxRunResult:
@@ -453,17 +477,24 @@ async def run_pi_sandbox_once(
             )
         )
 
-        setup_cmds = [
-            write_file_command(prog_path, start_code),
-            write_file_command(prompt_path, task_prompt),
-            write_file_command(models_path, models_json),
-        ]
+        chunked_cmds: list[str] = []
+        setup_cmds: list[str] = []
+        for target_path, target_content in (
+            (prog_path, start_code),
+            (prompt_path, task_prompt),
+            (models_path, models_json),
+        ):
+            inline_cmd, extra_cmds = _file_write_commands(target_path, target_content)
+            if inline_cmd is not None:
+                setup_cmds.append(inline_cmd)
+            chunked_cmds.extend(extra_cmds)
         if evaluator_source:
-            setup_cmds.append(
-                write_file_command(
-                    posixpath.join(workdir, ".evoswarm", "evaluator.py"), evaluator_source
-                )
+            ev_inline, ev_extra = _file_write_commands(
+                posixpath.join(workdir, ".evoswarm", "evaluator.py"), evaluator_source
             )
+            if ev_inline is not None:
+                setup_cmds.append(ev_inline)
+            chunked_cmds.extend(ev_extra)
             setup_cmds.append(
                 write_file_command(
                     posixpath.join(workdir, ".evoswarm", "run_eval.py"), _EVAL_SHIM_SCRIPT
@@ -492,12 +523,29 @@ async def run_pi_sandbox_once(
                 exec_env["MSGBOARD_TOKEN"] = tok
                 exec_env["MSGBOARD_CHANNEL_ID"] = str(board.general_channel_id)
 
-        await sandbox.exec("\n".join(setup_cmds), cwd=workdir, timeout_sec=60)
+        batched_setup = "\n".join(setup_cmds)
+        if len(batched_setup.encode("utf-8")) <= _SETUP_BATCH_MAX_BYTES:
+            await sandbox.exec(batched_setup, cwd=workdir, timeout_sec=60)
+        else:
+            for setup_cmd in setup_cmds:
+                setup_res = await sandbox.exec(setup_cmd, cwd=workdir, timeout_sec=60)
+                if setup_res.return_code != 0:
+                    raise RuntimeError(
+                        f"sandbox setup command failed (rc={setup_res.return_code}): "
+                        f"{(setup_res.stderr or '').strip()}"
+                    )
+        for chunk_idx, chunk_cmd in enumerate(chunked_cmds):
+            chunk_res = await sandbox.exec(chunk_cmd, cwd=workdir, timeout_sec=60)
+            if chunk_res.return_code != 0:
+                raise RuntimeError(
+                    f"chunked sandbox file write failed at chunk {chunk_idx} "
+                    f"(rc={chunk_res.return_code}): {(chunk_res.stderr or '').strip()}"
+                )
 
         pi_cmd = (
             f"PI_OFFLINE=1 pi --print --mode json --no-session "
             f"--provider local --model {shlex.quote(model)} "
-            f'"$(cat {shlex.quote(prompt_path)})"'
+            f"< {shlex.quote(prompt_path)}"
         )
         res = await sandbox.exec(
             pi_cmd, cwd=workdir, env=exec_env, timeout_sec=int(slot_timeout_s)
@@ -555,12 +603,12 @@ class PiAgentLLM(LLMInterface):
         sandbox_llm_base_url: str = "",
         verify_cmd: str = "",
         evaluator_source: str = "",
-        max_tokens: int = 4096,
+        max_tokens: int = 16384,
         max_turns: int = 8,
-        output_budget: int = 5000,
+        output_budget: int = 0,
         command_timeout_s: float = 15.0,
         slot_timeout_s: float = 150.0,
-        enable_thinking: bool | None = False,
+        enable_thinking: bool | None = None,
         context_window: int = 32768,
         board: BoardEndpoint | None = None,
         sandbox_factory: Callable[[str], Any] | None = None,

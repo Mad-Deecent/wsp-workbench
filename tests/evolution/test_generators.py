@@ -370,6 +370,7 @@ def test_pi_helpers_language_agnostic() -> None:
     )
     assert "## Shared Msgboard — Recent Notes" in prompt
     assert "- [critic] avoid NaN on boundary" in prompt
+    assert ("x" * 5000) in prompt
 
 
 @pytest.mark.asyncio
@@ -970,3 +971,159 @@ async def test_run_pi_sandbox_once_substrate_proxy_vs_actor_router() -> None:
     assert '"baseUrl": "http://router.internal/v1"' in setup_no_proxy
     assert '"apiKey": "EMPTY"' in setup_no_proxy
     assert "sk-must-not-leak" not in setup_no_proxy
+
+
+def test_unchoked_defaults_and_output_budget_extension(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+    import types
+
+    from wsp_workbench.evolution.generators.pi_agent import extension_files
+
+    cfg = build_models_json("test-model", "http://localhost:8000")
+    model_entry = cfg["providers"]["local"]["models"][0]
+    assert model_entry["maxTokens"] == 16384
+    assert model_entry["contextWindow"] == 32768
+    assert model_entry["reasoning"] is False
+    assert "chatTemplateKwargs" not in model_entry["compat"]
+
+    # Stub legion.harbor.harnesses.pi deterministically so output_budget toggling is always tested.
+    legion_mod = types.ModuleType("legion")
+    harbor_mod = types.ModuleType("legion.harbor")
+    harnesses_mod = types.ModuleType("legion.harbor.harnesses")
+    pi_mod = types.ModuleType("legion.harbor.harnesses.pi")
+    pi_mod.build_output_budget_extension = lambda n: f"// budget={n}\n"  # type: ignore[attr-defined]
+    pi_mod.build_command_timeout_extension = lambda s: f"// timeout={s}\n"  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "legion", legion_mod)
+    monkeypatch.setitem(sys.modules, "legion.harbor", harbor_mod)
+    monkeypatch.setitem(sys.modules, "legion.harbor.harnesses", harnesses_mod)
+    monkeypatch.setitem(sys.modules, "legion.harbor.harnesses.pi", pi_mod)
+
+    disabled = dict(
+        extension_files(max_turns=8, output_budget=0, command_timeout_s=15.0, ext_root="/ext")
+    )
+    assert "/ext/legion-max-turns.js" in disabled
+    assert "/ext/legion-output-budget.js" not in disabled
+    assert "/ext/legion-command-timeout.js" in disabled
+
+    no_cmd_timeout = dict(
+        extension_files(max_turns=8, output_budget=0, command_timeout_s=0.0, ext_root="/ext")
+    )
+    assert "/ext/legion-command-timeout.js" not in no_cmd_timeout
+
+    enabled = dict(
+        extension_files(max_turns=8, output_budget=8000, command_timeout_s=15.0, ext_root="/ext")
+    )
+    assert enabled["/ext/legion-output-budget.js"] == "// budget=8000\n"
+
+    pi_llm = PiAgentLLM(model="test-model")
+    assert pi_llm.max_tokens == 16384
+    assert pi_llm.output_budget == 0
+    assert pi_llm.enable_thinking is None
+    assert pi_llm.context_window == 32768
+
+    swarm_llm = SwarmLLM(model="test-model", api_base="http://router.local/v1")
+    assert swarm_llm.max_tokens == 16384
+    assert swarm_llm.output_budget == 0
+    assert swarm_llm.enable_thinking is None
+    assert swarm_llm.context_window == 32768
+
+    vllm_llm = VLLMOpenAILLM(model="test-model", api_base="http://router.local/v1")
+    assert vllm_llm.max_tokens == 16384
+    assert vllm_llm.enable_thinking is None
+
+    factory = OpenEvolveClientFactory(mode="swarm")
+    assert factory.max_tokens == 16384
+    assert factory.output_budget == 0
+    assert factory.enable_thinking is None
+    assert factory.context_window == 32768
+
+
+@pytest.mark.asyncio
+async def test_swarm_forwards_context_window_to_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    import wsp_workbench.evolution.generators.swarm as swarm_mod
+
+    seen_context_windows: list[int] = []
+
+    async def _fake_run(**kwargs: Any) -> Any:
+        seen_context_windows.append(kwargs["context_window"])
+        return swarm_mod.SandboxRunResult(
+            code="def f():\n    return 2\n",
+            note="",
+            prompt_tokens=1,
+            completion_tokens=1,
+            turns=1,
+            stop_reason="stop",
+            elapsed_s=0.01,
+        )
+
+    monkeypatch.setattr(swarm_mod, "run_pi_sandbox_once", _fake_run)
+    swarm_llm = SwarmLLM(
+        model="test-model",
+        api_base="http://router.local/v1",
+        seed_code="def f():\n    return 1\n",
+        context_window=65536,
+        select_best=False,
+        synthesizer=_StubLLM("```python\ndef f():\n    return 2\n```"),
+    )
+    await swarm_llm.generate("improve f")
+    assert seen_context_windows == [65536, 65536, 65536]
+
+
+@pytest.mark.asyncio
+async def test_pi_large_prompt_over_128kib_avoids_e2big(tmp_path: Path) -> None:
+    import stat
+
+    from wsp_workbench.evolution.generators.pi_agent import run_pi_sandbox_once
+    from wsp_workbench.runtime.sandboxes.local import LocalSandbox
+
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    pi_script = fake_bin / "pi"
+    received_path = tmp_path / "received_prompt.txt"
+    pi_script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        "data = sys.stdin.read()\n"
+        f"open({str(received_path)!r}, 'w', encoding='utf-8').write(data)\n"
+        "print(json.dumps({'type': 'message_end', 'message': {\n"
+        "    'role': 'assistant',\n"
+        "    'content': [{'type': 'text', 'text': '```python\\ndef f():\\n    return 2\\n```'}],\n"
+        "    'usage': {'input': 10, 'output': 5},\n"
+        "    'stopReason': 'stop',\n"
+        "}}))\n",
+        encoding="utf-8",
+    )
+    pi_script.chmod(pi_script.stat().st_mode | stat.S_IEXEC)
+
+    # >128 KiB UTF-8 prompt (200 KiB + multi-byte chars + single quotes).
+    large_prompt = "BEGIN\n" + ("'αβγ' " * 30000) + "\nEND"
+    assert len(large_prompt.encode("utf-8")) > 190_000
+
+    class _PatchedLocalSandbox(LocalSandbox):
+        async def exec(
+            self,
+            command: str,
+            cwd: str | None = None,
+            env: dict[str, str] | None = None,
+            timeout_sec: int | None = None,
+        ) -> Any:
+            import os
+
+            merged_env = dict(env or {})
+            merged_env["PATH"] = f"{fake_bin}:{os.environ.get('PATH', '')}"
+            return await super().exec(
+                command, cwd=cwd, env=merged_env, timeout_sec=timeout_sec
+            )
+
+    res = await run_pi_sandbox_once(
+        session_id="large-prompt-test",
+        start_code="def f():\n    return 1\n",
+        task_prompt=large_prompt,
+        model="m-test",
+        sandbox_backend="local",
+        llm_base_url="http://127.0.0.1:8000/v1",
+        sandbox_factory=lambda sid: _PatchedLocalSandbox(session_id=sid),
+    )
+    assert res.turns == 1
+    assert received_path.read_text(encoding="utf-8") == large_prompt
+    assert "return 2" in res.code

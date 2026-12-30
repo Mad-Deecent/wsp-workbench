@@ -160,9 +160,11 @@ class BoardEndpoint:
         finally:
             joined.close()
 
-    def post_finding(self, label: str, text: str) -> bool:
-        """Post a concise note (`<= 320` chars) to the shared channel."""
-        cleaned = " ".join((text or "").split())[:320]
+    def post_finding(self, label: str, text: str, *, max_chars: int = 2000) -> bool:
+        """Post a normalized note to the shared channel (optional `max_chars` cap; `<= 0` disables)."""
+        cleaned = " ".join((text or "").split())
+        if max_chars > 0:
+            cleaned = cleaned[:max_chars]
         if not cleaned:
             return False
         body = f"[{label}] {cleaned}"
@@ -204,7 +206,7 @@ class BoardEndpoint:
         msgs, _ = self._fetch_tail(limit)
         return msgs
 
-    def read_findings(self, limit: int = 8, max_chars: int = 1200) -> str:
+    def read_findings(self, limit: int = 8, max_chars: int = 4000) -> str:
         """Return deduplicated newest messages as compact bullet lines."""
         messages = self.read_messages(limit=max(50, limit * 4))
         seen: set[str] = set()
@@ -219,7 +221,6 @@ class BoardEndpoint:
                 break
         if not picked:
             return ""
-        picked.reverse()
         lines: list[str] = []
         used = 0
         for line in picked:
@@ -228,6 +229,7 @@ class BoardEndpoint:
                 break
             lines.append(line[:max_chars] if not lines else line)
             used += cost
+        lines.reverse()
         return "\n".join(lines)
 
     def stats(self) -> dict[str, int]:
