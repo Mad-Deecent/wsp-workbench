@@ -1903,38 +1903,39 @@
     {
       "id": "open-unchoked-cp-thinking",
       "kind": "open_question",
-      "status": "parked",
+      "status": "completed",
       "question_id": "Q3",
       "variant_class": "confound_elimination",
-      "title": "Parked Branch: Unchoked Native-Context Thinking Circle Packing",
-      "plain_english_summary": "Untested option to re-run circle_packing_n26 with thinking enabled and a full native-context cap (>=32K) to resolve Q3 without the 6K truncation confound. Currently parked pending human decision.",
-      "hypothesis": "Removing the 6K completion cap resolves whether static math Cartridges improve thinking-enabled circle packing.",
+      "title": "Completed Base Audit: Unchoked 32K Thinking Circle Packing (Q3 Retired)",
+      "plain_english_summary": "Completed single-seed unchoked 32K thinking-ON base audit (seed 3001, run-q3-cp-think32k-e21de6a3): 0/12 truncations (vs 72/72 under 6K), combined_score=0.6464 (+0.2746 over 0.3718 baseline), sum_radii=1.7034. Confirms the old 6K truncation confound; comparative Cartridge vs control cohort remains unrun because Q3 is retired.",
+      "hypothesis": "Removing the 6K completion cap eliminates the truncation confound on thinking-enabled circle packing.",
       "prior_evidence": "Thinking-on 6K truncated 72/72 control attempts; thinking-off 6K had 0/72 truncations but non-significant p_2s=0.2500.",
-      "remaining_uncertainty": "True thinking-enabled unchoked effect size on circle_packing_n26.",
-      "why_running": "Explicitly tracked as parked unexplored branch so it is visible without auto-launching.",
-      "what_changed_plain": "Parked by default unless owner approves reopening Q3.",
-      "expected_learning": "Would cleanly close Q3 on circle packing, at the opportunity cost of Test A/E GPU hours.",
+      "remaining_uncertainty": "Comparative Cartridge vs random-control effect size under unchoked 32K thinking-ON remains unmeasured (not pursuing because circle_packing_n26 is saturated and retired).",
+      "why_running": "Isolate whether the old 6K thinking-ON failure was a completion-budget confound before retiring Q3.",
+      "what_changed_plain": "Raised context_window=32768 and max_tokens=24576 with thinking ON on seed 3001 base model only.",
+      "expected_learning": "Determine whether unchoked thinking-ON eliminates truncations; does not establish Cartridge efficacy.",
       "decision_criteria": {
-        "continue": "Only launch if human explicitly chooses to reopen Q3.",
-        "reconsider": "Prefer Test E (AHC071/073) for cleaner continuous optimization signal.",
-        "stop": "Keep parked."
+        "continue": "Only launch comparative cohort if owner explicitly prioritizes circle_packing_n26 over Test E / Q4.",
+        "reconsider": "Prefer Test E (AHC071) and Q4 4-arm comparison for cleaner product-relevant signal.",
+        "stop": "Retire Q3 after confirming truncation elimination on base audit."
       },
-      "results": "Not run (parked).",
-      "interpretation": "Lower priority than non-geometry domains.",
-      "limitations": "Toy geometry domain with known seed-spike variance.",
-      "next_action": "Await human decision (dec-reopen-cp-unchoked).",
-      "termination_reason": "Parked unless explicitly reopened by owner.",
+      "results": "Base audit completed (run-q3-cp-think32k-e21de6a3): 0/12 truncations, combined_score=0.6464, sum_radii=1.7034, ~10.8K completion tokens/iter, 156,399 total tokens, 2,791.48s wall time. Comparative Cartridge/control cohort not run.",
+      "interpretation": "Definitively confirms the prior 6K thinking-ON failure (72/72 truncations) was caused by an artificial token cap; does NOT establish Cartridge efficacy.",
+      "limitations": "Single base-model audit seed (seed 3001); no Cartridge or random-control arms run.",
+      "next_action": "Retired — no further Q3 runs scheduled.",
+      "termination_reason": "Audit complete (truncation confound confirmed); Q3 retired in favor of P0-P2.",
       "reconstructed_context": false,
       "reconstructed_from": [
         "docs/EXPERIMENT_TRACKER.md"
       ],
       "artifact_links": [
-        "docs/EXPERIMENT_TRACKER.md"
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/research/literature_audit.md"
       ],
-      "doe_run_id": null,
-      "updated_at": "2026-12-30T19:00:00Z",
-      "unexplored": true,
-      "provenance_status": "inferred",
+      "doe_run_id": "run-q3-cp-think32k-e21de6a3",
+      "updated_at": "2026-12-30T21:20:00Z",
+      "unexplored": false,
+      "provenance_status": "preregistered",
       "research_classification": "engineering_validation",
       "branch_recommendation": "retire"
     },
@@ -2030,7 +2031,7 @@
       "what_changed_plain": "Added Arm B (TTME-style evolving external memory) and non-gating deployment-profile diagnostics alongside Charter Hypotheses A and B.",
       "expected_learning": "Best verified held-out score at fixed total compute, score-vs-compute AUC, time to first valid, validity, variance, peak VRAM/RAM, throughput, adaptation overhead, and operational complexity.",
       "decision_criteria": {
-        "continue": "Adopt W* (D if D > C else C) iff gt(W*, A, 0.03) AND gt(W*, B, 0.05), where gt(x,y,m) = (x > y AND x >= (1+m)*y).",
+        "continue": "Using paired arithmetic mean across N=6 seeds of each arm-seed's single frozen winner mean held-out score (invalid=0.0), adopt W* (D if D > C else C) iff gt(W*, A, 0.03) AND gt(W*, B, 0.05), where gt(x,y,m) = (x > y AND x >= (1+m)*y).",
         "reconsider": "Otherwise, if gt(B, A, 0.03), adopt M*=B (TTME-style external memory) as default.",
         "stop": "Otherwise (including A=B=C=D=0), retain M*=A (frozen specialists) as default."
       },

@@ -207,11 +207,12 @@ flowchart TD
    - Default `DockerSandbox` to `network="none"` (explicit opt-in where needed).
    - Add global `--offline` / `WSP_OFFLINE=1` fail-closed kill-switch across `weights/core.py`, `weights/catalog.py`, and `serving/proxy.py`.
    - Switch `[evolve]` (`openevolve>=0.4.2`) to a wheelhouse-compatible PyPI pin.
-2. **Phase 1 — Remove Genuine Dead Weight & Domain/Cluster Leaks**
-   - Remove `[legion]` extra, `evolution/legion.py`, and `examples/legion-starter`.
-   - Move `evolution/evaluators/binary_fuse.py` and `weights/scoring.py` into `experiments/`.
+2. **Phase 1 — Migrate Consumers First, Then Remove Dead Weight & Domain/Cluster Leaks**
+   - **Before removing `[legion]`:** decouple `src/wsp_workbench/evolution/mcp.py:24–30` (imports `legion` directly) and `src/wsp_workbench/cli.py:953,1048` (imports `legion.recommend_evolve_config` even for non-Legion `evolve` recommendations) by moving shared `evolve` config recommendation helpers into a standalone module. Then remove `[legion]` extra, `evolution/legion.py`, and `examples/legion-starter`.
+   - **Before moving `weights/scoring.py`:** migrate generated scaffold templates in `src/wsp_workbench/evolution/scaffold.py:243,326` (which currently import `wsp_workbench.weights.scoring`) so generated projects stay self-contained without importing `weights.scoring`. Then move `weights/scoring.py` and `evolution/evaluators/binary_fuse.py` into `experiments/`.
    - Quarantine `serving/steward.py` to `experiments/` until `Q4` establishes value over `Arm A` / `Arm B`.
    - Extract cluster CLI sandbox backends (`actor_session.py`, `substrate.py`) into an optional Python entry-point plugin package.
+   - **Phase 1 exit gate:** run **installed-wheel smoke tests** covering core CLI (`wsp --help`, `wsp weights list-recipes`, `wsp init`), optional `[mcp]` server import/startup, and generated scaffold project execution (ensuring zero broken imports after removals).
 3. **Phase 2 — Consolidate Core Seams (Minimal Start, Clean Scale-Out)**
    - Consolidate duplicated fetch/upload logic into one `ArtifactResolver` (local default; optional `[hub]`, `[s3]`, GH Releases).
    - Introduce `StateStore` / `MessageBoard` seam (stdlib SQLite WAL + FTS5 default, supporting `Arm B` evolving memory; optional PostgreSQL/HTTP backend for distributed deployments).
@@ -221,4 +222,4 @@ flowchart TD
    - Pilot **host-driven Pi** (`BashOperations`/tool extension) vs. **pure-Python `mini-swe-agent`/`SWE-ReX`-style execution** over `docker --network none` and pluginized cluster sandboxes behind an `AgentHarness` seam.
    - Revisit `ADR-0002` and `auth_proxy.py` only *after* host-driven sandbox execution proves reliable in that pilot.
    - Simplify `runner.py` / `session.py` by leveraging OpenEvolve's native cascade evaluation, artifacts, trace, and checkpointing.
-   - Refactor optional `[mcp]` as a thin wrapper over stable CLI/API commands (decoupled from Legion).
+   - Refactor optional `[mcp]` (already decoupled from Legion in Phase 1) into a thin wrapper over the stabilized `wsp` CLI/API commands.
