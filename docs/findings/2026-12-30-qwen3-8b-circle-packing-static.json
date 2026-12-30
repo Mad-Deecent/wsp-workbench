@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-30",
+  "title": "Math cartridge improved circle-packing scores under a fixed token budget while both controls truncated every attempt",
+  "result": "Across two independent 3-seed paired Latin-square cohorts (exploratory pooled N=6, 12 iterations per arm), Qwen/Qwen3-8B with qwen3-8b/gguk2on-math-r16 produced 64/72 valid candidates (45 with full validity=1.0, 20/72 truncations), won 6/6 seeds against both untouched base and spectrum-matched random control (mean best 0.6417 vs 0.3718 baseline, mean +0.2699; exploratory pooled plus-one-corrected sign-flip permutation p=0.0308 one-sided, p=0.0462 two-sided; exhaustive enumeration 1/64=0.0156 one-sided, 2/64=0.0313 two-sided), and used 11.2% fewer tokens (501,199 vs 564,624).",
+  "limit": "Both untouched base and the spectrum-matched random control truncated on 72/72 iterations under the 6,144-token thinking cap, so comparative optimization quality conditional on valid output remains unidentified; a higher-cap or thinking-disabled control is needed to isolate that effect. Cohort 1 spanned a reporting-only two-commit boundary and is reported separately from single-commit Cohort 2.",
+  "source": "docs/benchmarks/circle_packing_qwen3_8b_static.json"
+}
