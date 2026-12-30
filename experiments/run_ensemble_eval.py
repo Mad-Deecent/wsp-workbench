@@ -893,15 +893,31 @@ def recover_zero_candidate_eval_result(
             ) from exc
         if not isinstance(rec, dict):
             raise RuntimeError(f"Non-object JSON line {line_idx} in {events_path}")
+        span_rids: list[str] = []
         for rid_key in ("evoswarm.run_id", "wsp.run_id"):
-            raw_rid = rec.get(rid_key)
-            if raw_rid is not None and str(raw_rid).strip():
-                seen_run_ids.add(str(raw_rid).strip())
+            if rid_key in rec and rec.get(rid_key) is not None:
+                raw_rid = rec.get(rid_key)
+                if not isinstance(raw_rid, str) or not raw_rid or raw_rid != raw_rid.strip():
+                    raise RuntimeError(
+                        f"Non-canonical {rid_key}={raw_rid!r} on line {line_idx} of {events_path}"
+                    )
+                span_rids.append(raw_rid)
+                seen_run_ids.add(raw_rid)
+        if len(set(span_rids)) > 1:
+            raise RuntimeError(
+                f"Conflicting run_id fields on line {line_idx} of {events_path}: {span_rids}"
+            )
         if rec.get("name") == "evoswarm.eval.candidate" and rec.get("evoswarm.eval_phase") == "preflight":
+            if not span_rids:
+                raise RuntimeError(f"Unattributed preflight span on line {line_idx} of {events_path}")
             if rec.get("eval_failed"):
                 raise RuntimeError(f"Preflight evaluator failed in {events_path}")
             preflights.append(rec)
         elif rec.get("name") == "wsp.auth_proxy.request":
+            if not span_rids:
+                raise RuntimeError(
+                    f"Unattributed auth_proxy request span on line {line_idx} of {events_path}"
+                )
             prompt_toks += int(rec.get("prompt_tokens") or 0)
             comp_toks += int(rec.get("completion_tokens") or 0)
             total_toks += int(rec.get("total_tokens") or 0)

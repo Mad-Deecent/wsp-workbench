@@ -1540,6 +1540,24 @@ def test_recover_zero_candidate_eval_result_verifies_and_fails_closed(tmp_path: 
     with pytest.raises(RuntimeError, match="Expected exactly 1 preflight"):
         ree.recover_zero_candidate_eval_result(out_dir)
 
+    # Unattributed preflight span (no run_id) MUST fail closed.
+    unattrib_pf = [
+        {"name": "evoswarm.eval.candidate", "evoswarm.eval_phase": "preflight", "eval_failed": False, "score": 99.0},
+        *spans[1:],
+    ]
+    (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in unattrib_pf) + "\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Unattributed preflight"):
+        ree.recover_zero_candidate_eval_result(out_dir)
+
+    # Whitespace-padded run_id (" run1 ") on HTTP 502 request MUST fail closed.
+    padded_spans = [
+        *spans,
+        {"name": "wsp.auth_proxy.request", "wsp.run_id": " run1 ", "model": "Other/Model-8B", "status_code": 502, "error_class": "timeout", "finish_reason": "", "prompt_tokens": 100, "completion_tokens": 6144, "total_tokens": 6244},
+    ]
+    (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in padded_spans) + "\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Non-canonical"):
+        ree.recover_zero_candidate_eval_result(out_dir)
+
     (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
     extra_tdir = out_dir / "traces" / "run2-zzz"
     extra_tdir.mkdir(parents=True)
