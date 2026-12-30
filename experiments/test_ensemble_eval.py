@@ -113,6 +113,27 @@ def test_verify_parity_fixtures_enforces_invalid_agreement(
     assert res_bad2["passed"] is False
     assert res_bad2["invalid"]["agreement_ok"] is False
 
+    # 4. Unexpected DUAL SUCCESS on invalid fixture MUST fail closed!
+    def _dual_success_invalid(program_path: Path, evaluator_path: Path, **kw: Any) -> dict[str, Any]:
+        del program_path, evaluator_path, kw
+        return {
+            "local_score": 1.0,
+            "remote_score": 1.0,
+            "local_failed": False,
+            "remote_failed": False,
+            "delta": 0.0,
+            "passed": True,
+        }
+
+    monkeypatch.setattr(
+        "wsp_workbench.evolution.evaluators.sandboxed.check_evaluator_parity", _dual_success_invalid
+    )
+    res_bad3 = ree.verify_parity_fixtures(
+        evaluator_path=ev, valid_program=valid, invalid_program=invalid, backend="docker"
+    )
+    assert res_bad3["passed"] is False
+    assert res_bad3["invalid"]["agreement_ok"] is False
+
 
 def test_run_ensemble_eval_rejects_local_backend_when_remote_parity_required(
     tmp_path: Path,
@@ -245,17 +266,20 @@ def test_remote_benchmark_auto_runs_valid_parity_and_tracks_provenance_drift(
         "msgboard": False,
         "proxy_remote_hf_passthrough": False,
         "eval_image": "python:3.12-slim",
+        "enable_thinking": None,
+        "require_trace_verification": False,
         "allow_dirty": True,
     }
     res = ree.run_ensemble_eval(**base_kwargs)
     assert seen_seeds == [77]
     assert res["run_summary"]["seed"] == 77
 
-    # Resume rejection for msgboard, proxy_remote_hf_passthrough, eval_image, seed, base_url, and config file content.
+    # Resume rejection for msgboard, proxy_remote_hf_passthrough, eval_image, enable_thinking, seed, base_url, and config file content.
     for key, val in (
         ("msgboard", True),
         ("proxy_remote_hf_passthrough", True),
         ("eval_image", "python:3.13-slim"),
+        ("enable_thinking", False),
         ("seed", 88),
         ("base_url", "http://other-backend.local:8000/v1"),
     ):
@@ -304,3 +328,179 @@ def test_remote_benchmark_auto_runs_valid_parity_and_tracks_provenance_drift(
     cfg.write_text(yaml.safe_dump({"max_iterations": 2}), encoding="utf-8")
     with pytest.raises((RuntimeError, ValueError)):
         ree.run_ensemble_eval(**base_kwargs)
+
+
+def test_mutually_exclusive_arms_and_base_model_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wsp_workbench.serving.ensemble import EnsembleRoleSpec, EnsembleSpec, save_ensemble
+    from wsp_workbench.weights.schema import BaseModelSpec
+
+    ens_path = tmp_path / "ensemble.yaml"
+    save_ensemble(
+        EnsembleSpec(
+            name="squad",
+            base_model=BaseModelSpec(model_id="org/base-8b", arch="qwen3", num_layers=2),
+            roles={
+                "coding": EnsembleRoleSpec(
+                    adapter_id="hf://org/coding",
+                    summary="c",
+                    use_for=["code"],
+                    avoid_for=["chat"],
+                    budget_share=0.6,
+                ),
+                "orch": EnsembleRoleSpec(
+                    adapter_id="hf://org/orch",
+                    summary="o",
+                    use_for=["plan"],
+                    avoid_for=["code"],
+                    budget_share=0.4,
+                ),
+            },
+        ),
+        ens_path,
+    )
+    prog = tmp_path / "p.py"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+    common: dict[str, Any] = {
+        "initial_program": prog,
+        "evaluator": ev,
+        "model_revision": "main",
+        "image_digest": "sha256:x",
+        "sandbox": "local",
+        "eval_sandbox": "none",
+        "allow_dirty": True,
+    }
+
+    with pytest.raises(ValueError, match="exactly one"):
+        ree.run_ensemble_eval(**common, out_dir=tmp_path / "neither")
+    with pytest.raises(ValueError, match="exactly one"):
+        ree.run_ensemble_eval(
+            **common, out_dir=tmp_path / "both", ensemble_path=ens_path, base_model="org/base-8b"
+        )
+    with pytest.raises(ValueError, match="cannot enable manage_proxy"):
+        ree.run_ensemble_eval(
+            **common, out_dir=tmp_path / "bm_proxy", base_model="org/base-8b", manage_proxy=True
+        )
+    with pytest.raises(ValueError, match="only valid with base_model"):
+        ree.run_ensemble_eval(
+            **common,
+            out_dir=tmp_path / "ens_tmpl",
+            ensemble_path=ens_path,
+            prompt_template_ensemble=ens_path,
+        )
+
+    captured_specs: list[Any] = []
+
+    def _fake_run(spec: Any) -> dict[str, Any]:
+        captured_specs.append(spec)
+        return {"best_score": 1.0, "proxy_stats": {"requests": 0}}
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolve", _fake_run)
+    ree.run_ensemble_eval(
+        **common,
+        out_dir=tmp_path / "base_matched",
+        base_model="org/base-8b",
+        prompt_template_ensemble=ens_path,
+        synthesizer_role="coding",
+        enable_thinking=False,
+        require_trace_verification=False,
+    )
+    gen = captured_specs[0].generator
+    assert gen.model == "org/base-8b"
+    assert gen.synthesizer_model == "org/base-8b"
+    assert gen.role_models == {"coding": "org/base-8b", "orch": "org/base-8b"}
+    assert gen.enable_thinking is False
+    assert gen.manage_proxy is False
+    assert gen.ensemble_path == ens_path
+
+
+def test_verify_trace_model_ids_fails_closed(tmp_path: Path) -> None:
+    import json
+
+    ev_path = tmp_path / "events.jsonl"
+    cp_path = tmp_path / "cartridge_proxy_events.jsonl"
+
+    # Base model happy path
+    ev_path.write_text(
+        json.dumps({"name": "wsp.auth_proxy.request", "model": "org/base-8b"}) + "\n",
+        encoding="utf-8",
+    )
+    ok_base = ree.verify_trace_model_ids(
+        arm_kind="base_model",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_base_model="org/base-8b",
+    )
+    assert ok_base["passed"] is True
+
+    # Base model with leaked role/* route fails
+    ev_path.write_text(
+        json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding"}) + "\n",
+        encoding="utf-8",
+    )
+    bad_base = ree.verify_trace_model_ids(
+        arm_kind="base_model",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_base_model="org/base-8b",
+    )
+    assert bad_base["passed"] is False
+
+    # Base model missing traces when required fails
+    missing_base = ree.verify_trace_model_ids(
+        arm_kind="base_model",
+        events_path=tmp_path / "missing.jsonl",
+        cartridge_events_path=cp_path,
+        expected_base_model="org/base-8b",
+        require=True,
+    )
+    assert missing_base["passed"] is False
+
+    # Ensemble happy path with managed proxy
+    ev_path.write_text(
+        json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding"}) + "\n",
+        encoding="utf-8",
+    )
+    cp_path.write_text(
+        json.dumps(
+            {
+                "name": "wsp.chat.completions",
+                "gen_ai.request.model": "role/coding",
+                "wsp.cartridge": "role-coding-abc123",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    ok_ens = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/coding", "role/orch"},
+        manage_proxy=True,
+    )
+    assert ok_ens["passed"] is True
+
+    # Ensemble routing to base cartridge fails
+    cp_path.write_text(
+        json.dumps(
+            {
+                "name": "wsp.chat.completions",
+                "gen_ai.request.model": "role/coding",
+                "wsp.cartridge": "base",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    bad_ens = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/coding", "role/orch"},
+        manage_proxy=True,
+    )
+    assert bad_ens["passed"] is False

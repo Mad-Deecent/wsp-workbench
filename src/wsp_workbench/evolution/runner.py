@@ -909,6 +909,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
     clean_proxy_host = sb.proxy_advertise_host.strip().lower().rstrip(".")
     use_proxy = (
         bool(gen.manage_proxy)
+        or bool(resolved_events or resolved_otlp)
         or (gen.mode in ("pi", "swarm") and sb.backend in ("local", "docker"))
         or (sb.backend == "substrate" and bool(clean_proxy_host))
         or (gen.max_token_budget is not None)
