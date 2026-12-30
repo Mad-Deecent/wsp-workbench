@@ -287,11 +287,9 @@ When `--out-dir` is also supplied alongside `--resume`, it must resolve to the s
 
 ### Shutdown Ordering & Fail-Closed Proxy Drain
 
-`wsp evolve` runs managed services (`ManagedCartridgeProxy`, `HostLLMProxy`, message board, sandboxes) inside an inner `contextlib.ExitStack` inside the outer `SessionLock` context so proxies stop and flush telemetry to `events.jsonl` **before** summarizing trace JSONL and calling `commit_segment()`.
+`wsp evolve` runs managed services (`ManagedCartridgeProxy`, `HostLLMProxy`, message board, sandboxes) inside an inner `contextlib.ExitStack` inside the outer `SessionLock` context so proxies stop and flush telemetry to `events.jsonl` **before** summarizing trace JSONL and calling `commit_segment()`. `board_stats = endpoint.stats()` is snapshotted while `EvoSwarmBoard`'s HTTP server is still running (it queries the board over HTTP), whereas `proxy_stats = proxy_obj.stats()` is snapshotted strictly **after** `service_stack.close()` seals admission and drains accepted in-flight `HostLLMProxy` handlers so late-finishing requests are included in `proxy_stats` and conservative `budget_spent_tokens` accounting (and in `total_tokens` and `usage_delta` when `proxy_complete` is true; estimated proxy usage or separate evaluator models still fall back to OpenEvolve counters for `total_tokens` and `usage_delta`), while a drain `TimeoutError` skips snapshotting and segment commit.
 
-> **Known ordering limitation:** `proxy_obj.stats()` is currently snapshotted **before** `service_stack.close()` drains in-flight `HostLLMProxy` handlers (`src/wsp_workbench/evolution/runner.py`). Usage finalized by late handlers still draining during shutdown can therefore be absent from the committed `budget_spent_tokens` debit even when drain succeeds. Moving the snapshot after drain (with a delayed-handler regression test) is tracked as follow-up.
-
-During shutdown, `HostLLMProxy.__exit__()` closes its listening socket, joins its in-process server thread (timeout `5s`), and waits up to `drain_timeout_s` (default `10.0s`) for in-flight request handlers to finish. If handlers remain active when the deadline expires, it raises `TimeoutError` rather than silently abandoning in-flight requests.
+During shutdown, `HostLLMProxy.__exit__()` seals request admission, closes its listening socket, joins its in-process server thread (timeout `5s`), and waits up to `drain_timeout_s` (default `10.0s`) for accepted request handlers to finish. If handlers remain active when the deadline expires, it raises `TimeoutError` rather than silently abandoning in-flight requests.
 
 ## Explicit Boundaries & Current Limitations
 

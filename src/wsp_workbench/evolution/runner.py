@@ -1307,6 +1307,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
     proxy_timeout_s = _resolve_proxy_timeout_s(probe_cfg.llm, floor_s=180.0)
     board_stats: dict[str, int] | None = None
     proxy_stats: dict[str, int] | None = None
+    proxy_obj: HostLLMProxy | None = None
     baseline_preflight: dict[str, Any] | None = None
     managed_proxy_pid: int | None = None
     t0 = time.monotonic()
@@ -1449,7 +1450,6 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             proxy_url = ""
             eff_synth_base_url = clean_synth_url
             eff_synth_api_key = effective_synth_key if clean_synth_url else ""
-            proxy_obj: HostLLMProxy | None = None
             _env_tel = TelemetryExporter.from_env(
                 otel_endpoint=resolved_otlp or None,
                 service_name=resolved_service,
@@ -1528,11 +1528,15 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                     raise
                 zero_cand_exc = exc
             if endpoint is not None:
+                # BoardEndpoint.stats() queries the live HTTP server, so snapshot before close().
                 board_stats = endpoint.stats()
-            if proxy_obj is not None:
-                proxy_stats = proxy_obj.stats()
         finally:
             service_stack.close()
+        # HostLLMProxy.stats() only reads lock-protected counters; snapshot strictly after
+        # service_stack.close() finishes draining in-flight handlers (and raises TimeoutError
+        # without committing a segment if drain expires).
+        if proxy_obj is not None:
+            proxy_stats = proxy_obj.stats()
         wall_s = round(time.monotonic() - t0, 2)
         trace_stats = _summarize_proxy_trace(resolved_events, resolved_run_id)
         if zero_cand_exc is not None:
