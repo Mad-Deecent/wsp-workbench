@@ -1521,6 +1521,26 @@ def test_recover_zero_candidate_eval_result_verifies_and_fails_closed(tmp_path: 
     with pytest.raises(ValueError, match="Conflicting base_model override"):
         ree.recover_zero_candidate_eval_result(out_dir, base_model="Other/Model-8B")
 
+    # Appending a second run's preflight and wrong-model request MUST fail closed (mixed run_ids).
+    mixed_spans = [
+        *spans,
+        {"name": "evoswarm.eval.candidate", "evoswarm.eval_phase": "preflight", "evoswarm.run_id": "run2", "eval_failed": False, "score": 99.0},
+        {"name": "wsp.auth_proxy.request", "wsp.run_id": "run2", "model": "Other/Model-8B", "status_code": 200, "error_class": "", "finish_reason": "length", "prompt_tokens": 100, "completion_tokens": 6144, "total_tokens": 6244},
+    ]
+    (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in mixed_spans) + "\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="mixed or missing run_ids"):
+        ree.recover_zero_candidate_eval_result(out_dir)
+
+    # Duplicate preflight within the same run_id MUST also fail closed.
+    dup_preflight = [
+        *spans,
+        {"name": "evoswarm.eval.candidate", "evoswarm.eval_phase": "preflight", "evoswarm.run_id": "run1", "eval_failed": False, "score": 99.0},
+    ]
+    (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in dup_preflight) + "\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="Expected exactly 1 preflight"):
+        ree.recover_zero_candidate_eval_result(out_dir)
+
+    (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
     extra_tdir = out_dir / "traces" / "run2-zzz"
     extra_tdir.mkdir(parents=True)
     (extra_tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")

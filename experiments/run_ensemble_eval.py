@@ -877,20 +877,44 @@ def recover_zero_candidate_eval_result(
     events_path = trace_files[0]
     cartridge_events_path = events_path.with_name("cartridge_proxy_events.jsonl")
 
-    run_id = ""
-    baseline_score: float | None = None
-    for line in events_path.read_text(encoding="utf-8").splitlines():
+    seen_run_ids: set[str] = set()
+    preflights: list[dict[str, Any]] = []
+    prompt_toks = 0
+    comp_toks = 0
+    total_toks = 0
+    for line_idx, line in enumerate(events_path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
-        rec = json.loads(line)
-        if not run_id and rec.get("evoswarm.run_id"):
-            run_id = str(rec["evoswarm.run_id"])
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"Malformed JSON line {line_idx} in {events_path}: {exc}"
+            ) from exc
+        if not isinstance(rec, dict):
+            raise RuntimeError(f"Non-object JSON line {line_idx} in {events_path}")
+        for rid_key in ("evoswarm.run_id", "wsp.run_id"):
+            raw_rid = rec.get(rid_key)
+            if raw_rid is not None and str(raw_rid).strip():
+                seen_run_ids.add(str(raw_rid).strip())
         if rec.get("name") == "evoswarm.eval.candidate" and rec.get("evoswarm.eval_phase") == "preflight":
             if rec.get("eval_failed"):
                 raise RuntimeError(f"Preflight evaluator failed in {events_path}")
-            baseline_score = float(rec["score"])
-    if baseline_score is None:
-        raise RuntimeError(f"Missing preflight baseline score span in {events_path}")
+            preflights.append(rec)
+        elif rec.get("name") == "wsp.auth_proxy.request":
+            prompt_toks += int(rec.get("prompt_tokens") or 0)
+            comp_toks += int(rec.get("completion_tokens") or 0)
+            total_toks += int(rec.get("total_tokens") or 0)
+    if len(seen_run_ids) != 1:
+        raise RuntimeError(
+            f"Refusing to recover mixed or missing run_ids in {events_path}: {sorted(seen_run_ids)}"
+        )
+    run_id = next(iter(seen_run_ids))
+    if len(preflights) != 1:
+        raise RuntimeError(
+            f"Expected exactly 1 preflight baseline span in {events_path}, found {len(preflights)}"
+        )
+    baseline_score = float(preflights[0]["score"])
 
     trace_stats = _summarize_proxy_trace(str(events_path), run_id)
     if trace_stats["bad_lines"] > 0:
@@ -987,17 +1011,6 @@ def recover_zero_candidate_eval_result(
     if not trace_assertion["passed"]:
         raise RuntimeError(f"Trace model-ID assertion failed: {trace_assertion['failures']}")
 
-    prompt_toks = 0
-    comp_toks = 0
-    total_toks = 0
-    for line in events_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        rec = json.loads(line)
-        if rec.get("name") == "wsp.auth_proxy.request":
-            prompt_toks += int(rec.get("prompt_tokens") or 0)
-            comp_toks += int(rec.get("completion_tokens") or 0)
-            total_toks += int(rec.get("total_tokens") or 0)
     oe_totals = extract_usage_totals(out_p / "run")
     proxy_stats = {
         "requests": trace_stats["requests"],
