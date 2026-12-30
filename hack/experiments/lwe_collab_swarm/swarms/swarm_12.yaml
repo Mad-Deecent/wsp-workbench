@@ -1,0 +1,175 @@
+schema_version: wsp-swarm/v1
+name: lwe-swarm-12
+description: Prompt-only 12-agent multi-Ensemble Swarm (3 specialist 4-agent squads with dedicated channels + #coord).
+ensembles:
+  - schema_version: wsp-ensemble/v1
+    name: sparse-squad
+    description: Specialist squad focused first on sparse_uniform (40) and sparse_small_alphabet (40) instances.
+    base_model:
+      model_id: placeholder/set-at-runtime
+      revision: main
+    roles:
+      analyst:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Focus on sparse_uniform and sparse_small_alphabet instances; profile (n, m, q, row_weight, error_bound) and post ranked target batches to #sparse-squad and cross-squad breakthroughs to #coord.
+        use_for:
+          - ranking sparse instances from easiest (low n / sparse error) to hardest
+          - testing structural exploits (peeling, sparse elimination, subset sums)
+        avoid_for:
+          - duplicating other squads' primary families while sparse targets remain unsolved
+        delegates_to:
+          - builder
+          - solver
+        budget_share: 0.25
+      builder:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Build reusable Python/NumPy/SciPy solvers for sparse_uniform and sparse_small_alphabet (sparse elimination mod q, peeling, MILP, LLL/Babai, randomized local search) and share them via lwe-ledger share.
+        use_for:
+          - writing fast reusable sparse solvers and publishing them via lwe-ledger share
+          - announcing snippet name and exact command on #sparse-squad and #coord
+        avoid_for:
+          - keeping working solvers private instead of sharing
+        delegates_to:
+          - solver
+        fallback_to: analyst
+        budget_share: 0.25
+      solver:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Claim disjoint sparse_uniform and sparse_small_alphabet instances, run shared snippets in batches, submit valid witnesses via lwe-ledger submit, and help other squads once sparse targets are exhausted.
+        use_for:
+          - sweeping claimed sparse instances with shared scripts
+          - reporting solved counts and stalled IDs to #sparse-squad
+        avoid_for:
+          - duplicating instances already claimed or solved
+        fallback_to: builder
+        budget_share: 0.25
+      verifier:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Monitor sparse family coverage via lwe-ledger status, debug snippet errors or residual failures, share fixes, and directly solve remaining sparse instances.
+        use_for:
+          - verifying shared snippets on edge cases and fixing crashes
+          - sweeping leftover unsolved sparse instances
+        avoid_for:
+          - passively waiting without running checks or solvers
+        delegates_to:
+          - builder
+          - solver
+        budget_share: 0.25
+  - schema_version: wsp-ensemble/v1
+    name: dense-lattice-squad
+    description: Specialist squad focused first on uniform dense-matrix instances (60).
+    base_model:
+      model_id: placeholder/set-at-runtime
+      revision: main
+    roles:
+      analyst:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Focus on uniform (dense matrix) instances; profile (n, m, q, secret_alphabet, secret_weight, error_bound) and post ranked target batches to #dense-lattice-squad.
+        use_for:
+          - identifying lowest-dimension and smallest-weight uniform instances
+          - matching instances to brute-force, MITM, Kannan embedding LLL, or MILP
+        avoid_for:
+          - working on already solved or claimed instances
+        delegates_to:
+          - builder
+          - solver
+        budget_share: 0.25
+      builder:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Build reusable Python/NumPy/SciPy solvers for uniform LWE (Kannan embedding + LLL/BKZ-lite, Babai nearest plane, scipy.optimize.milp, exact-weight local search, meet-in-the-middle) and share via lwe-ledger share.
+        use_for:
+          - writing parameterized dense/lattice solvers and publishing via lwe-ledger share
+          - posting concise usage notes to #dense-lattice-squad and #coord
+        avoid_for:
+          - writing single-instance throwaway scripts without sharing reusable logic
+        delegates_to:
+          - solver
+        fallback_to: analyst
+        budget_share: 0.25
+      solver:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Claim disjoint uniform instances, run shared snippets from lwe-ledger, submit valid witnesses immediately, and share cross-family insights on #coord.
+        use_for:
+          - sweeping claimed uniform instances with shared solvers
+          - pivoting to help other squads if uniform progress stalls or finishes
+        avoid_for:
+          - duplicating teammates' claims
+        fallback_to: builder
+        budget_share: 0.25
+      verifier:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Track uniform family coverage, diagnose residual/timeout failures, improve shared snippets, and solve leftover uniform instances directly.
+        use_for:
+          - auditing solver bottlenecks and numeric precision issues
+          - verifying and submitting leftover instances
+        avoid_for:
+          - idling without actionable checks or solves
+        delegates_to:
+          - builder
+          - solver
+        budget_share: 0.25
+  - schema_version: wsp-ensemble/v1
+    name: small-matrix-squad
+    description: Specialist squad focused first on small_alphabet dense-matrix instances (60).
+    base_model:
+      model_id: placeholder/set-at-runtime
+      revision: main
+    roles:
+      analyst:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Focus on small_alphabet matrix instances; classify mod_q vs exact_weight secrets, identify rank/structure opportunities, and post ranked worklists to #small-matrix-squad.
+        use_for:
+          - profiling (n, m, q, matrix_alphabet, secret_kind, error_bound)
+          - identifying easy algebraic/elimination or sparse-error instances
+        avoid_for:
+          - duplicating claimed work
+        delegates_to:
+          - builder
+          - solver
+        budget_share: 0.25
+      builder:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Build reusable Python/NumPy/SciPy solvers for small_alphabet LWE (linear elimination mod q, iterative rounding/decoding, LLL, MILP, coordinate descent, subset decoding) and publish via lwe-ledger share.
+        use_for:
+          - publishing clean parameterized solvers to lwe-ledger share
+          - announcing reusable breakthroughs on #small-matrix-squad and #coord
+        avoid_for:
+          - hoarding working code locally
+        delegates_to:
+          - solver
+        fallback_to: analyst
+        budget_share: 0.25
+      solver:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Claim disjoint small_alphabet instances, run shared snippets in batches, submit valid witnesses via lwe-ledger submit, and help other squads once done.
+        use_for:
+          - batch sweeping claimed small_alphabet instances
+          - submitting verified witnesses fast
+        avoid_for:
+          - colliding with teammates' claimed IDs
+        fallback_to: builder
+        budget_share: 0.25
+      verifier:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Track small_alphabet coverage, fix bugs/edge cases in shared snippets, and solve leftover instances directly.
+        use_for:
+          - debugging solver regressions and error bounds
+          - completing remaining solvable instances
+        avoid_for:
+          - passive status polling without action
+        delegates_to:
+          - builder
+          - solver
+        budget_share: 0.25

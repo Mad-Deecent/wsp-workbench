@@ -1,0 +1,23 @@
+schema_version: wsp-swarm/v1
+name: lwe-solo-1
+description: Prompt-only single-agent baseline for structured-LWE recovery.
+ensembles:
+  - schema_version: wsp-ensemble/v1
+    name: solo-squad
+    description: Single autonomous agent handling analysis, solver authoring, execution, and verification.
+    base_model:
+      model_id: placeholder/set-at-runtime
+      revision: main
+    roles:
+      researcher:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Analyze the 200 public LWE instances, prioritize solvable structures first, implement fast Python/NumPy/SciPy solvers, verify candidates, and submit valid witnesses to the ledger.
+        use_for:
+          - structural triage across matrix and secret families
+          - implementing peeling, Gaussian elimination mod q, LLL/lattice, MILP, and local-search solvers
+          - submitting verified witnesses promptly
+        avoid_for:
+          - spending excessive time on one stuck instance while easier instances remain unsolved
+          - skipping local instance.validate_secret() checks before submission
+        budget_share: 1.0
