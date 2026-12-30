@@ -280,8 +280,8 @@ def read_legion_results(output_dir: Path | str) -> dict[str, Any]:
     return summary
 
 
-def compile_ensemble_to_legion_spec(
-    ensemble: Any,
+def compile_swarm_to_legion_spec(
+    swarm: Any,
     *,
     task: str,
     proxy_url: str,
@@ -293,35 +293,25 @@ def compile_ensemble_to_legion_spec(
     task_selector: str = "example-task",
     role_counts: dict[str, int] | None = None,
 ) -> str:
-    """Compile a `wsp-ensemble/v1` squad manifest to a peer-only Legion `spec.yaml`.
+    """Compile a `wsp-swarm/v1` spec (`1..M` Ensembles) to a peer-only Legion `spec.yaml`.
 
     Preserves Legion's peer-only collaboration (zero `synthesizer` injected) and
-    routes each role through the shared `role/<name>` endpoints served by
-    `wsp serve proxy`.
+    routes each role through the collision-free routes served by `wsp serve proxy`.
     """
+    from wsp_workbench.serving.swarm import resolve_role_roster
+
     preset = _TIER_PRESETS[tier]
-    route_map = ensemble.role_route_map()
-    if role_counts is not None:
-        unknown = sorted(k for k in role_counts if k not in route_map)
-        if unknown:
-            raise ValueError(
-                f"Unknown role_counts keys {unknown} not in ensemble {ensemble.name!r} "
-                f"({sorted(route_map)})."
-            )
+    roster = resolve_role_roster(swarm=swarm, role_counts=role_counts)
+    effective_counts = roster.role_counts if roster.role_counts is not None else roster.role_counts_map
     roles_block: dict[str, dict[str, Any]] = {}
-    total_agents = 0
-    for role_name, route_name in route_map.items():
-        count = int((role_counts or {}).get(role_name, 1))
-        if count < 1:
-            raise ValueError(f"role_counts[{role_name!r}] must be >= 1, got {count}.")
-        total_agents += count
+    for role_name, count in effective_counts.items():
         roles_block[role_name] = {
             "count": count,
-            "model": route_name,
+            "model": roster.role_models[role_name],
         }
-    first_route = next(iter(route_map.values()))
+    first_route = next(iter(roster.role_models.values()))
     doc: dict[str, Any] = {
-        "name": _slug(f"{ensemble.name}-{task}", fallback=ensemble.name),
+        "name": _slug(f"{swarm.name}-{task}", fallback=swarm.name),
         "compute": {"kind": "local"},
         "harness": "pi",
         "model": first_route,
@@ -348,7 +338,7 @@ def compile_ensemble_to_legion_spec(
         "tools": ["message_board.post", "message_board.read", "message_board.wait"],
         "environment": {"backend": backend},
         "workers": {
-            "agents_per_worker": max(1, total_agents),
+            "agents_per_worker": max(1, roster.agent_count),
             "turn_timeout": preset["turn_timeout"],
         },
         "loop": {
@@ -372,8 +362,46 @@ def compile_ensemble_to_legion_spec(
             "agent_max_turns": preset["agent_max_turns"],
         },
     }
+    schema_label = (
+        f"wsp-ensemble/v1 '{swarm.single_ensemble.name}' (sha256={swarm.single_ensemble.canonical_sha256()[:12]})"
+        if swarm.is_single_ensemble
+        else f"wsp-swarm/v1 '{swarm.name}' (sha256={swarm.canonical_sha256()[:12]})"
+    )
     header = (
-        f"# Compiled from wsp-ensemble/v1 '{ensemble.name}' (sha256={ensemble.canonical_sha256()[:12]}).\n"
+        f"# Compiled from {schema_label}.\n"
         "# Peer-only collaboration (no synthesizer injected).\n"
     )
     return header + yaml.safe_dump(doc, sort_keys=False)
+
+
+def compile_ensemble_to_legion_spec(
+    ensemble: Any,
+    *,
+    task: str,
+    proxy_url: str,
+    backend: LegionBackend = "docker",
+    tier: Tier = "standard",
+    api_key_env: str = "OPENAI_API_KEY",
+    thinking: bool = False,
+    task_repo: str = "HuggingFaceSwarms/smallmath",
+    task_selector: str = "example-task",
+    role_counts: dict[str, int] | None = None,
+) -> str:
+    """Compile a `wsp-ensemble/v1` squad manifest to a peer-only Legion `spec.yaml`.
+
+    Wraps the Ensemble into a 1-Ensemble `SwarmSpec` per ADR-0006.
+    """
+    from wsp_workbench.serving.swarm import SwarmSpec
+
+    return compile_swarm_to_legion_spec(
+        SwarmSpec.from_ensemble(ensemble),
+        task=task,
+        proxy_url=proxy_url,
+        backend=backend,
+        tier=tier,
+        api_key_env=api_key_env,
+        thinking=thinking,
+        task_repo=task_repo,
+        task_selector=task_selector,
+        role_counts=role_counts,
+    )

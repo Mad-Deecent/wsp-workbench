@@ -82,6 +82,8 @@ def expected_cartridge_names(
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Compute exact expected `lora_name` (when deterministic offline) and slug prefix per route.
 
+    Accepts either a `SwarmSpec` (`wsp-swarm/v1`) or an `EnsembleSpec`
+    (`wsp-ensemble/v1`, wrapped internally via `SwarmSpec.from_ensemble`).
     Returns `(exact_lora_by_route, slug_prefix_by_route)`.
     """
     from wsp_workbench.serving.cartridge_id import (
@@ -90,12 +92,12 @@ def expected_cartridge_names(
         safe_slug,
     )
     from wsp_workbench.serving.routes import derive_hf_passthrough_identity
+    from wsp_workbench.serving.swarm import SwarmSpec
 
+    swarm = ens if isinstance(ens, SwarmSpec) else SwarmSpec.from_ensemble(ens)
     exact: dict[str, str] = {}
     prefixes: dict[str, str] = {}
-    for name in sorted(ens.roles):
-        route = f"role/{name}"
-        spec = ens.roles[name].to_route_spec(name)
+    for route, spec in swarm.to_route_specs().items():
         prefixes[route] = f"{safe_slug(route)}-"
         if remote_hf_passthrough and spec.uri:
             _repo_id, _digest, lora_name = derive_hf_passthrough_identity(route, spec.uri)
@@ -357,6 +359,7 @@ def _parse_role_counts(items: list[str] | None) -> dict[str, int] | None:
 
 def run_ensemble_eval(
     *,
+    swarm_path: Path | str | None = None,
     ensemble_path: Path | str | None = None,
     base_model: str | None = None,
     prompt_template_ensemble: Path | str | None = None,
@@ -403,13 +406,22 @@ def run_ensemble_eval(
         run_evolve,
     )
     from wsp_workbench.serving.ensemble import EnsembleSpec, load_ensemble
+    from wsp_workbench.serving.swarm import (
+        DEFAULT_ROLES,
+        KNOWN_ROLE_PROMPTS,
+        SwarmSpec,
+        load_swarm_input,
+        resolve_role_roster,
+    )
 
     clean_base_model = (base_model or "").strip()
+    has_swarm = swarm_path is not None
     has_ensemble = ensemble_path is not None
     has_base = bool(clean_base_model)
-    if has_ensemble == has_base:
+    if sum((has_swarm, has_ensemble, has_base)) != 1:
         raise ValueError(
-            "Provide exactly one of ensemble_path (--ensemble) or base_model (--base-model)."
+            "Provide exactly one of swarm_path (--swarm), ensemble_path (--ensemble), "
+            "or base_model (--base-model)."
         )
 
     prog_p = Path(initial_program)
@@ -417,8 +429,10 @@ def run_ensemble_eval(
     out_p = Path(out_dir)
     eff_eval_sb = resolve_eval_sandbox(sandbox, eval_sandbox)  # type: ignore[arg-type]
 
+    swarm: SwarmSpec | None = None
     ens: EnsembleSpec | None = None
     tmpl_ens: EnsembleSpec | None = None
+    gen_swarm_path: Path | None = None
     gen_ensemble_path: Path | None = None
     gen_model: str | None = None
     gen_synth_model = ""
@@ -430,8 +444,8 @@ def run_ensemble_eval(
             f"Unsupported adaptation_arm {adaptation_arm!r}; choose 'static', 'guided', or 'placebo'."
         )
     if adaptation_arm != "static":
-        if not has_ensemble:
-            raise ValueError(f"adaptation_arm={adaptation_arm!r} requires ensemble_path.")
+        if not (has_swarm or has_ensemble):
+            raise ValueError(f"adaptation_arm={adaptation_arm!r} requires ensemble_path or swarm_path.")
         if not manage_proxy:
             raise ValueError(f"adaptation_arm={adaptation_arm!r} requires manage_proxy=True.")
         raise NotImplementedError(
@@ -440,24 +454,38 @@ def run_ensemble_eval(
             "execution loop and authorized swap-transition ledger land."
         )
 
-    if has_ensemble:
+    if has_swarm or has_ensemble:
         if prompt_template_ensemble is not None:
             raise ValueError(
                 "prompt_template_ensemble is only valid with base_model (--base-model)."
             )
-        arm_kind = "ensemble"
-        gen_ensemble_path = Path(ensemble_path)  # type: ignore[arg-type]
-        ens = load_ensemble(gen_ensemble_path)
-        if adaptation_arm != "static" and not ens.mutable_roles():
-            raise ValueError(
-                f"adaptation_arm={adaptation_arm!r} requires at least one mutable role in ensemble {ens.name!r}."
-            )
-        expected_routes = set(ens.role_route_map().values())
-        eff_swarm_agents = (
-            int(swarm_agents)
-            if swarm_agents is not None
-            else (sum(role_counts.values()) if role_counts else len(ens.roles))
+        swarm, input_kind = load_swarm_input(
+            swarm_path=swarm_path,
+            ensemble_path=ensemble_path,
         )
+        assert swarm is not None
+        if input_kind == "swarm":
+            gen_swarm_path = Path(swarm_path)  # type: ignore[arg-type]
+        else:
+            gen_ensemble_path = Path(ensemble_path)  # type: ignore[arg-type]
+        if swarm.is_single_ensemble:
+            ens = swarm.single_ensemble
+            arm_kind = "ensemble"
+        else:
+            arm_kind = "swarm"
+        if adaptation_arm != "static" and not swarm.mutable_roles():
+            raise ValueError(
+                f"adaptation_arm={adaptation_arm!r} requires at least one mutable role in "
+                f"{'ensemble ' + repr(ens.name) if ens is not None else 'swarm ' + repr(swarm.name)}."
+            )
+        roster = resolve_role_roster(
+            swarm=swarm,
+            role_counts=role_counts,
+            swarm_agents=swarm_agents,
+            synthesizer_role=synthesizer_role,
+        )
+        expected_routes = set(swarm.role_route_map().values())
+        eff_swarm_agents = roster.agent_count
     else:
         if manage_proxy or proxy_remote_hf_passthrough:
             raise ValueError(
@@ -469,36 +497,36 @@ def run_ensemble_eval(
         if prompt_template_ensemble is not None:
             gen_ensemble_path = Path(prompt_template_ensemble)
             tmpl_ens = load_ensemble(gen_ensemble_path)
-            if synthesizer_role.strip() and synthesizer_role.strip() not in tmpl_ens.roles:
-                raise ValueError(
-                    f"synthesizer_role {synthesizer_role.strip()!r} is not declared in "
-                    f"prompt_template_ensemble {tmpl_ens.name!r}; declared roles={sorted(tmpl_ens.roles)}."
-                )
-            gen_role_models = {name: clean_base_model for name in sorted(tmpl_ens.roles)}
-            eff_swarm_agents = (
-                int(swarm_agents)
-                if swarm_agents is not None
-                else (sum(role_counts.values()) if role_counts else len(tmpl_ens.roles))
+            tmpl_swarm = SwarmSpec.from_ensemble(tmpl_ens)
+            roster = resolve_role_roster(
+                swarm=tmpl_swarm,
+                role_counts=role_counts,
+                swarm_agents=swarm_agents,
+                default_model=clean_base_model,
+                synthesizer_role=synthesizer_role,
+                synthesizer_model=clean_base_model,
             )
+            gen_role_models = roster.role_models
+            eff_swarm_agents = roster.agent_count
         else:
             if synthesizer_role.strip():
                 raise ValueError(
                     "synthesizer_role with base_model requires prompt_template_ensemble."
                 )
             if mode == "swarm":
-                from wsp_workbench.evolution.generators.swarm import DEFAULT_ROLES
-
-                target_roles = (
-                    sorted(role_counts.keys())
-                    if role_counts
-                    else [name for name, _ in DEFAULT_ROLES]
+                base_roles = (
+                    [(name, KNOWN_ROLE_PROMPTS[name]) for name in sorted(role_counts)]
+                    if role_counts and all(name in KNOWN_ROLE_PROMPTS for name in role_counts)
+                    else DEFAULT_ROLES
                 )
-                gen_role_models = {name: clean_base_model for name in target_roles}
-                eff_swarm_agents = (
-                    int(swarm_agents)
-                    if swarm_agents is not None
-                    else (sum(role_counts.values()) if role_counts else len(target_roles))
+                roster = resolve_role_roster(
+                    roles=base_roles,
+                    role_counts=role_counts,
+                    swarm_agents=swarm_agents,
+                    default_model=clean_base_model,
                 )
+                gen_role_models = roster.role_models
+                eff_swarm_agents = roster.agent_count
             else:
                 eff_swarm_agents = int(swarm_agents) if swarm_agents is not None else 1
 
@@ -546,6 +574,10 @@ def run_ensemble_eval(
         "max_token_budget": max_token_budget,
         "seed": int(seed),
     }
+    if has_swarm and swarm is not None:
+        prereg_cfg["swarm_name"] = swarm.name
+        prereg_cfg["swarm_sha256"] = swarm.canonical_sha256()
+        prereg_cfg["ensemble_count"] = len(swarm.ensembles)
     session = CampaignSession.open(
         out_dir=out_p,
         config=prereg_cfg,
@@ -586,9 +618,9 @@ def run_ensemble_eval(
 
     exact_carts: dict[str, str] = {}
     prefix_carts: dict[str, str] = {}
-    if ens is not None and manage_proxy:
+    if swarm is not None and manage_proxy:
         exact_carts, prefix_carts = expected_cartridge_names(
-            ens, remote_hf_passthrough=bool(proxy_remote_hf_passthrough)
+            swarm, remote_hf_passthrough=bool(proxy_remote_hf_passthrough)
         )
 
     run_summary = run_evolve(
@@ -616,6 +648,7 @@ def run_ensemble_eval(
                 role_counts=role_counts,
                 synthesizer_model=gen_synth_model,
                 synthesizer_role=synthesizer_role,
+                swarm_path=gen_swarm_path,
                 ensemble_path=gen_ensemble_path,
                 manage_proxy=manage_proxy,
                 proxy_cache_dir=proxy_cache_dir,
@@ -629,8 +662,8 @@ def run_ensemble_eval(
         )
     )
     mutable_route_set = (
-        {f"role/{r}" for r in ens.mutable_roles()}
-        if (ens is not None and adaptation_arm != "static")
+        {swarm.role_route_map()[r] for r in swarm.mutable_roles()}
+        if (swarm is not None and adaptation_arm != "static")
         else set()
     )
     proxy_stats = run_summary.get("proxy_stats") or {}
@@ -1102,7 +1135,12 @@ def build_cli() -> argparse.ArgumentParser:
         description="Run a reproducible wsp-ensemble/v1 or untouched-base benchmark via run_evolve."
     )
     arm_group = p.add_mutually_exclusive_group(required=True)
-    arm_group.add_argument("--ensemble", default=None, help="Path to wsp-ensemble/v1 manifest.")
+    arm_group.add_argument("--swarm", default=None, help="Path to wsp-swarm/v1 manifest.")
+    arm_group.add_argument(
+        "--ensemble",
+        default=None,
+        help="Path to wsp-ensemble/v1 manifest (wrapped internally as a 1-Ensemble Swarm).",
+    )
     arm_group.add_argument(
         "--base-model",
         default=None,
@@ -1166,6 +1204,7 @@ def build_cli() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_cli().parse_args(argv)
     res = run_ensemble_eval(
+        swarm_path=args.swarm,
         ensemble_path=args.ensemble,
         base_model=args.base_model,
         prompt_template_ensemble=args.prompt_template_ensemble,

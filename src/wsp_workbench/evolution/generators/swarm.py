@@ -35,36 +35,22 @@ from wsp_workbench.evolution.generators.pi_agent import (
 )
 from wsp_workbench.evolution.generators.vllm_openai import VLLMOpenAILLM
 from wsp_workbench.runtime.sandboxes import DEFAULT_ATESPACE, SandboxKind
+from wsp_workbench.serving.swarm import (
+    DEFAULT_ROLES,
+    KNOWN_ROLE_PROMPTS,
+    normalize_role_models,
+    resolve_role_roster,
+)
 
-logger = logging.getLogger(__name__)
-
-DEFAULT_ROLES: list[tuple[str, str]] = [
-    (
-        "refiner",
-        "Role: REFINER. Make focused, measurable improvements to `{program}` while preserving correctness.",
-    ),
-    (
-        "explorer",
-        "Role: EXPLORER. Try a qualitatively different algorithm or structure in `{program}`.",
-    ),
-    (
-        "critic",
-        "Role: CRITIC. Spot bottlenecks, loose constraints, or edge cases in `{program}` and fix them cleanly.",
-    ),
+__all__ = [
+    "DEFAULT_ROLES",
+    "KNOWN_ROLE_PROMPTS",
+    "SwarmLLM",
+    "expand_swarm_roster",
+    "resolve_swarm_roles",
 ]
 
-KNOWN_ROLE_PROMPTS: dict[str, str] = {
-    **dict(DEFAULT_ROLES),
-    "planner": (
-        "Role: PLANNER. Design a clear algorithmic plan and implement a clean baseline improvement in `{program}`."
-    ),
-    "solver": (
-        "Role: SOLVER. Implement and verify the strongest concrete solution in `{program}`."
-    ),
-    "verifier": (
-        "Role: VERIFIER. Stress-test `{program}`, catch edge cases or bugs, and tighten numerical/logical accuracy."
-    ),
-}
+logger = logging.getLogger(__name__)
 
 
 def resolve_swarm_roles(
@@ -73,31 +59,10 @@ def resolve_swarm_roles(
 ) -> list[tuple[str, str]]:
     """Resolve and strictly validate specialist roles against `role_models`.
 
-    Fails closed on unknown `role_models` keys instead of silently clobbering
-    the default roster on typos.
+    Thin compatibility wrapper over `wsp_workbench.serving.swarm.resolve_role_roster`.
     """
-    if roles:
-        resolved = list(roles)
-        role_names = {name for name, _ in resolved}
-        if role_models:
-            unknown = sorted(name for name in role_models if name not in role_names)
-            if unknown:
-                raise ValueError(
-                    f"Unknown role_models keys {unknown} not in declared roles "
-                    f"{sorted(role_names)}."
-                )
-        return resolved
-    if role_models:
-        unknown = sorted(name for name in role_models if name not in KNOWN_ROLE_PROMPTS)
-        if unknown:
-            raise ValueError(
-                f"Unknown role_models keys {unknown}; expected known roles "
-                f"{sorted(KNOWN_ROLE_PROMPTS)} or pass explicit 'roles'."
-            )
-        default_names = {r for r, _ in DEFAULT_ROLES}
-        if any(name not in default_names for name in role_models):
-            return [(name, KNOWN_ROLE_PROMPTS[name]) for name in role_models]
-    return list(DEFAULT_ROLES)
+    roster = resolve_role_roster(roles=roles, role_models=role_models)
+    return list(roster.roles)
 
 
 def expand_swarm_roster(
@@ -106,34 +71,16 @@ def expand_swarm_roster(
     swarm_agents: int,
     role_counts: dict[str, int] | None = None,
 ) -> list[tuple[str, str]]:
-    """Validate and expand the specialist roster for dispatch without silent cycling."""
-    if not roles:
-        raise ValueError("Swarm roster must contain at least one role.")
-    role_map = dict(roles)
-    if role_counts is not None:
-        unknown = sorted(name for name in role_counts if name not in role_map)
-        if unknown:
-            raise ValueError(
-                f"Unknown role_counts keys {unknown} not in resolved roles {sorted(role_map)}."
-            )
-        expanded: list[tuple[str, str]] = []
-        for name, count in role_counts.items():
-            c = int(count)
-            if c < 1:
-                raise ValueError(f"role_counts[{name!r}] must be >= 1, got {c}.")
-            expanded.extend([(name, role_map[name])] * c)
-        if len(expanded) != swarm_agents:
-            raise ValueError(
-                f"role_counts total ({len(expanded)}) must equal swarm_agents ({swarm_agents})."
-            )
-        return expanded
-    if len(roles) != swarm_agents:
-        raise ValueError(
-            f"Resolved swarm roster has {len(roles)} roles ({[r for r, _ in roles]}), "
-            f"which does not match swarm_agents={swarm_agents}. Pass explicit role_counts "
-            "or roles to replicate roles instead of implicit cycling."
-        )
-    return list(roles)
+    """Validate and expand the specialist roster for dispatch without silent cycling.
+
+    Thin compatibility wrapper over `wsp_workbench.serving.swarm.resolve_role_roster`.
+    """
+    roster = resolve_role_roster(
+        roles=roles,
+        swarm_agents=swarm_agents,
+        role_counts=role_counts,
+    )
+    return list(roster.expanded_roster)
 
 
 class SwarmLLM(LLMInterface):
@@ -182,11 +129,7 @@ class SwarmLLM(LLMInterface):
         self.synthesizer_model = synthesizer_model
         self.synthesizer_base_url = synthesizer_base_url
         self.synthesizer_api_key = synthesizer_api_key
-        self.role_models: dict[str, str] = {
-            k.strip(): v.strip()
-            for k, v in (role_models or {}).items()
-            if k.strip() and v.strip()
-        }
+        self.role_models: dict[str, str] = normalize_role_models(role_models)
         self.program_filename = program_filename
         self.seed_code = seed_code
         self.sandbox_backend: SandboxKind = sandbox_backend
@@ -197,21 +140,17 @@ class SwarmLLM(LLMInterface):
         self.eval_image = eval_image
         self.atespace = atespace
         self.select_best = bool(select_best)
-        raw_agents = int(swarm_agents)
-        if raw_agents < 1:
-            raise ValueError(f"swarm_agents must be >= 1, got {raw_agents}.")
-        self.swarm_agents = raw_agents if roles else max(2, raw_agents)
-        self.roles = resolve_swarm_roles(roles, self.role_models)
-        self.role_counts = (
-            {k.strip(): int(v) for k, v in role_counts.items()}
-            if role_counts is not None
-            else None
+        roster = resolve_role_roster(
+            roles=roles,
+            role_models=self.role_models,
+            role_counts=role_counts,
+            swarm_agents=swarm_agents,
+            min_agents=2,
         )
-        self._roster = expand_swarm_roster(
-            self.roles,
-            swarm_agents=self.swarm_agents,
-            role_counts=self.role_counts,
-        )
+        self.roles = list(roster.roles)
+        self.role_counts = roster.role_counts
+        self._roster = list(roster.expanded_roster)
+        self.swarm_agents = roster.agent_count
         self.max_tokens = int(max_tokens)
         self.max_turns = int(max_turns)
         self.output_budget = int(output_budget)

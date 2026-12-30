@@ -146,9 +146,11 @@ class EnsembleRoleSpec(BaseModel):
             raise ValueError(f"Invalid adapter_id {v!r}.")
         return s
 
-    def to_route_spec(self, role_name: str) -> RouteSpec:
+    def to_route_spec(
+        self, role_name: str, *, route_name: str | None = None
+    ) -> RouteSpec:
         """Compile this role's cartridge reference into a `CartridgeProxyServer` `RouteSpec`."""
-        route_name = f"role/{role_name}"
+        resolved_route = route_name if route_name is not None else f"role/{role_name}"
         is_mutable = self.adaptation.mode == "mutable"
         ref = self.adapter_id
         kind = self.adapter_kind
@@ -160,10 +162,10 @@ class EnsembleRoleSpec(BaseModel):
             else:
                 kind = "recipe"
         if kind == "uri":
-            return RouteSpec(name=route_name, uri=ref, mutable=is_mutable)
+            return RouteSpec(name=resolved_route, uri=ref, mutable=is_mutable)
         if kind == "path":
-            return RouteSpec(name=route_name, path=ref, mutable=is_mutable)
-        return RouteSpec(name=route_name, recipe=ref, mutable=is_mutable)
+            return RouteSpec(name=resolved_route, path=ref, mutable=is_mutable)
+        return RouteSpec(name=resolved_route, recipe=ref, mutable=is_mutable)
 
 
 class EnsembleSpec(BaseModel):

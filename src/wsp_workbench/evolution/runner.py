@@ -70,9 +70,16 @@ from wsp_workbench.runtime.sandboxes import (
     sweep_substrate_actors,
 )
 from wsp_workbench.runtime.sandboxes.docker import DEFAULT_DOCKER_IMAGE
-from wsp_workbench.serving.ensemble import EnsembleSpec, load_ensemble
 from wsp_workbench.serving.managed_proxy import ManagedCartridgeProxy
 from wsp_workbench.serving.proxy import BackendConfig
+from wsp_workbench.serving.swarm import (
+    ResolvedRoleRoster,
+    SwarmSpec,
+    load_swarm_input,
+    normalize_role_counts,
+    normalize_role_models,
+    resolve_role_roster,
+)
 from wsp_workbench.telemetry import TelemetryExporter
 
 logger = logging.getLogger(__name__)
@@ -98,34 +105,6 @@ def _has_separate_evaluator_models(
             for m in eval_models
         )
     return False
-
-
-def _normalize_role_models(
-    role_models: tuple[tuple[str, str], ...] | dict[str, str] | None,
-) -> dict[str, str]:
-    if not role_models:
-        return {}
-    if isinstance(role_models, dict):
-        return {str(k): str(v) for k, v in role_models.items()}
-    return {str(k): str(v) for k, v in role_models}
-
-
-def _normalize_role_counts(
-    role_counts: tuple[tuple[str, int], ...] | dict[str, int] | None,
-) -> dict[str, int] | None:
-    if role_counts is None:
-        return None
-    items = role_counts.items() if isinstance(role_counts, dict) else role_counts
-    out: dict[str, int] = {}
-    for k, v in items:
-        name = str(k).strip()
-        if not name:
-            raise ValueError("Role name in role_counts cannot be empty.")
-        count = int(v)
-        if count < 1:
-            raise ValueError(f"role_counts[{name!r}] must be >= 1, got {count}.")
-        out[name] = count
-    return out
 
 
 def _resolve_proxy_timeout_s(llm_cfg: Any, *, floor_s: float = 180.0) -> float:
@@ -167,7 +146,7 @@ def swarm_selection_budget_s(
     """Upper-bound wall budget for sequential `SwarmLLM._select_best_candidate` grading."""
     if not select_best:
         return 0.0
-    n_specialists = max(2, int(swarm_agents), len(_normalize_role_models(role_models)))
+    n_specialists = max(2, int(swarm_agents), len(normalize_role_models(role_models)))
     return float(n_specialists + 1) * float(eval_timeout_s)
 
 
@@ -199,7 +178,7 @@ class GeneratorSpec:
     enable_thinking: bool | None = None
     pi_max_turns: int = 8
     pi_slot_timeout: float = 150.0
-    swarm_agents: int = 3
+    swarm_agents: int | None = None
     synthesizer_model: str = ""
     synthesizer_base_url: str = ""
     synthesizer_api_key: str = ""
@@ -209,6 +188,7 @@ class GeneratorSpec:
     verify_cmd: str = ""
     msgboard: bool = False
     max_token_budget: int | None = None
+    swarm_path: Path | str | None = None
     ensemble_path: Path | str | None = None
     manage_proxy: bool = False
     synthesizer_role: str = ""
@@ -443,8 +423,8 @@ class OpenEvolveClientFactory:
         self.synthesizer_model = synthesizer_model
         self.synthesizer_base_url = synthesizer_base_url
         self.synthesizer_api_key = synthesizer_api_key
-        self.role_models = _normalize_role_models(role_models)
-        self.role_counts = _normalize_role_counts(role_counts)
+        self.role_models = normalize_role_models(role_models)
+        self.role_counts = normalize_role_counts(role_counts)
         self.select_best = bool(select_best)
         self.roles = roles
         self.resolved_eval_sandbox = resolved_eval_sandbox
@@ -614,37 +594,35 @@ def run_baseline_preflight(
     }
 
 
-def _resolve_ensemble_overrides(
+def _resolve_swarm_overrides(
     gen: GeneratorSpec,
-) -> tuple[EnsembleSpec | None, dict[str, str], str, str]:
-    """Resolve optional `wsp-ensemble/v1` role routes and validated OpenEvolve synthesizer."""
-    if gen.ensemble_path is None:
+) -> tuple[SwarmSpec | None, ResolvedRoleRoster | None, dict[str, str], str, str]:
+    """Resolve optional `wsp-swarm/v1` or `wsp-ensemble/v1` via one unified roster path."""
+    swarm, _input_kind = load_swarm_input(
+        swarm_path=gen.swarm_path,
+        ensemble_path=gen.ensemble_path,
+    )
+    if swarm is None:
         if gen.synthesizer_role.strip():
             raise ValueError(
-                "synthesizer_role requires ensemble_path to validate against declared roles."
+                "synthesizer_role requires swarm_path or ensemble_path to validate against declared roles."
             )
-        return None, _normalize_role_models(gen.role_models), gen.synthesizer_model, ""
-    ens = load_ensemble(gen.ensemble_path)
-    route_map = ens.role_route_map()
-    if gen.role_models:
-        explicit = _normalize_role_models(gen.role_models)
-        unknown = sorted(r for r in explicit if r not in ens.roles)
-        if unknown:
-            raise ValueError(
-                f"role_models keys {unknown} not declared in ensemble {ens.name!r} "
-                f"({sorted(ens.roles)})."
-            )
-        route_map.update(explicit)
-    synth_role = gen.synthesizer_role.strip()
-    synth_model = gen.synthesizer_model
-    if synth_role:
-        if synth_role not in ens.roles:
-            raise ValueError(
-                f"synthesizer_role {synth_role!r} is not declared in ensemble {ens.name!r}; "
-                f"declared roles={sorted(ens.roles)}."
-            )
-        synth_model = synth_model or route_map[synth_role]
-    return ens, route_map, synth_model, synth_role
+        return None, None, normalize_role_models(gen.role_models), gen.synthesizer_model, ""
+    roster = resolve_role_roster(
+        swarm=swarm,
+        role_models=gen.role_models,
+        role_counts=gen.role_counts,
+        swarm_agents=gen.swarm_agents,
+        synthesizer_role=gen.synthesizer_role,
+        synthesizer_model=gen.synthesizer_model,
+    )
+    return (
+        swarm,
+        roster,
+        roster.role_models,
+        roster.synthesizer_model,
+        roster.synthesizer_role,
+    )
 
 
 _ZERO_CAND_RE = re.compile(
@@ -861,29 +839,23 @@ def build_openevolve_config(
     oe.llm.api_base = resolved_base
     oe.llm.api_key = resolved_key
 
-    resolved_ensemble, resolved_role_models, resolved_synth_model, _resolved_synth_role = (
-        _resolve_ensemble_overrides(gen)
+    resolved_swarm, resolved_roster, resolved_role_models, resolved_synth_model, _resolved_synth_role = (
+        _resolve_swarm_overrides(gen)
     )
-    if resolved_ensemble is not None:
-        eff_role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = resolved_role_models
-        eff_roles: list[tuple[str, str]] | None = resolved_ensemble.compile_role_prompts()
+    if resolved_swarm is not None and resolved_roster is not None:
+        eff_role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = resolved_roster.role_models
+        eff_roles: list[tuple[str, str]] | None = list(resolved_roster.roles)
         default_model_name = gen.model or (
-            resolved_synth_model or next(iter(resolved_role_models.values()))
+            resolved_synth_model or next(iter(resolved_roster.role_models.values()))
         )
-        eff_swarm_agents = (
-            sum(int(v) for v in (gen.role_counts.values() if isinstance(gen.role_counts, dict) else (c for _, c in gen.role_counts)))
-            if gen.role_counts is not None
-            else (
-                int(gen.swarm_agents)
-                if gen.swarm_agents != len(eff_roles) and gen.swarm_agents != 3
-                else len(eff_roles)
-            )
-        )
+        eff_swarm_agents = resolved_roster.agent_count
+        eff_role_counts: tuple[tuple[str, int], ...] | dict[str, int] | None = resolved_roster.role_counts
     else:
         eff_role_models = gen.role_models
         eff_roles = None
         default_model_name = gen.model or os.environ.get("EVOSWARM_MODEL", "gpt-4o-mini")
-        eff_swarm_agents = int(gen.swarm_agents)
+        eff_swarm_agents = int(gen.swarm_agents) if gen.swarm_agents is not None else 3
+        eff_role_counts = gen.role_counts
 
     if not oe.llm.models:
         oe.llm.models = [
@@ -908,7 +880,7 @@ def build_openevolve_config(
     for m_cfg in oe.llm.models:
         if gen.model:
             m_cfg.name = gen.model
-        elif resolved_ensemble is not None and not gen.model:
+        elif resolved_swarm is not None and not gen.model:
             m_cfg.name = default_model_name
         if gen.base_url or not m_cfg.api_base:
             m_cfg.api_base = resolved_base
@@ -937,7 +909,7 @@ def build_openevolve_config(
             synthesizer_base_url=gen.synthesizer_base_url,
             synthesizer_api_key=gen.synthesizer_api_key,
             role_models=eff_role_models,
-            role_counts=gen.role_counts,
+            role_counts=eff_role_counts,
             roles=eff_roles,
             select_best=gen.select_best,
             resolved_eval_sandbox=eff_eval_sandbox,
@@ -979,7 +951,8 @@ def _resolve_session_config_inputs(
     cfg_path: Path | None,
     probe_cfg: OpenEvolveConfig,
     effective_eval_sandbox: str,
-    resolved_ensemble: EnsembleSpec | None,
+    resolved_swarm: SwarmSpec | None,
+    resolved_roster: ResolvedRoleRoster | None,
     resolved_role_models: dict[str, str],
     resolved_synth_model: str,
     resolved_synth_role: str,
@@ -997,7 +970,12 @@ def _resolve_session_config_inputs(
         else probe_cfg.evaluator.parallel_evaluations
     )
     eff_seed = int(spec.seed) if spec.seed is not None else probe_cfg.random_seed
-    norm_role_counts = _normalize_role_counts(gen.role_counts)
+    norm_role_counts = normalize_role_counts(gen.role_counts)
+    eff_swarm_agents = (
+        resolved_roster.agent_count
+        if resolved_roster is not None
+        else (int(gen.swarm_agents) if gen.swarm_agents is not None else 3)
+    )
     resolved_inputs: dict[str, Any] = {
         "initial_program": {
             "filename": prog_path.name,
@@ -1008,8 +986,17 @@ def _resolve_session_config_inputs(
             "sha256": sha256_file(eval_path),
         },
         "config_yaml_sha256": sha256_file(cfg_path) if cfg_path is not None else None,
+        "swarm_name": resolved_swarm.name if resolved_swarm is not None else None,
+        "swarm_sha256": (
+            resolved_swarm.canonical_sha256() if resolved_swarm is not None else None
+        ),
+        "swarm_ensemble_count": (
+            len(resolved_swarm.ensembles) if resolved_swarm is not None else None
+        ),
         "ensemble_sha256": (
-            resolved_ensemble.canonical_sha256() if resolved_ensemble is not None else None
+            resolved_swarm.single_ensemble.canonical_sha256()
+            if (resolved_swarm is not None and resolved_swarm.is_single_ensemble)
+            else None
         ),
         "iterations": eff_iterations,
         "parallel_evaluations": eff_parallel,
@@ -1031,7 +1018,7 @@ def _resolve_session_config_inputs(
             "enable_thinking": gen.enable_thinking,
             "pi_max_turns": int(gen.pi_max_turns),
             "pi_slot_timeout": float(gen.pi_slot_timeout),
-            "swarm_agents": int(gen.swarm_agents),
+            "swarm_agents": eff_swarm_agents,
             "synthesizer_model": resolved_synth_model,
             "synthesizer_base_url": gen.synthesizer_base_url.strip(),
             "synthesizer_role": resolved_synth_role,
@@ -1170,11 +1157,13 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
     if gen.mode in ("pi", "swarm"):
         eval_timeout_s = float(max(int(eval_timeout_s), 120))
 
-    resolved_ensemble, resolved_role_models, resolved_synth_model, resolved_synth_role = (
-        _resolve_ensemble_overrides(gen)
+    resolved_swarm, resolved_roster, resolved_role_models, resolved_synth_model, resolved_synth_role = (
+        _resolve_swarm_overrides(gen)
     )
-    if gen.manage_proxy and resolved_ensemble is None:
-        raise ValueError("manage_proxy=True requires ensemble_path (wsp-ensemble/v1).")
+    if gen.manage_proxy and resolved_swarm is None:
+        raise ValueError(
+            "manage_proxy=True requires swarm_path (wsp-swarm/v1) or ensemble_path (wsp-ensemble/v1)."
+        )
 
     backend_upstream = (
         gen.base_url
@@ -1298,7 +1287,8 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 cfg_path=cfg_path,
                 probe_cfg=probe_cfg,
                 effective_eval_sandbox=effective_eval_sandbox,
-                resolved_ensemble=resolved_ensemble,
+                resolved_swarm=resolved_swarm,
+                resolved_roster=resolved_roster,
                 resolved_role_models=resolved_role_models,
                 resolved_synth_model=resolved_synth_model,
                 resolved_synth_role=resolved_synth_role,
@@ -1364,8 +1354,8 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             proxy_upstream = backend_upstream
             proxy_key = backend_key
             if gen.manage_proxy:
-                assert resolved_ensemble is not None
-                compiled_proxy_cfg = resolved_ensemble.compile_proxy_config(
+                assert resolved_swarm is not None
+                compiled_proxy_cfg = resolved_swarm.compile_proxy_config(
                     backends=[
                         BackendConfig(
                             url=backend_upstream,
@@ -1376,7 +1366,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                         )
                     ],
                     max_loras_per_backend=int(gen.proxy_max_loras),
-                    served_base_model=gen.model or resolved_ensemble.base_model.model_id,
+                    served_base_model=gen.model or resolved_swarm.resolve_single_base_model_id(),
                 )
                 managed_proxy = service_stack.enter_context(
                     ManagedCartridgeProxy(
@@ -1559,7 +1549,11 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             model_label = (
                 resolved_synth_model
                 or gen.model
-                or (resolved_ensemble.base_model.model_id if resolved_ensemble is not None else "")
+                or (
+                    resolved_swarm.resolve_single_base_model_id()
+                    if (resolved_swarm is not None and len(resolved_swarm.base_model_ids()) == 1)
+                    else ""
+                )
             )
         else:
             assert result is not None
@@ -1774,11 +1768,18 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
         summary["managed_proxy_pid"] = managed_proxy_pid
     if baseline_preflight is not None:
         summary["baseline_preflight"] = baseline_preflight
-    if resolved_ensemble is not None:
-        summary["ensemble_name"] = resolved_ensemble.name
-        summary["ensemble_sha256"] = resolved_ensemble.canonical_sha256()
-        summary["ensemble_frozen_roles"] = resolved_ensemble.frozen_roles()
-        summary["ensemble_mutable_roles"] = resolved_ensemble.mutable_roles()
+    if resolved_swarm is not None:
+        summary["swarm_name"] = resolved_swarm.name
+        summary["swarm_sha256"] = resolved_swarm.canonical_sha256()
+        summary["swarm_ensemble_count"] = len(resolved_swarm.ensembles)
+        summary["swarm_frozen_roles"] = resolved_swarm.frozen_roles()
+        summary["swarm_mutable_roles"] = resolved_swarm.mutable_roles()
+        if resolved_swarm.is_single_ensemble:
+            single_ens = resolved_swarm.single_ensemble
+            summary["ensemble_name"] = single_ens.name
+            summary["ensemble_sha256"] = single_ens.canonical_sha256()
+            summary["ensemble_frozen_roles"] = single_ens.frozen_roles()
+            summary["ensemble_mutable_roles"] = single_ens.mutable_roles()
     if spec.seed is not None:
         summary["seed"] = int(spec.seed)
     if resolved_synth_role:
