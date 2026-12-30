@@ -12,7 +12,7 @@ import json
 import logging
 import os
 import re
-import select
+import selectors
 import shutil
 import subprocess
 import tempfile
@@ -213,36 +213,49 @@ class SubstrateActorSession:
             except (AttributeError, OSError):
                 nonblocking = False
             buf = bytearray()
-            while True:
-                remaining = proxy_deadline - time.monotonic()
-                if remaining <= 0:
-                    break
+            selector: selectors.BaseSelector | None = None
+            try:
+                selector = selectors.DefaultSelector()
+                selector.register(fd, selectors.EVENT_READ)
+            except (KeyError, OSError, TypeError, ValueError):
+                if selector is not None:
+                    selector.close()
+                    selector = None
+                fd = None
+            if selector is not None:
                 try:
-                    ready, _, _ = select.select([fd], [], [], remaining)
-                except (OSError, TypeError, ValueError):
-                    fd = None
-                    break
-                if not ready:
-                    break
-                eof = False
-                while True:
-                    if time.monotonic() >= proxy_deadline:
-                        break
-                    try:
-                        chunk = os.read(fd, 4096)
-                    except BlockingIOError:
-                        break
-                    if not chunk:
-                        eof = True
-                        break
-                    buf.extend(chunk)
-                    port = _match_proxy_port(buf)
-                    if port is not None:
-                        return port
-                    if not nonblocking:
-                        break
-                if eof or time.monotonic() >= proxy_deadline:
-                    break
+                    while True:
+                        remaining = proxy_deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        try:
+                            events = selector.select(timeout=remaining)
+                        except (OSError, TypeError, ValueError):
+                            fd = None
+                            break
+                        if not events:
+                            break
+                        eof = False
+                        while True:
+                            if time.monotonic() >= proxy_deadline:
+                                break
+                            try:
+                                chunk = os.read(fd, 4096)
+                            except BlockingIOError:
+                                break
+                            if not chunk:
+                                eof = True
+                                break
+                            buf.extend(chunk)
+                            port = _match_proxy_port(buf)
+                            if port is not None:
+                                return port
+                            if not nonblocking:
+                                break
+                        if eof or time.monotonic() >= proxy_deadline:
+                            break
+                finally:
+                    selector.close()
         if fd is None:
             while time.monotonic() < proxy_deadline:
                 line = stderr.readline()

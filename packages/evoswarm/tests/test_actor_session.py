@@ -6,7 +6,7 @@ import contextlib
 import io
 import json
 import os
-import select
+import selectors
 import subprocess
 import sys
 import threading
@@ -766,13 +766,23 @@ def test_actor_session_continuous_stderr_noise_times_out_in_drain_loop(
 
     handle = _NoisyPipeHandle()
     orig_read = os.read
-    orig_select = select.select
     read_count = {"n": 0}
 
-    def _always_ready(rlist: list[Any], wlist: list[Any], xlist: list[Any], timeout: float) -> Any:
-        if rlist == [handle.stderr.fileno()]:
-            return (rlist, [], [])
-        return orig_select(rlist, wlist, xlist, timeout)
+    class _AlwaysReadySelector:
+        def __init__(self) -> None:
+            self._fd: int | None = None
+
+        def register(self, fileobj: int, events: int) -> Any:
+            del events
+            self._fd = fileobj
+            return object()
+
+        def select(self, timeout: float | None = None) -> list[tuple[Any, int]]:
+            del timeout
+            return [(object(), 1)]
+
+        def close(self) -> None:
+            return None
 
     def _endless_filler(fd: int, n: int) -> bytes:
         if not handle.stderr.closed and fd == handle.stderr.fileno():
@@ -780,7 +790,7 @@ def test_actor_session_continuous_stderr_noise_times_out_in_drain_loop(
             return b"still starting...\n"
         return orig_read(fd, n)
 
-    monkeypatch.setattr(select, "select", _always_ready)
+    monkeypatch.setattr(selectors, "DefaultSelector", _AlwaysReadySelector)
     monkeypatch.setattr(os, "read", _endless_filler)
 
     runner = FakeProcessRunner(popen_factory=lambda _cmd: handle)
@@ -805,3 +815,61 @@ def test_actor_session_continuous_stderr_noise_times_out_in_drain_loop(
         ("suspend", "actor"),
         ("delete", "actor"),
     ]
+
+
+def test_actor_session_supports_high_fd_above_fd_setsize() -> None:
+    import resource
+
+    _soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target_fd = 1050
+    if _soft <= target_fd and (hard == resource.RLIM_INFINITY or hard > target_fd):
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target_fd + 16, hard))
+        _soft = target_fd + 16
+    if _soft <= target_fd:
+        pytest.skip("RLIMIT_NOFILE too low for FD >= 1024 regression test")
+
+    r_fd, w_fd = os.pipe()
+    high_fd = target_fd
+    try:
+        os.dup2(r_fd, high_fd)
+    finally:
+        os.close(r_fd)
+    os.write(w_fd, b"Proxying 127.0.0.1:41234 -> actor\n")
+    os.close(w_fd)
+
+    class _HighFdHandle:
+        def __init__(self, fd: int) -> None:
+            self.stderr = os.fdopen(fd, "rb", buffering=0)
+            self.events: list[str] = []
+
+        def terminate(self) -> None:
+            self.events.append("terminate")
+
+        def kill(self) -> None:
+            self.events.append("kill")
+
+        def wait(self, timeout: float | None = None) -> int:
+            del timeout
+            self.events.append("wait")
+            with contextlib.suppress(OSError):
+                self.stderr.close()
+            return 0
+
+        def poll(self) -> int | None:
+            return 0 if "terminate" in self.events else None
+
+    handle = _HighFdHandle(high_fd)
+    runner = FakeProcessRunner(popen_factory=lambda _cmd: handle)
+    cfg = SubstrateActorConfig(
+        atespace="demo",
+        template="tpl",
+        ate_bin="mock-ate",
+        proxy_ready_timeout_s=2.0,
+    )
+    session = SubstrateActorSession("high-fd-act", cfg, runner=runner)
+    try:
+        port = session.start()
+        assert port == 41234
+        assert session.port == 41234
+    finally:
+        session.stop(allow_not_found=True)
