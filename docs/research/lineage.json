@@ -2029,9 +2029,9 @@
       "what_changed_plain": "Added Arm B (TTME-style evolving external memory) and full resource/complexity telemetry alongside Charter Hypotheses A and B.",
       "expected_learning": "Best verified held-out score at fixed total compute, score-vs-compute AUC, time to first valid, validity, variance, peak VRAM/RAM, adaptation overhead, and operational complexity.",
       "decision_criteria": {
-        "continue": "Among tier-eligible arms (<=24 GB / unverified <=12 GB), W* (D if D>C else C) becomes default iff gt(W*,A,0.03) AND gt(W*,B,0.05), where gt(x,y,m) requires x>y and x>=(1+m)*y.",
-        "reconsider": "If no eligible W* clears both thresholds and B is eligible with gt(B,A,0.03), adopt M*=B (TTME-style external memory) as default.",
-        "stop": "Otherwise (including A=B=C=D=0 or ineligible weight arms), retain M*=A (frozen specialists) as default."
+        "continue": "Among tier-eligible arms (<=24 GB / unverified <=12 GB), W* (best eligible in {C,D}, C on ties) becomes default iff W*!=None AND gt(W*,A,0.03) AND (B ineligible OR gt(W*,B,0.05)).",
+        "reconsider": "Otherwise, if B is eligible and gt(B,A,0.03) (including when both C and D are ineligible), adopt M*=B (TTME-style external memory) as default.",
+        "stop": "Otherwise (including A=B=C=D=0 or ineligible B/C/D), retain M*=A (frozen specialists) as default."
       },
       "results": null,
       "interpretation": null,
