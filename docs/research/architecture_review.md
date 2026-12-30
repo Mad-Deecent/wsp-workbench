@@ -16,7 +16,7 @@ Across **62,166 LOC** (`src/` **21,514**, `experiments/` + `hack/` + `tools/` **
 Re-auditing **actual runtime imports** and challenging **every proposed new abstraction** materially tightens the previous review:
 
 1. **Stop proposing wrapper abstractions around code we already have.** `ArtifactResolver`, `StateStore`, `AgentHarness`, and a "new ~200 LOC native vLLM client" are all **rejected or deferred**. `serving/backends.py` *already implements* native `/v1/load_lora_adapter` (`load_inplace=True`) and `/v1/unload_lora_adapter`; OpenEvolve's `LLMInterface` + `SandboxBackend` *already form* the harness seam; `weights/catalog.py` + optional `[hub]`/`[s3]` *already handle* artifact loading.
-2. **Respect actual runtime coupling in migration sequencing.** `[legion]` has **4 distinct coupling points** (including `pi_agent.py:262` and 4 serving/integration tests), and cluster sandbox code (`actor_session.py`, `substrate.py`) is wired into **7 `src/` modules** (not a trivial Phase 1 move — it belongs in Phase 2).
+2. **Respect actual runtime coupling in migration sequencing.** `[legion]` has **6 distinct coupling points** (including `pi_agent.py:262`, `.github/workflows/ci.yml:150,187–188`, `scripts/upstream_battery.py:325–340`, and 6 test files), and cluster sandbox code (`actor_session.py`, `substrate.py`) is wired into **7 `src/` modules** (not a trivial Phase 1 move — it belongs in Phase 2).
 3. **Delete dead weight and misplaced code cleanly, without inventing replacements.** `binary_fuse.py` (0 `src/` callers), `serving/steward.py` (0 `src/`/`experiments/`/`hack/` callers), `weights/scoring.py` (1 template-string reference in `scaffold.py`), and `[legion]` (after migrating its 4 consumer sites) can leave `src/` with zero new frameworks.
 4. **Preserve hardware independence and unrestricted operator-authorized compute.** Optional enterprise/scale integrations (`CartridgeProxyServer`, `[s3]`, opt-in stdlib OTLP/JSON, optional `[mcp]`, entry-point cluster sandboxes) remain available at zero cost to minimal workstation starts.
 
@@ -67,7 +67,7 @@ Every new abstraction suggested in the previous draft must clear the **same** ba
 ## 3. Three-Way Clarity: Delete vs. Already Provided vs. Defer
 
 ### A. Delete or Move Out of `src/` Without Replacement
-- **`[legion]` extra, `evolution/legion.py`, `examples/legion-starter`** *(after migrating the 4 coupling points listed in Section 1)* — unversioned `license=None` git pin dragging 106 deps, zero experiment callers.
+- **`[legion]` extra, `evolution/legion.py`, `examples/legion-starter`** *(after migrating the 6 coupling points listed in Section 1)* — unversioned `license=None` git pin dragging 106 deps, zero experiment callers.
 - **`evolution/evaluators/binary_fuse.py` → `experiments/`** — 0 `src/` callers; single C99 benchmark leaking into core (`CHARTER.md` Non-Goal #1).
 - **`serving/steward.py` → `experiments/`** — 0 callers in `src/`, `experiments/`, `hack/`, `examples/`, or `notebooks/` (update `.github/workflows/ci.yml:49` import check + tests); speculative until `Q4` earns promotion back to `src/`.
 - **`weights/scoring.py` → `experiments/`** *(after updating `scaffold.py:243,326` templates)* — benchmark scoring helper belonging in `experiments/` per `FR-05`.
@@ -105,7 +105,7 @@ Every new abstraction suggested in the previous draft must clear the **same** ba
 | **libEnsemble** | BSD-3-Clause; mature (DOE) | Lean; HPC (Slurm/PBS/MPI) | **Do not adopt in core.** |
 | **Inspect AI** | MIT; active | Heavy eval stack | **Do not adopt in `src/`** (borrow entry-point sandbox plugin pattern only). |
 | **PyTerrier** | MPL-1.1; academic IR | Java 11+ JDK + Maven JAR downloads | **Reject** (use stdlib SQLite FTS5 or optional MIT `bm25s`). |
-| **Legion + Harbor** | `legion` `license=None` (`0.0.1`); `harbor` Apache-2.0 | 106 direct deps (`litellm`, `e2b`, git URLs) | **Remove `[legion]`** after migrating 4 coupling points. |
+| **Legion + Harbor** | `legion` `license=None` (`0.0.1`); `harbor` Apache-2.0 | 106 direct deps (`litellm`, `e2b`, git URLs) | **Remove `[legion]`** after migrating 6 coupling points. |
 | **Pi** (`pi-coding-agent`) | MIT; TS / Node ≥22.19 | Host-driven via `BashOperations` / Docker ext | **Pilot host-driven vs. `mini-swe-agent` before replacing.** |
 | **`mini-swe-agent` + `SWE-ReX`** | MIT; pure Python | Zero Node; local/Docker/remote | **Pilot alongside host-driven Pi** implementing existing `LLMInterface`. |
 | **OpenHands SDK** | MIT core / commercial enterprise | Action Execution Server image in container | **Do not adopt** (heavier than Pi / `mini-swe-agent`). |
@@ -124,7 +124,7 @@ Every new abstraction suggested in the previous draft must clear the **same** ba
 | **Live Steward** (`serving/steward.py`) | 1,510 | Research Infra | **Quarantine to `experiments/`** | 0 callers in `src/`/`experiments/`/`hack/`. Re-promote only if `Q4` earns it over simpler alternatives. | Low | Removes `[drift]` pressure from core | 0.5–1d |
 | **Weight Scoring** (`weights/scoring.py`) | 586 | Research Infra | **Move to `experiments/`** | Migrate `scaffold.py:243,326` templates first (`FR-05`). | Low | None | 0.5d |
 | **Ensemble & Swarm Specs** (`serving/{ensemble,swarm,cartridge_id}.py`) | 956 | Core / Duplication | **Consolidate** | Unify behind canonical `SwarmSpec` (`ADR-0006`) with thin `wsp-ensemble/v1` compatibility loader. | Low–Medium | None | 1–2d |
-| **Legion Bridge** (`evolution/legion.py`, `examples/legion-starter`) | 407 | Debt / Unused | **Remove (consumer-first)** | Migrate all 6 coupling points first (`pi_agent.py:262`, `cli.py:953,1048`, `mcp.py:24–30`, `.github/workflows/ci.yml:150,187–188`, `scripts/upstream_battery.py:325–340`, and 5 test files incl. `test_cli_and_mcp.py:21–22,74`). | Low (if consumer-first) | **Removes `[legion]` (106+ deps, `license=None`)** | 1–2d |
+| **Legion Bridge** (`evolution/legion.py`, `examples/legion-starter`) | 407 | Debt / Unused | **Remove (consumer-first)** | Migrate all 6 coupling points first (`pi_agent.py:262`, `cli.py:953,1048`, `mcp.py:24–30`, `.github/workflows/ci.yml:150,187–188`, `scripts/upstream_battery.py:325–340`, and 6 test files incl. `test_cli_and_mcp.py:21–22,74`). | Low (if consumer-first) | **Removes `[legion]` (106+ deps, `license=None`)** | 1–2d |
 | **MCP Server** (`evolution/mcp.py`) | 422 | Optional Infra | **Decouple & Keep Optional** | Strip Legion imports in Phase 1; keep optional `[mcp]` adapter for IDE/enterprise integration. | Low | Decouples `[mcp]` from `[legion]` | 1d |
 | **Agent Generators** (`evolution/generators/{pi_agent,swarm,vllm_openai}.py`) | 1,311 | Core | **Keep Seam; Pilot Host-Driven** | Keep `vllm_openai.py`. Inline 2 JS helper strings from `legion` in `pi_agent.py:262`. Pilot host-driven Pi vs. `mini-swe-agent`/`SWE-ReX` directly via OpenEvolve's `LLMInterface` in `experiments/`. | Medium | Potential removal of in-container Node 22 | Pilot + 2–4d |
 | **Message Board** (`evolution/board.py`) | 294 | Core / Optional Infra | **Keep Interface** | Actively imported by 5 `src/` modules. Decouple `msgboard` from `[legion]` (standalone optional extra or in-place local SQLite backing). **No** new `StateStore`. | Low | Separates `msgboard` from `[legion]` | 0.5–1d |
@@ -233,7 +233,7 @@ flowchart TD
    - Quarantine `serving/steward.py` → `experiments/` (update `.github/workflows/ci.yml:49` import check + tests; keep `admin_client.py` while `proxy.py` & `py_campaign_runner.py` use it).
    - Update `evolution/scaffold.py:243,326` templates off `weights.scoring`, then move `weights/scoring.py` → `experiments/`.
    - Migrate **all 6 `[legion]` coupling points BEFORE removing `[legion]`**:
-     1. Move `recommend_evolve_config` out of `evolution/legion.py` and update **`.github/workflows/ci.yml:150,187–188`**.
+     1. Move `recommend_evolve_config` out of `evolution/legion.py` and retire/replace `recommend_legion_spec` in **`.github/workflows/ci.yml:150,187–188`**.
      2. Inline the two ~15-line JS extension strings in `evolution/generators/pi_agent.py:262`.
      3. Decouple `evolution/mcp.py:24–30` and `cli.py:953,1048`.
      4. Update **`scripts/upstream_battery.py:325–340`** so it no longer silently swallows a missing `validate_legion_spec` and falsely reports success.
