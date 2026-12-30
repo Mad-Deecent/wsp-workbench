@@ -87,16 +87,30 @@ def verify_scorecard_binding(
         failures.append(
             f"base_model_id mismatch: scorecard={sc_base_id!r} vs {target_label}={base_model.model_id!r}"
         )
-    target_fam = base_model.resolved_arch_family
-    if sc_arch_fam and target_fam is not None and sc_arch_fam.lower() != target_fam.lower():
-        failures.append(
-            f"arch_family mismatch: scorecard={sc_arch_fam!r} vs {target_label}={target_fam!r}"
-        )
-    target_mt = base_model.resolved_model_type
-    if sc_model_type and target_mt is not None and sc_model_type.lower() != target_mt.lower():
-        failures.append(
-            f"model_type mismatch: scorecard={sc_model_type!r} vs {target_label}={target_mt!r}"
-        )
+    sc_decl: DeclaredArch | None = None
+    if sc_arch_fam or sc_model_type:
+        try:
+            sc_decl = resolve_declared_arch(
+                arch_family=sc_arch_fam or None,
+                model_type=sc_model_type or None,
+            )
+        except ValueError as exc:
+            failures.append(f"invalid scorecard architecture metadata: {exc}")
+
+    target_decl = base_model.resolved_arch
+    if sc_decl is not None and target_decl is not None:
+        if sc_decl.arch_family.lower() != target_decl.arch_family.lower():
+            failures.append(
+                f"arch_family mismatch: scorecard={sc_decl.arch_family!r} vs {target_label}={target_decl.arch_family!r}"
+            )
+        if (
+            sc_decl.model_type is not None
+            and target_decl.model_type is not None
+            and sc_decl.model_type.lower() != target_decl.model_type.lower()
+        ):
+            failures.append(
+                f"model_type mismatch: scorecard={sc_decl.model_type!r} vs {target_label}={target_decl.model_type!r}"
+            )
     return failures
 
 

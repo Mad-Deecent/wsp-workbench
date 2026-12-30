@@ -746,7 +746,7 @@ def compile_delta(
             manifests[d.name] = manifest
             if base_sha is None:
                 base_sha = (manifest.get("config_check") or {}).get("base_config_sha256")
-            if arch.family == "generic_decoder" and manifest.get("arch_family"):
+            if declared is None and arch.family == "generic_decoder" and manifest.get("arch_family"):
                 arch = resolve_arch(manifest["arch_family"])
             sf_path = bdir / "svd_basis.safetensors"
             if not sf_path.exists():

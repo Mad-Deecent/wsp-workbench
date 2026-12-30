@@ -735,6 +735,44 @@ class TestCoreAndExporters(unittest.TestCase):
             delta_q3 = compile_delta(recipe_q3, {"d1": basis_dir}, device="cpu")
             self.assertEqual(delta_q3.arch.family, "qwen2")
 
+            # Explicit generic_decoder declaration stays authoritative over manifest arch_family.
+            (basis_dir / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "2.0",
+                        "arch_family": "qwen2",
+                        "config_check": {"base_config_sha256": "deadbeef"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            recipe_explicit_generic = RecipeSpec(
+                slug="unit/explicit-generic",
+                title="Explicit generic_decoder",
+                description="Explicit generic_decoder must not be overwritten by donor manifest.",
+                base_model=BaseModelSpec(
+                    model_id="org/generic-base",
+                    arch_family="generic_decoder",
+                    num_layers=1,
+                ),
+                max_rank=2,
+                donors=[DonorSpec(name="d1", model_id="org/generic-donor", band_weights={"0:2": 1.0})],
+            )
+            delta_generic = compile_delta(recipe_explicit_generic, {"d1": basis_dir}, device="cpu")
+            self.assertEqual(delta_generic.arch.family, "generic_decoder")
+
+            # Omitted arch metadata still infers from donor manifest arch_family.
+            recipe_undeclared = RecipeSpec(
+                slug="unit/undeclared-arch",
+                title="Undeclared arch",
+                description="Omitted arch fields should still infer from donor manifest.",
+                base_model=BaseModelSpec(model_id="org/undeclared-base", num_layers=1),
+                max_rank=2,
+                donors=[DonorSpec(name="d1", model_id="org/undeclared-donor", band_weights={"0:2": 1.0})],
+            )
+            delta_inferred = compile_delta(recipe_undeclared, {"d1": basis_dir}, device="cpu")
+            self.assertEqual(delta_inferred.arch.family, "qwen2")
+
 
 if __name__ == "__main__":
     unittest.main()

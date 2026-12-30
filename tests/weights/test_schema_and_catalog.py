@@ -339,6 +339,33 @@ class TestSchemaAndCatalog(unittest.TestCase):
             any("model_type mismatch" in f for f in sc_wrong_mt.verify_scorecard_gates(recipe))
         )
 
+        # Model-type-only Scorecard metadata resolves its implied family against family-only Recipes.
+        qwen2_recipe = RecipeSpec(
+            slug="unit/family-only",
+            title="Family Only",
+            description="Ensure model_type-only scorecard metadata checks implied arch family.",
+            base_model=BaseModelSpec(model_id="org/base", arch="qwen2", num_layers=2),
+            max_rank=4,
+            donors=[DonorSpec(name="d1", model_id="org/d1", band_weights={"0:4": 1.0})],
+        )
+        sc_fam_only = base_sc.model_copy(
+            update={"recipe_slug": qwen2_recipe.slug, "recipe_sha256": qwen2_recipe.canonical_sha256()}
+        )
+        # Legacy Scorecard with no architecture metadata stays accepted when require_metadata=False.
+        self.assertEqual(sc_fam_only.verify_scorecard_gates(qwen2_recipe), [])
+        # Compatible model_type-only metadata (qwen3 belongs to qwen2 family) passes.
+        self.assertEqual(
+            sc_fam_only.model_copy(update={"model_type": "qwen3"}).verify_scorecard_gates(qwen2_recipe),
+            [],
+        )
+        # Incompatible model_type-only metadata (phi3 belongs to phi3 family != qwen2) fails.
+        self.assertTrue(
+            any(
+                "arch_family mismatch" in f
+                for f in sc_fam_only.model_copy(update={"model_type": "phi3"}).verify_scorecard_gates(qwen2_recipe)
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
