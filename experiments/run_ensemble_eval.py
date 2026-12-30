@@ -105,13 +105,10 @@ def expected_cartridge_names(
             if p.is_dir():
                 exact[route] = derive_cartridge_identity(route, p).lora_name
         elif spec.recipe:
-            try:
-                from wsp_workbench.weights.catalog import resolve_recipe_ref
+            from wsp_workbench.weights.catalog import resolve_recipe_ref
 
-                digest = resolve_recipe_ref(spec.recipe).recipe.canonical_sha256()
-                exact[route] = format_lora_name(route, digest)
-            except Exception:  # noqa: BLE001 - fall back to strict full-match regex
-                pass
+            digest = resolve_recipe_ref(spec.recipe).recipe.canonical_sha256()
+            exact[route] = format_lora_name(route, digest)
     return exact, prefixes
 
 

@@ -688,10 +688,21 @@ def test_verify_trace_model_ids_fails_closed(
             ),
         },
     )
+    # Bundled recipe route resolves to exact canonical recipe hash AND fails closed on resolver errors
+    from wsp_workbench.serving.cartridge_id import format_lora_name
+    from wsp_workbench.weights.catalog import resolve_recipe_ref
+
+    expected_recipe_digest = resolve_recipe_ref("qwen3-8b/gguk2on-math-r16").recipe.canonical_sha256()
     r_exact, _ = ree.expected_cartridge_names(recipe_ens, remote_hf_passthrough=False)
-    assert "role/coding" in r_exact
-    assert r_exact["role/coding"].startswith("role-coding-")
-    assert len(r_exact["role/coding"]) == len("role-coding-") + 8
+    assert r_exact == {"role/coding": format_lora_name("role/coding", expected_recipe_digest)}
+
+    def _boom_resolver(ref: str, **kw: Any) -> Any:
+        del ref, kw
+        raise OSError("catalog unreadable")
+
+    monkeypatch.setattr("wsp_workbench.weights.catalog.resolve_recipe_ref", _boom_resolver)
+    with pytest.raises(OSError, match="catalog unreadable"):
+        ree.expected_cartridge_names(recipe_ens, remote_hf_passthrough=False)
 
     # Stale prepopulated traces on matching-manifest resume MUST NOT satisfy zero fresh requests
     out_dir = tmp_path / "stale_resume"
