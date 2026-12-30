@@ -595,6 +595,104 @@ def test_verify_trace_model_ids_fails_closed(
     )
     assert bad_ens["passed"] is False
 
+    # Equal-count cross-proxy route mismatch (auth=role/coding vs cp=role/orch) MUST fail closed
+    cp_path.write_text(
+        json.dumps(
+            {
+                "name": "wsp.chat.completions",
+                "gen_ai.request.model": "role/orch",
+                "wsp.cartridge": orch_lora,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    cross_mismatch = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/coding", "role/orch"},
+        expected_exact_cartridges=exact,
+        expected_cartridge_prefixes=prefixes,
+        manage_proxy=True,
+        proxy_requests=1,
+        run_id="r2",
+    )
+    assert cross_mismatch["passed"] is False
+    assert any("Cross-proxy route mismatch" in f for f in cross_mismatch["failures"])
+
+    # Fallback regex MUST reject extra slug segments like role-coding-extra-12345678
+    cp_path.write_text(
+        json.dumps(
+            {
+                "name": "wsp.chat.completions",
+                "gen_ai.request.model": "role/coding",
+                "wsp.cartridge": "role-coding-extra-12345678",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    extra_slug = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/coding", "role/orch"},
+        expected_exact_cartridges={},
+        expected_cartridge_prefixes=prefixes,
+        manage_proxy=True,
+        proxy_requests=1,
+        run_id="r2",
+    )
+    assert extra_slug["passed"] is False
+    assert any("unexpected cartridge identity" in f for f in extra_slug["failures"])
+
+    # Multiple distinct cartridges under one static route MUST fail closed
+    ev2_path = tmp_path / "events2.jsonl"
+    ev2_path.write_text(
+        (json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding", "wsp.run_id": "r2"}) + "\n") * 2,
+        encoding="utf-8",
+    )
+    cp_path.write_text(
+        json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": "role-coding-11111111"})
+        + "\n"
+        + json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": "role-coding-22222222"})
+        + "\n",
+        encoding="utf-8",
+    )
+    multi_cart = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev2_path,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/coding", "role/orch"},
+        expected_exact_cartridges={},
+        expected_cartridge_prefixes=prefixes,
+        manage_proxy=True,
+        proxy_requests=2,
+        run_id="r2",
+    )
+    assert multi_cart["passed"] is False
+    assert any("multiple distinct cartridges" in f for f in multi_cart["failures"])
+
+    # Bundled recipe route resolves to exact deterministic lora_name
+    recipe_ens = EnsembleSpec(
+        name="recipe-squad",
+        base_model=BaseModelSpec(model_id="Qwen/Qwen3-8B", arch="qwen3", num_layers=36),
+        roles={
+            "coding": EnsembleRoleSpec(
+                adapter_id="qwen3-8b/gguk2on-math-r16",
+                summary="c",
+                use_for=["code"],
+                avoid_for=["chat"],
+                budget_share=1.0,
+            ),
+        },
+    )
+    r_exact, _ = ree.expected_cartridge_names(recipe_ens, remote_hf_passthrough=False)
+    assert "role/coding" in r_exact
+    assert r_exact["role/coding"].startswith("role-coding-")
+    assert len(r_exact["role/coding"]) == len("role-coding-") + 8
+
     # Stale prepopulated traces on matching-manifest resume MUST NOT satisfy zero fresh requests
     out_dir = tmp_path / "stale_resume"
     ens_path = tmp_path / "ens.yaml"

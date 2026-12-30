@@ -19,6 +19,7 @@ import os
 import re
 import sys
 import uuid
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -73,9 +74,6 @@ def verify_parity_fixtures(
     return out
 
 
-_LORA_HEX_SUFFIX_RE = re.compile(r"-[0-9a-f]{8}$")
-
-
 def expected_cartridge_names(
     ens: Any,
     *,
@@ -106,6 +104,14 @@ def expected_cartridge_names(
             p = Path(spec.path)
             if p.is_dir():
                 exact[route] = derive_cartridge_identity(route, p).lora_name
+        elif spec.recipe:
+            try:
+                from wsp_workbench.weights.catalog import resolve_recipe_ref
+
+                digest = resolve_recipe_ref(spec.recipe).recipe.canonical_sha256()
+                exact[route] = format_lora_name(route, digest)
+            except Exception:  # noqa: BLE001 - fall back to strict full-match regex
+                pass
     return exact, prefixes
 
 
@@ -214,16 +220,24 @@ def verify_trace_model_ids(
                             f"instead of expected {exact_map[route]!r}."
                         )
                 elif route in prefix_map:
-                    if not (cart.startswith(prefix_map[route]) and _LORA_HEX_SUFFIX_RE.search(cart)):
+                    expected_re = re.compile(rf"^{re.escape(prefix_map[route])}[0-9a-f]{{8}}$")
+                    if not expected_re.fullmatch(cart):
                         failures.append(
                             f"Ensemble route {route!r} served unexpected cartridge identity {cart!r} "
-                            f"(expected prefix {prefix_map[route]!r} + 8-hex digest)."
+                            f"(expected exact {prefix_map[route]}<8-hex>)."
                         )
-            # Reject identical cartridge served across two distinct routes (swapped/collapsed adapter).
+            # Reject identical cartridge served across two distinct routes (swapped/collapsed adapter)
+            # AND reject multiple distinct cartridges served under one static route.
             carts_by_route: dict[str, set[str]] = {}
             for route, cart in cp_pairs:
                 if route in allowed and cart and cart != "base":
                     carts_by_route.setdefault(route, set()).add(cart)
+            for route in sorted(carts_by_route):
+                if len(carts_by_route[route]) > 1:
+                    failures.append(
+                        f"Static Ensemble route {route!r} served multiple distinct cartridges: "
+                        f"{sorted(carts_by_route[route])}."
+                    )
             seen_cart_owner: dict[str, str] = {}
             for route in sorted(carts_by_route):
                 for cart in sorted(carts_by_route[route]):
@@ -241,6 +255,11 @@ def verify_trace_model_ids(
                 failures.append(
                     f"Ensemble arm CartridgeProxy count mismatch: cartridge_spans={len(cp_pairs)} "
                     f"vs proxy_stats.requests={int(proxy_requests)}."
+                )
+            if Counter(auth_models) != Counter(cp_models):
+                failures.append(
+                    f"Cross-proxy route mismatch: auth_proxy={dict(Counter(auth_models))} "
+                    f"vs cartridge_proxy={dict(Counter(cp_models))}."
                 )
         if require and not auth_models:
             failures.append(
