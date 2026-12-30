@@ -81,6 +81,8 @@ class HostLLMProxy:
             self._owns_telemetry = self._telemetry is not None
 
         self._lock = threading.Lock()
+        self._in_flight_cond = threading.Condition(self._lock)
+        self._in_flight = 0
         self._requests = 0
         self._prompt_tokens = 0
         self._completion_tokens = 0
@@ -199,6 +201,17 @@ class HostLLMProxy:
                 self.wfile.write(raw)
 
             def _forward(self, method: str) -> None:
+                with proxy._in_flight_cond:
+                    proxy._in_flight += 1
+                try:
+                    self._forward_inner(method)
+                finally:
+                    with proxy._in_flight_cond:
+                        proxy._in_flight -= 1
+                        if proxy._in_flight == 0:
+                            proxy._in_flight_cond.notify_all()
+
+            def _forward_inner(self, method: str) -> None:
                 start_ns = time.time_ns()
                 t0 = time.monotonic()
                 incoming_tp = self.headers.get("traceparent")
@@ -496,5 +509,12 @@ class HostLLMProxy:
         if self._thread is not None:
             self._thread.join(timeout=5)
             self._thread = None
+        deadline = time.monotonic() + 5.0
+        with self._in_flight_cond:
+            while self._in_flight > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self._in_flight_cond.wait(timeout=remaining)
         if self._owns_telemetry and self._telemetry is not None:
             self._telemetry.close()

@@ -901,3 +901,82 @@ def test_host_llm_proxy_records_last_non_empty_sse_finish_reason(
         upstream.shutdown()
         upstream.server_close()
         t.join(timeout=5)
+
+
+def test_host_llm_proxy_stop_drains_in_flight_emit_span_before_closing_telemetry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`HostLLMProxy.__exit__` must wait for handlers still in `_emit_span` before closing telemetry."""
+    events_path = tmp_path / "events.jsonl"
+    entered_emit = threading.Event()
+    release_emit = threading.Event()
+
+    class _FastStub(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            _ = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            body = json.dumps(
+                {
+                    "choices": [{"message": {"content": "ok"}, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _FastStub)
+    u_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+    u_thread.start()
+    try:
+        proxy = HostLLMProxy(
+            upstream_base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+            events_jsonl=events_path,
+            run_id="drain-test",
+        )
+        orig_emit = proxy._emit_span
+
+        def _gated_emit(*args: object, **kwargs: object) -> None:
+            entered_emit.set()
+            assert release_emit.wait(timeout=5.0), "test gate was never released"
+            orig_emit(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(proxy, "_emit_span", _gated_emit)
+        proxy.__enter__()
+        resp = httpx.post(
+            f"{proxy.url}/chat/completions",
+            json={"model": "stub", "messages": [{"role": "user", "content": "hi"}]},
+            timeout=10,
+        )
+        assert resp.status_code == 200
+        assert entered_emit.wait(timeout=5.0), "handler never reached _emit_span"
+
+        exit_done = threading.Event()
+
+        def _exit_proxy() -> None:
+            try:
+                proxy.__exit__(None, None, None)
+            finally:
+                exit_done.set()
+
+        closer = threading.Thread(target=_exit_proxy, daemon=True)
+        closer.start()
+        # While `_emit_span` is still gated, `__exit__` must NOT have returned.
+        assert not exit_done.wait(timeout=0.15)
+        release_emit.set()
+        assert exit_done.wait(timeout=5.0)
+        closer.join(timeout=5.0)
+
+        lines = [ln for ln in events_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        reqs = [json.loads(ln) for ln in lines if json.loads(ln).get("name") == "wsp.auth_proxy.request"]
+        assert len(reqs) == 1
+        assert reqs[0]["finish_reason"] == "length"
+    finally:
+        release_emit.set()
+        upstream.shutdown()
+        upstream.server_close()
+        u_thread.join(timeout=5)
