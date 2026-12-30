@@ -7,11 +7,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from openevolve.config import Config as OpenEvolveConfig
 
 from wsp_workbench.evolution.runner import (
     GeneratorSpec,
     RunSpec,
+    _resolve_session_config_inputs,
     build_openevolve_config,
+    run_evolve,
+)
+from wsp_workbench.evolution.session import (
+    RunSession,
+    SessionDriftError,
+    git_provenance,
 )
 from wsp_workbench.serving.ensemble import (
     EnsembleRoleSpec,
@@ -198,3 +206,140 @@ def test_run_ensemble_eval_swarm_and_ensemble_equivalence(
     assert res_dual["manifest"]["config"]["arm_kind"] == "swarm"
     assert res_dual["manifest"]["config"]["swarm_sha256"] == dual.canonical_sha256()
     assert res_dual["manifest"]["config"]["swarm_agents"] == 4
+
+
+def test_run_session_config_sha256_detects_swarm_spec_drift_on_resume(tmp_path: Path) -> None:
+    ens_a = _make_ensemble("alpha")
+    ens_b = _make_ensemble("beta")
+    ens_path = tmp_path / "ens.yaml"
+    swarm_v1_path = tmp_path / "swarm_v1.yaml"
+    swarm_renamed_path = tmp_path / "swarm_renamed.yaml"
+    swarm_dual_path = tmp_path / "swarm_dual.yaml"
+    save_ensemble(ens_a, ens_path)
+    sw_v1 = SwarmSpec.from_ensemble(ens_a)
+    sw_renamed = SwarmSpec.from_ensemble(ens_a, name="alpha-renamed")
+    sw_dual = SwarmSpec(name="dual", ensembles=[ens_a, ens_b])
+    save_swarm(sw_v1, swarm_v1_path)
+    save_swarm(sw_renamed, swarm_renamed_path)
+    save_swarm(sw_dual, swarm_dual_path)
+
+    prog = tmp_path / "sol.py"
+    prog.write_text("def solve(): return 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+    probe_cfg = OpenEvolveConfig()
+
+    def _sha_for(swarm: SwarmSpec, *, swarm_p: Path | None = None, ens_p: Path | None = None) -> tuple[str, dict[str, Any]]:
+        spec = RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            generator=GeneratorSpec(
+                mode="swarm",
+                base_url="http://127.0.0.1:8000/v1",
+                swarm_path=swarm_p,
+                ensemble_path=ens_p,
+            ),
+        )
+        return _resolve_session_config_inputs(
+            spec=spec,
+            prog_path=prog,
+            eval_path=ev,
+            cfg_path=None,
+            probe_cfg=probe_cfg,
+            effective_eval_sandbox="none",
+            resolved_swarm=swarm,
+            resolved_roster=None,
+            resolved_role_models=swarm.role_route_map(),
+            resolved_synth_model="",
+            resolved_synth_role="",
+            backend_upstream="http://127.0.0.1:8000/v1",
+        )
+
+    sha_ens, inputs_ens = _sha_for(sw_v1, ens_p=ens_path)
+    sha_v1, inputs_v1 = _sha_for(sw_v1, swarm_p=swarm_v1_path)
+    sha_renamed, _ = _sha_for(sw_renamed, swarm_p=swarm_renamed_path)
+    sha_dual, _ = _sha_for(sw_dual, swarm_p=swarm_dual_path)
+
+    # Wrapping the same EnsembleSpec produces identical config_sha256 regardless of --ensemble vs --swarm.
+    assert sha_ens == sha_v1
+    assert inputs_v1["swarm_sha256"] == sw_v1.canonical_sha256()
+    assert inputs_v1["ensemble_sha256"] == ens_a.canonical_sha256()
+    assert inputs_ens["swarm_sha256"] == sw_v1.canonical_sha256()
+
+    # Renaming the Swarm or adding a second Ensemble must alter config_sha256.
+    assert sha_renamed != sha_v1
+    assert sha_dual != sha_v1
+
+    # Full fail-closed resume check through run_evolve: changing swarm_path content raises SessionDriftError.
+    session_dir = tmp_path / "session"
+    cur_git = git_provenance(Path.cwd())
+    ckpt_rel = "checkpoints/checkpoint_1"
+    prog_dir = session_dir / ckpt_rel / "programs"
+    prog_dir.mkdir(parents=True, exist_ok=True)
+    (session_dir / ckpt_rel / "metadata.json").write_text(
+        '{"last_iteration": 1, "token_usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}}\n',
+        encoding="utf-8",
+    )
+    (prog_dir / "p1.json").write_text('{"id": "p1", "code": "x = 1\\n"}\n', encoding="utf-8")
+    spec_v1 = RunSpec(
+        initial_program=prog,
+        evaluator=ev,
+        out_dir=tmp_path / "out",
+        generator=GeneratorSpec(
+            mode="swarm",
+            base_url="http://127.0.0.1:8000/v1",
+            swarm_path=swarm_v1_path,
+        ),
+    )
+    sha_live, inputs_live = _resolve_session_config_inputs(
+        spec=spec_v1,
+        prog_path=prog.resolve(),
+        eval_path=ev.resolve(),
+        cfg_path=None,
+        probe_cfg=probe_cfg,
+        effective_eval_sandbox="none",
+        resolved_swarm=sw_v1,
+        resolved_roster=None,
+        resolved_role_models=sw_v1.role_route_map(),
+        resolved_synth_model="",
+        resolved_synth_role="",
+        backend_upstream="http://127.0.0.1:8000/v1",
+    )
+    sess = RunSession.create(
+        session_dir,
+        config_sha256=sha_live,
+        git_sha=cur_git.git_sha,
+        dirty=cur_git.dirty,
+        resolved_inputs=inputs_live,
+    )
+    seg_trace = sess.allocate_segment_trace("seg-1")
+    seg_trace.events_jsonl.write_text("", encoding="utf-8")
+    sess.commit_segment(
+        run_id="seg-1",
+        trace=seg_trace,
+        iterations_delta=1,
+        checkpoint_path=ckpt_rel,
+        token_source="proxy",
+        usage_delta={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        raw_openevolve_totals={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+        started_at="2026-12-30T00:00:00Z",
+        finished_at="2026-12-30T00:01:00Z",
+        status="completed",
+        proxy_complete=True,
+    )
+
+    with pytest.raises(SessionDriftError):
+        run_evolve(
+            RunSpec(
+                initial_program=prog,
+                evaluator=ev,
+                out_dir=tmp_path / "out_resume",
+                resume_from=session_dir,
+                strict_resume=False,
+                generator=GeneratorSpec(
+                    mode="swarm",
+                    base_url="http://127.0.0.1:8000/v1",
+                    swarm_path=swarm_dual_path,
+                ),
+            )
+        )
