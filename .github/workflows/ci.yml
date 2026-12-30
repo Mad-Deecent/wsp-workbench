@@ -58,11 +58,12 @@ jobs:
           uv venv --clear .venv-min-typer
           WHEEL=$(ls dist/wsp_workbench-*.whl)
           uv pip install --python .venv-min-typer/bin/python "${WHEEL}" "typer==0.19.0"
+          VENV_MIN="$(pwd)/.venv-min-typer"
           (
             cd /tmp
-            "$(pwd)/.venv-min-typer/bin/wsp" --help > /dev/null
-            "$(pwd)/.venv-min-typer/bin/wsp" scaffold --help > /dev/null
-            "$(pwd)/.venv-min-typer/bin/wsp" weights --help > /dev/null
+            "$VENV_MIN/bin/wsp" --help > /dev/null
+            "$VENV_MIN/bin/wsp" scaffold --help > /dev/null
+            "$VENV_MIN/bin/wsp" weights --help > /dev/null
           )
       - name: Run core boundary and core unit tests
         run: |
