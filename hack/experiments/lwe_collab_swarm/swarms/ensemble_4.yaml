@@ -1,0 +1,69 @@
+schema_version: wsp-swarm/v1
+name: lwe-ensemble-4
+description: Prompt-only 4-agent single Ensemble collaborating over #coord, shared witness ledger, and snippet store.
+ensembles:
+  - schema_version: wsp-ensemble/v1
+    name: core-squad
+    description: Complementary analyst, builder, solver, and verifier squad tackling all 200 LWE instances.
+    base_model:
+      model_id: placeholder/set-at-runtime
+      revision: main
+    roles:
+      analyst:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Profile catalog.jsonl structures, group instances by difficulty and attackability (small n, sparse matrices, small secrets, low error), and post concrete prioritized worklists on #coord.
+        use_for:
+          - mapping exact (n, m, q, row_weight, secret_kind, error_bound) distributions
+          - diagnosing why a solver succeeds or fails on a family
+          - solving quick low-n instances directly when testing hypotheses
+        avoid_for:
+          - duplicating instances already claimed or solved in the ledger
+          - writing vague commentary without concrete instance IDs or parameters
+        delegates_to:
+          - builder
+          - solver
+        budget_share: 0.25
+      builder:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Implement fast, general, reusable Python/NumPy/SciPy solvers (linear algebra mod q, peeling, meet-in-the-middle, LLL, BABAI, scipy.optimize.milp, randomized search) and publish them via lwe-ledger share.
+        use_for:
+          - writing clean CLI solvers accepting instance IDs or ranges
+          - publishing verified scripts via lwe-ledger share and announcing usage on #coord
+          - iterating on solvers when verifier reports failures or timeouts
+        avoid_for:
+          - hoarding working code locally without sharing it
+          - hardcoding one instance instead of parameterizing by family
+        delegates_to:
+          - solver
+        fallback_to: analyst
+        budget_share: 0.25
+      solver:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Fetch shared solvers from lwe-ledger, claim disjoint unsolved instance batches, run sweeps, verify locally, and submit every valid witness immediately via lwe-ledger submit.
+        use_for:
+          - running batch sweeps with shared snippets on claimed instances
+          - tuning parameters/restarts per instance and submitting valid witnesses fast
+          - reporting solved counts and hard blockers on #coord
+        avoid_for:
+          - rebuilding tools from scratch when a shared snippet already exists
+          - hammering instances already claimed by teammates
+        fallback_to: builder
+        budget_share: 0.25
+      verifier:
+        adapter_id: base
+        adapter_kind: recipe
+        summary: Track live ledger progress, audit failed/rejected submissions, diagnose bugs or missing attack classes, run edge-case checks on shared snippets, and keep the team sweeping unsolved high-yield families.
+        use_for:
+          - monitoring lwe-ledger status and per-family coverage
+          - reproducing and fixing edge cases in shared solver snippets
+          - directly solving leftover instances once verified scripts are ready
+        avoid_for:
+          - passively waiting without checking status or solving leftovers
+          - posting noisy status repeats with no new finding
+        delegates_to:
+          - builder
+          - solver
+        budget_share: 0.25

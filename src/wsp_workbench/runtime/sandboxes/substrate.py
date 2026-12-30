@@ -212,6 +212,7 @@ class SubstrateSandbox:
         board_port: int = 0,
         proxy_advertise_host: str = "",
         proxy_port: int = 0,
+        extra_http_endpoints: tuple[tuple[str, int], ...] = (),
         ate_bin: str | None = None,
         context: str | None = None,
         process_runner: ProcessRunner | None = None,
@@ -227,6 +228,15 @@ class SubstrateSandbox:
         self.board_port = int(board_port or 0)
         self.proxy_advertise_host = proxy_advertise_host.strip().lower().rstrip(".")
         self.proxy_port = int(proxy_port or 0)
+        normalized_extra: list[tuple[str, int]] = []
+        for raw_host, raw_port in extra_http_endpoints:
+            host = raw_host.strip().lower().rstrip(".") if isinstance(raw_host, str) else ""
+            if not host:
+                raise ValueError(f"Invalid extra_http_endpoints host: {raw_host!r}")
+            if isinstance(raw_port, bool) or not isinstance(raw_port, int) or not (1 <= raw_port <= 65535):
+                raise ValueError(f"Invalid extra_http_endpoints port: {raw_port!r} (expected 1..65535)")
+            normalized_extra.append((host, raw_port))
+        self.extra_http_endpoints: tuple[tuple[str, int], ...] = tuple(normalized_extra)
         self.supports_host_loopback = bool(self.board_advertise_host)
         self._ate_bin = ate_bin or _default_ate_bin()
         self._context = (
@@ -265,6 +275,9 @@ class SubstrateSandbox:
             extra.append((self.board_advertise_host, self.board_port))
         if self.proxy_advertise_host and self.proxy_port > 0:
             pair = (self.proxy_advertise_host, self.proxy_port)
+            if pair not in extra:
+                extra.append(pair)
+        for pair in self.extra_http_endpoints:
             if pair not in extra:
                 extra.append(pair)
         policy = build_router_egress_policy(
