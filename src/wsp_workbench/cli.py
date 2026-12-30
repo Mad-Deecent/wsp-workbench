@@ -692,6 +692,10 @@ def evolve_cmd(
         bool | None, typer.Option("--enable-thinking/--no-thinking")
     ] = None,
     iterations: Annotated[int | None, typer.Option()] = None,
+    seed: Annotated[
+        int | None,
+        typer.Option("--seed", help="Optional deterministic random seed forwarded to OpenEvolve."),
+    ] = None,
     parallel_evaluations: Annotated[int | None, typer.Option("--parallel")] = None,
     pi_max_turns: Annotated[int, typer.Option()] = 8,
     pi_slot_timeout: Annotated[float, typer.Option()] = 150.0,
@@ -821,6 +825,7 @@ def evolve_cmd(
             evaluator=evaluator,
             config_path=config,
             iterations=iterations,
+            seed=seed,
             parallel_evaluations=parallel_evaluations,
             out_dir=out_dir,
             sandbox=SandboxSpec(

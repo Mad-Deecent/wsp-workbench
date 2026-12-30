@@ -137,6 +137,8 @@ jobs:
           uv build --wheel --out-dir dist
           WHEEL=$(ls dist/wsp_workbench-*.whl)
           uv pip install "${WHEEL}[compile,peft,drift,evolve,dev]"
+      - name: Verify uv.lock is up to date
+        run: uv lock --check
       - name: Lint with ruff
         run: .venv/bin/ruff check --select E,F,I --ignore E501 src tests experiments
       - name: Run integration and offline experiment tests

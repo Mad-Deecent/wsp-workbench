@@ -1878,6 +1878,8 @@ class CartridgeProxyServer:
                         return
 
                     requested_model = str(parsed.get("model") or proxy.config.base_model)
+                    if not role and requested_model.startswith("role/"):
+                        role = requested_model.removeprefix("role/").strip()[:64]
                     is_lora_route = requested_model != proxy.config.base_model
                     for attempt in range(2):
                         resolved: ResolvedCartridge | None = None

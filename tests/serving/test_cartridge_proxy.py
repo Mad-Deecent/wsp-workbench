@@ -1922,3 +1922,35 @@ def test_remote_hf_passthrough_mixed_mode_leading_whitespace_returns_400(tmp_pat
                 assert body["error"]["type"] == "cartridge_rejected"
             assert local_bk.load_calls == []
             assert remote_bk.load_calls == []
+
+
+def test_proxy_telemetry_role_fallback_and_header_precedence(tmp_path: Path) -> None:
+    events_path = tmp_path / "proxy_events.jsonl"
+    resolver = CartridgeResolver(tmp_path / "cache")
+    with _MockVLLM() as bk:
+        cfg = ProxyConfig(
+            base_model="mock-base-1.5b",
+            backends=(BackendConfig(url=bk.url, max_loras=2, remote_hf_passthrough=True),),
+            routes={"role/coding": RouteSpec(name="role/coding", uri="hf://acme-org/coding-v1")},
+        )
+        with CartridgeProxyServer(cfg, resolver, port=0, admin_port=0, events_jsonl=events_path) as proxy:
+            # 1. No X-WSP-Role header on role/<name> -> derive role="coding"
+            c1, _, _ = _http_post_json(
+                f"{proxy.url}/chat/completions",
+                {"model": "role/coding", "messages": []},
+            )
+            # 2. Explicit X-WSP-Role header takes precedence
+            c2, _, _ = _http_post_json(
+                f"{proxy.url}/chat/completions",
+                {"model": "role/coding", "messages": []},
+                headers={"X-WSP-Role": "custom-header-role"},
+            )
+            # 3. Base model without header stays empty ""
+            c3, _, _ = _http_post_json(
+                f"{proxy.url}/chat/completions",
+                {"model": "mock-base-1.5b", "messages": []},
+            )
+            assert c1 == c2 == c3 == 200
+    recs = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    roles = [r.get("wsp.role") for r in recs]
+    assert roles == ["coding", "custom-header-role", ""]

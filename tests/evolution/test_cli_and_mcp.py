@@ -662,3 +662,27 @@ def test_eval_phase_separates_selection_and_final_telemetry_cursors(
     assert fin[1]["evoswarm.iter"] == 2
     assert fin[1]["score"] == 100.0
     assert fin[1]["score_delta"] == 90.0
+
+
+def test_cli_evolve_forwards_seed_to_runspec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prog = tmp_path / "prog.py"
+    ev = tmp_path / "ev.py"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev.write_text("def evaluate(p):\n    return {'combined_score': 1.0}\n", encoding="utf-8")
+
+    captured: list[object] = []
+
+    def _fake_run_evolve(spec: object) -> dict[str, object]:
+        captured.append(spec)
+        return {"best_score": 1.0, "seed": getattr(spec, "seed", None)}
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolve", _fake_run_evolve)
+    res = runner.invoke(
+        app,
+        ["evolve", str(prog), str(ev), "--seed", "123", "--out-dir", str(tmp_path / "out")],
+    )
+    assert res.exit_code == 0, res.output
+    assert len(captured) == 1
+    assert getattr(captured[0], "seed") == 123

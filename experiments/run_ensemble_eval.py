@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Thin developer benchmark driver consuming `wsp_workbench.evolution.runner.run_evolve`.
 
+Supports mutually exclusive `--ensemble PATH` (static/random-control Ensemble
+manifest) and `--base-model ID` (explicitly binding every worker and synthesizer
+to the untouched base checkpoint with identical prompts/roles/decoding/budget).
+
 Preserves `experiments/py_campaign_runner.py` and `experiments/run_campaign.py`
 intact for historical replication while providing a single shared execution path
 for `wsp-ensemble/v1` evaluations (ADR-0003 & ADR-0005).
@@ -12,7 +16,10 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
+import uuid
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -55,14 +62,227 @@ def verify_parity_fixtures(
             atespace=atespace,
             tol=tol,
         )
-        # For an invalid fixture, parity passes only when local and remote agree on
-        # failure status AND agree within tolerance on the returned score.
-        inv_ok = (inv_res["local_failed"] == inv_res["remote_failed"]) and (
-            abs(inv_res["delta"]) <= tol
+        # An invalid fixture MUST fail on BOTH graders AND agree within tolerance on score;
+        # unexpected dual success must fail closed.
+        inv_ok = (
+            bool(inv_res["local_failed"])
+            and bool(inv_res["remote_failed"])
+            and (abs(inv_res["delta"]) <= tol)
         )
         out["invalid"] = {**inv_res, "agreement_ok": bool(inv_ok)}
         out["passed"] = bool(valid_res["passed"] and inv_ok)
     return out
+
+
+def expected_cartridge_names(
+    ens: Any,
+    *,
+    remote_hf_passthrough: bool = False,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Compute exact expected `lora_name` (when deterministic offline) and slug prefix per route.
+
+    Returns `(exact_lora_by_route, slug_prefix_by_route)`.
+    """
+    from wsp_workbench.serving.cartridge_id import (
+        derive_cartridge_identity,
+        format_lora_name,
+        safe_slug,
+    )
+    from wsp_workbench.serving.proxy import _parse_hf_passthrough_repo_id
+
+    exact: dict[str, str] = {}
+    prefixes: dict[str, str] = {}
+    for name in sorted(ens.roles):
+        route = f"role/{name}"
+        spec = ens.roles[name].to_route_spec(name)
+        prefixes[route] = f"{safe_slug(route)}-"
+        if remote_hf_passthrough and spec.uri:
+            repo_id = _parse_hf_passthrough_repo_id(spec.uri)
+            digest = hashlib.sha256(f"hf-passthrough:{repo_id}".encode("utf-8")).hexdigest()
+            exact[route] = format_lora_name(route, digest)
+        elif spec.path:
+            p = Path(spec.path)
+            if p.is_dir():
+                exact[route] = derive_cartridge_identity(route, p).lora_name
+        elif spec.recipe:
+            from wsp_workbench.weights.catalog import resolve_recipe_ref
+
+            digest = resolve_recipe_ref(spec.recipe).recipe.canonical_sha256()
+            exact[route] = format_lora_name(route, digest)
+    return exact, prefixes
+
+
+def verify_trace_model_ids(
+    *,
+    arm_kind: str,
+    events_path: Path,
+    cartridge_events_path: Path | None,
+    expected_base_model: str | None = None,
+    expected_routes: set[str] | None = None,
+    expected_exact_cartridges: dict[str, str] | None = None,
+    expected_cartridge_prefixes: dict[str, str] | None = None,
+    manage_proxy: bool = False,
+    proxy_requests: int = 0,
+    run_id: str = "",
+    require: bool = True,
+) -> dict[str, Any]:
+    """Assert observed LLM trace model IDs, cartridge identities, and counts match the declared arm."""
+    auth_models: list[str] = []
+    auth_run_ids: set[str] = set()
+    if events_path.is_file():
+        for line in events_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("name") == "wsp.auth_proxy.request":
+                rec_run = str(rec.get("wsp.run_id") or rec.get("evoswarm.run_id") or "")
+                if run_id and rec_run and rec_run != run_id:
+                    continue
+                auth_models.append(str(rec.get("model") or ""))
+                if rec_run:
+                    auth_run_ids.add(rec_run)
+
+    cp_pairs: list[tuple[str, str]] = []
+    if cartridge_events_path is not None and cartridge_events_path.is_file():
+        for line in cartridge_events_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("name") in ("wsp.chat.completions", "wsp.completions"):
+                cp_pairs.append(
+                    (
+                        str(rec.get("gen_ai.request.model") or ""),
+                        str(rec.get("wsp.cartridge") or ""),
+                    )
+                )
+
+    cp_models = [m for m, _ in cp_pairs]
+    cp_cartridges = [c for _, c in cp_pairs]
+    exact_map = dict(expected_exact_cartridges or {})
+    prefix_map = dict(expected_cartridge_prefixes or {})
+
+    failures: list[str] = []
+    if run_id and auth_run_ids and auth_run_ids != {run_id}:
+        failures.append(
+            f"Observed unexpected run_ids in auth_proxy traces: {sorted(auth_run_ids)} (expected {run_id!r})."
+        )
+
+    if arm_kind == "base_model":
+        assert expected_base_model is not None
+        if cp_pairs:
+            failures.append(
+                f"Base-model arm unexpectedly routed {len(cp_pairs)} calls through CartridgeProxy."
+            )
+        bad_models = sorted({m for m in auth_models if m != expected_base_model})
+        if bad_models:
+            failures.append(
+                f"Base-model arm observed non-base models in auth_proxy traces: {bad_models} "
+                f"(expected {expected_base_model!r})."
+            )
+        if require and not auth_models:
+            failures.append(
+                f"Base-model arm missing auth_proxy request spans in {events_path} "
+                f"(proxy_requests={proxy_requests})."
+            )
+        if require and len(auth_models) != int(proxy_requests):
+            failures.append(
+                f"Base-model arm trace count mismatch: auth_proxy_spans={len(auth_models)} "
+                f"vs proxy_stats.requests={int(proxy_requests)}."
+            )
+    else:
+        allowed = set(expected_routes or ())
+        bad_auth = sorted({m for m in auth_models if m not in allowed})
+        if bad_auth:
+            failures.append(
+                f"Ensemble arm observed unexpected models in auth_proxy traces: {bad_auth} "
+                f"(allowed={sorted(allowed)})."
+            )
+        if manage_proxy:
+            bad_cp_models = sorted({m for m in cp_models if m not in allowed})
+            if bad_cp_models:
+                failures.append(
+                    f"Ensemble arm observed unexpected routes in CartridgeProxy traces: {bad_cp_models} "
+                    f"(allowed={sorted(allowed)})."
+                )
+            for route, cart in cp_pairs:
+                if not cart or cart == "base":
+                    failures.append(
+                        f"Ensemble route {route!r} served missing/base cartridge {cart!r}."
+                    )
+                    continue
+                if route in exact_map:
+                    if cart != exact_map[route]:
+                        failures.append(
+                            f"Ensemble route {route!r} served cartridge {cart!r} "
+                            f"instead of expected {exact_map[route]!r}."
+                        )
+                elif route in prefix_map:
+                    expected_re = re.compile(rf"^{re.escape(prefix_map[route])}[0-9a-f]{{8}}$")
+                    if not expected_re.fullmatch(cart):
+                        failures.append(
+                            f"Ensemble route {route!r} served unexpected cartridge identity {cart!r} "
+                            f"(expected exact {prefix_map[route]}<8-hex>)."
+                        )
+            # Reject identical cartridge served across two distinct routes (swapped/collapsed adapter)
+            # AND reject multiple distinct cartridges served under one static route.
+            carts_by_route: dict[str, set[str]] = {}
+            for route, cart in cp_pairs:
+                if route in allowed and cart and cart != "base":
+                    carts_by_route.setdefault(route, set()).add(cart)
+            for route in sorted(carts_by_route):
+                if len(carts_by_route[route]) > 1:
+                    failures.append(
+                        f"Static Ensemble route {route!r} served multiple distinct cartridges: "
+                        f"{sorted(carts_by_route[route])}."
+                    )
+            seen_cart_owner: dict[str, str] = {}
+            for route in sorted(carts_by_route):
+                for cart in sorted(carts_by_route[route]):
+                    if cart in seen_cart_owner and seen_cart_owner[cart] != route:
+                        failures.append(
+                            f"Cartridge {cart!r} shared across distinct routes "
+                            f"{seen_cart_owner[cart]!r} and {route!r}."
+                        )
+                    seen_cart_owner[cart] = route
+            if require and not cp_pairs:
+                failures.append(
+                    f"Ensemble arm with manage_proxy=True missing CartridgeProxy spans in {cartridge_events_path}."
+                )
+            if require and len(cp_pairs) != int(proxy_requests):
+                failures.append(
+                    f"Ensemble arm CartridgeProxy count mismatch: cartridge_spans={len(cp_pairs)} "
+                    f"vs proxy_stats.requests={int(proxy_requests)}."
+                )
+            if Counter(auth_models) != Counter(cp_models):
+                failures.append(
+                    f"Cross-proxy route mismatch: auth_proxy={dict(Counter(auth_models))} "
+                    f"vs cartridge_proxy={dict(Counter(cp_models))}."
+                )
+        if require and not auth_models:
+            failures.append(
+                f"Ensemble arm missing auth_proxy request spans in {events_path} "
+                f"(proxy_requests={proxy_requests})."
+            )
+        if require and len(auth_models) != int(proxy_requests):
+            failures.append(
+                f"Ensemble arm auth_proxy count mismatch: auth_proxy_spans={len(auth_models)} "
+                f"vs proxy_stats.requests={int(proxy_requests)}."
+            )
+
+    return {
+        "passed": not failures,
+        "required": bool(require),
+        "run_id": run_id,
+        "arm_kind": arm_kind,
+        "proxy_stats_requests": int(proxy_requests),
+        "auth_proxy_requests_seen": len(auth_models),
+        "observed_auth_models": sorted(set(auth_models)),
+        "cartridge_proxy_requests_seen": len(cp_pairs),
+        "observed_cartridge_routes": sorted(set(cp_models)),
+        "observed_cartridges": sorted(set(cp_cartridges)),
+        "expected_exact_cartridges": exact_map,
+        "failures": failures,
+    }
 
 
 def _sanitize_backend_endpoint(url: str) -> str:
@@ -108,9 +328,26 @@ def _resolve_effective_backend_url(
     return os.environ.get("OPENAI_BASE_URL", "http://localhost:8000/v1").strip()
 
 
+def _parse_role_counts(items: list[str] | None) -> dict[str, int] | None:
+    if not items:
+        return None
+    out: dict[str, int] = {}
+    for raw in items:
+        if "=" not in raw:
+            raise ValueError(f"Expected --role-count entry role=count, got {raw!r}.")
+        k, v = raw.split("=", 1)
+        role = k.strip()
+        if not role:
+            raise ValueError(f"Empty role name in --role-count {raw!r}.")
+        out[role] = int(v.strip())
+    return out
+
+
 def run_ensemble_eval(
     *,
-    ensemble_path: Path | str,
+    ensemble_path: Path | str | None = None,
+    base_model: str | None = None,
+    prompt_template_ensemble: Path | str | None = None,
     initial_program: Path | str,
     evaluator: Path | str,
     out_dir: Path | str,
@@ -127,6 +364,7 @@ def run_ensemble_eval(
     swarm_agents: int | None = None,
     role_counts: dict[str, int] | None = None,
     synthesizer_role: str = "",
+    enable_thinking: bool | None = None,
     manage_proxy: bool = False,
     proxy_cache_dir: Path | str | None = None,
     proxy_remote_hf_passthrough: bool = False,
@@ -136,11 +374,12 @@ def run_ensemble_eval(
     repo_dir: Path | str | None = None,
     invalid_fixture: Path | str | None = None,
     require_remote_parity: bool = False,
+    require_trace_verification: bool = True,
     eval_image: str = "python:3.12-slim",
     atespace: str = "default",
     run_id: str = "",
 ) -> dict[str, Any]:
-    """Run one reproducible `wsp-ensemble/v1` evaluation through `run_evolve`."""
+    """Run one reproducible Ensemble or untouched-base evaluation through `run_evolve`."""
     from wsp_workbench.evolution.runner import (
         GeneratorSpec,
         RunSpec,
@@ -149,20 +388,86 @@ def run_ensemble_eval(
         resolve_eval_sandbox,
         run_evolve,
     )
-    from wsp_workbench.serving.ensemble import load_ensemble
+    from wsp_workbench.serving.ensemble import EnsembleSpec, load_ensemble
 
-    ens_p = Path(ensemble_path)
+    clean_base_model = (base_model or "").strip()
+    has_ensemble = ensemble_path is not None
+    has_base = bool(clean_base_model)
+    if has_ensemble == has_base:
+        raise ValueError(
+            "Provide exactly one of ensemble_path (--ensemble) or base_model (--base-model)."
+        )
+
     prog_p = Path(initial_program)
     eval_p = Path(evaluator)
     out_p = Path(out_dir)
-
-    ens = load_ensemble(ens_p)
     eff_eval_sb = resolve_eval_sandbox(sandbox, eval_sandbox)  # type: ignore[arg-type]
-    eff_swarm_agents = (
-        int(swarm_agents)
-        if swarm_agents is not None
-        else (sum(role_counts.values()) if role_counts else len(ens.roles))
-    )
+
+    ens: EnsembleSpec | None = None
+    tmpl_ens: EnsembleSpec | None = None
+    gen_ensemble_path: Path | None = None
+    gen_model: str | None = None
+    gen_synth_model = ""
+    gen_role_models: dict[str, str] | None = None
+    expected_routes: set[str] | None = None
+
+    if has_ensemble:
+        if prompt_template_ensemble is not None:
+            raise ValueError(
+                "prompt_template_ensemble is only valid with base_model (--base-model)."
+            )
+        arm_kind = "ensemble"
+        gen_ensemble_path = Path(ensemble_path)  # type: ignore[arg-type]
+        ens = load_ensemble(gen_ensemble_path)
+        expected_routes = set(ens.role_route_map().values())
+        eff_swarm_agents = (
+            int(swarm_agents)
+            if swarm_agents is not None
+            else (sum(role_counts.values()) if role_counts else len(ens.roles))
+        )
+    else:
+        if manage_proxy or proxy_remote_hf_passthrough:
+            raise ValueError(
+                "base_model arm cannot enable manage_proxy or proxy_remote_hf_passthrough."
+            )
+        arm_kind = "base_model"
+        gen_model = clean_base_model
+        gen_synth_model = clean_base_model
+        if prompt_template_ensemble is not None:
+            gen_ensemble_path = Path(prompt_template_ensemble)
+            tmpl_ens = load_ensemble(gen_ensemble_path)
+            if synthesizer_role.strip() and synthesizer_role.strip() not in tmpl_ens.roles:
+                raise ValueError(
+                    f"synthesizer_role {synthesizer_role.strip()!r} is not declared in "
+                    f"prompt_template_ensemble {tmpl_ens.name!r}; declared roles={sorted(tmpl_ens.roles)}."
+                )
+            gen_role_models = {name: clean_base_model for name in sorted(tmpl_ens.roles)}
+            eff_swarm_agents = (
+                int(swarm_agents)
+                if swarm_agents is not None
+                else (sum(role_counts.values()) if role_counts else len(tmpl_ens.roles))
+            )
+        else:
+            if synthesizer_role.strip():
+                raise ValueError(
+                    "synthesizer_role with base_model requires prompt_template_ensemble."
+                )
+            if mode == "swarm":
+                from wsp_workbench.evolution.generators.swarm import DEFAULT_ROLES
+
+                target_roles = (
+                    sorted(role_counts.keys())
+                    if role_counts
+                    else [name for name, _ in DEFAULT_ROLES]
+                )
+                gen_role_models = {name: clean_base_model for name in target_roles}
+                eff_swarm_agents = (
+                    int(swarm_agents)
+                    if swarm_agents is not None
+                    else (sum(role_counts.values()) if role_counts else len(target_roles))
+                )
+            else:
+                eff_swarm_agents = int(swarm_agents) if swarm_agents is not None else 1
 
     cfg_sha = (
         hashlib.sha256(Path(config_path).read_bytes()).hexdigest()
@@ -178,8 +483,11 @@ def run_ensemble_eval(
     sanitized_backend = _sanitize_backend_endpoint(effective_backend_url)
     prereg_cfg = {
         "schema": "wsp-ensemble-eval/v1",
-        "ensemble_name": ens.name,
-        "ensemble_sha256": ens.canonical_sha256(),
+        "arm_kind": arm_kind,
+        "base_model": clean_base_model if arm_kind == "base_model" else "",
+        "ensemble_name": ens.name if ens is not None else "",
+        "ensemble_sha256": ens.canonical_sha256() if ens is not None else "",
+        "prompt_template_ensemble_sha256": tmpl_ens.canonical_sha256() if tmpl_ens is not None else "",
         "initial_program_sha256": hashlib.sha256(prog_p.read_bytes()).hexdigest(),
         "evaluator_sha256": hashlib.sha256(eval_p.read_bytes()).hexdigest(),
         "config_file_sha256": cfg_sha,
@@ -194,6 +502,7 @@ def run_ensemble_eval(
         "swarm_agents": eff_swarm_agents,
         "role_counts": role_counts,
         "synthesizer_role": synthesizer_role,
+        "enable_thinking": enable_thinking,
         "manage_proxy": bool(manage_proxy),
         "proxy_remote_hf_passthrough": bool(proxy_remote_hf_passthrough),
         "msgboard": bool(msgboard),
@@ -230,6 +539,21 @@ def run_ensemble_eval(
         if not parity_result["passed"]:
             raise RuntimeError(f"Remote evaluator parity check failed: {parity_result}")
 
+    # Isolate trace JSONL files per invocation so stale files from a previous
+    # matching-manifest resume can never satisfy current-run trace verification.
+    effective_run_id = run_id.strip() or uuid.uuid4().hex[:8]
+    inv_trace_dir = out_p / "traces" / f"{effective_run_id}-{uuid.uuid4().hex[:8]}"
+    inv_trace_dir.mkdir(parents=True, exist_ok=True)
+    events_path = inv_trace_dir / "events.jsonl"
+    cartridge_events_path = inv_trace_dir / "cartridge_proxy_events.jsonl"
+
+    exact_carts: dict[str, str] = {}
+    prefix_carts: dict[str, str] = {}
+    if ens is not None and manage_proxy:
+        exact_carts, prefix_carts = expected_cartridge_names(
+            ens, remote_hf_passthrough=bool(proxy_remote_hf_passthrough)
+        )
+
     run_summary = run_evolve(
         RunSpec(
             initial_program=prog_p,
@@ -246,12 +570,16 @@ def run_ensemble_eval(
             ),
             generator=GeneratorSpec(
                 mode=mode,  # type: ignore[arg-type]
+                model=gen_model,
                 base_url=effective_backend_url,
                 api_key=api_key,
+                enable_thinking=enable_thinking,
                 swarm_agents=eff_swarm_agents,
+                role_models=gen_role_models,
                 role_counts=role_counts,
+                synthesizer_model=gen_synth_model,
                 synthesizer_role=synthesizer_role,
-                ensemble_path=ens_p,
+                ensemble_path=gen_ensemble_path,
                 manage_proxy=manage_proxy,
                 proxy_cache_dir=proxy_cache_dir,
                 proxy_remote_hf_passthrough=proxy_remote_hf_passthrough,
@@ -259,13 +587,32 @@ def run_ensemble_eval(
                 msgboard=msgboard,
                 preflight_evaluator=True,
             ),
-            telemetry=TelemetrySpec(run_id=run_id),
+            telemetry=TelemetrySpec(run_id=effective_run_id, events_jsonl=events_path),
         )
     )
+    proxy_stats = run_summary.get("proxy_stats") or {}
+    trace_assertion = verify_trace_model_ids(
+        arm_kind=arm_kind,
+        events_path=events_path,
+        cartridge_events_path=cartridge_events_path,
+        expected_base_model=clean_base_model if arm_kind == "base_model" else None,
+        expected_routes=expected_routes,
+        expected_exact_cartridges=exact_carts,
+        expected_cartridge_prefixes=prefix_carts,
+        manage_proxy=manage_proxy,
+        proxy_requests=int(proxy_stats.get("requests", 0) or 0),
+        run_id=effective_run_id,
+        require=bool(require_trace_verification),
+    )
+    session.write_json("trace_model_assertion.json", trace_assertion)
+    if not trace_assertion["passed"]:
+        raise RuntimeError(f"Trace model-ID assertion failed: {trace_assertion['failures']}")
+
     record = {
         "schema": "wsp-ensemble-eval-result/v1",
         "manifest": session.manifest,
         "parity_report": parity_result,
+        "trace_model_assertion": trace_assertion,
         "run_summary": run_summary,
     }
     session.write_json("eval_result.json", record)
@@ -274,9 +621,20 @@ def run_ensemble_eval(
 
 def build_cli() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        description="Run a reproducible wsp-ensemble/v1 developer benchmark via run_evolve."
+        description="Run a reproducible wsp-ensemble/v1 or untouched-base benchmark via run_evolve."
     )
-    p.add_argument("--ensemble", required=True)
+    arm_group = p.add_mutually_exclusive_group(required=True)
+    arm_group.add_argument("--ensemble", default=None, help="Path to wsp-ensemble/v1 manifest.")
+    arm_group.add_argument(
+        "--base-model",
+        default=None,
+        help="Served base checkpoint ID for the untouched base control arm.",
+    )
+    p.add_argument(
+        "--prompt-template-ensemble",
+        default=None,
+        help="Optional wsp-ensemble/v1 manifest used solely for matched role prompts in --base-model arm.",
+    )
     p.add_argument("--initial-program", required=True)
     p.add_argument("--evaluator", required=True)
     p.add_argument("--out-dir", required=True)
@@ -291,7 +649,22 @@ def build_cli() -> argparse.ArgumentParser:
     p.add_argument("--config", default=None)
     p.add_argument("--iterations", type=int, default=None)
     p.add_argument("--swarm-agents", type=int, default=None)
+    p.add_argument("--role-count", action="append", default=None, help="Repeatable role=count.")
     p.add_argument("--synthesizer-role", default="")
+    thinking_group = p.add_mutually_exclusive_group()
+    thinking_group.add_argument(
+        "--enable-thinking",
+        dest="enable_thinking",
+        action="store_true",
+        default=None,
+        help="Explicitly enable thinking mode (forwarded to GeneratorSpec.enable_thinking).",
+    )
+    thinking_group.add_argument(
+        "--no-thinking",
+        dest="enable_thinking",
+        action="store_false",
+        help="Explicitly disable thinking mode (forwarded to GeneratorSpec.enable_thinking).",
+    )
     p.add_argument("--manage-proxy", action="store_true")
     p.add_argument("--proxy-remote-hf-passthrough", action="store_true")
     p.add_argument("--max-token-budget", type=int, default=None)
@@ -299,6 +672,7 @@ def build_cli() -> argparse.ArgumentParser:
     p.add_argument("--allow-dirty", action="store_true")
     p.add_argument("--invalid-fixture", default=None)
     p.add_argument("--require-remote-parity", action="store_true")
+    p.add_argument("--skip-trace-verification", action="store_true")
     p.add_argument("--eval-image", default="python:3.12-slim")
     p.add_argument("--atespace", default="default")
     p.add_argument("--run-id", default="")
@@ -309,6 +683,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_cli().parse_args(argv)
     res = run_ensemble_eval(
         ensemble_path=args.ensemble,
+        base_model=args.base_model,
+        prompt_template_ensemble=args.prompt_template_ensemble,
         initial_program=args.initial_program,
         evaluator=args.evaluator,
         out_dir=args.out_dir,
@@ -323,7 +699,9 @@ def main(argv: list[str] | None = None) -> int:
         config_path=args.config,
         iterations=args.iterations,
         swarm_agents=args.swarm_agents,
+        role_counts=_parse_role_counts(args.role_count),
         synthesizer_role=args.synthesizer_role,
+        enable_thinking=args.enable_thinking,
         manage_proxy=args.manage_proxy,
         proxy_remote_hf_passthrough=args.proxy_remote_hf_passthrough,
         max_token_budget=args.max_token_budget,
@@ -331,6 +709,7 @@ def main(argv: list[str] | None = None) -> int:
         allow_dirty=args.allow_dirty,
         invalid_fixture=args.invalid_fixture,
         require_remote_parity=args.require_remote_parity,
+        require_trace_verification=not args.skip_trace_verification,
         eval_image=args.eval_image,
         atespace=args.atespace,
         run_id=args.run_id,

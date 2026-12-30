@@ -54,7 +54,11 @@ An engineer or researcher wants to optimize a C99 data structure (or verify a Le
   - *Online adaptation claims:* additionally outperform both the frozen **Ensemble** and a matched-schedule placebo control.
 
 **Falsifying evidence:**
-- Static **Cartridges** / **Ensembles** fail to beat the frozen **Base Checkpoint** or spectrum-matched random control, or online weight-space adaptation fails to beat frozen **Ensembles** or matched-schedule placebos after accounting for **Canary Gate** overhead — in which case we publish those negative findings honestly and lean on the verified static configuration + Layer 2 harness improvements rather than forcing **Live Steward** where data does not earn it.
+- *Static **Cartridges** / **Ensembles**:* fail to beat the frozen **Base Checkpoint** or a spectrum-matched random control under matched budgets.
+- *Online Hypothesis A (adaptation vs. static):* canary-gated online weight-space adaptation fails to beat a frozen **Ensemble** under equal total compute (charging all adaptation and **Canary Gate** overhead).
+- *Online Hypothesis B (guided vs. placebo):* telemetry-guided proposals fail to beat a matched-schedule placebo under identical proposal opportunities, candidate constraints, **Canary Gate**, and budget (randomizing proposal choice only; matching attempts, never accepted swaps).
+
+If Online Hypothesis B is null while Hypothesis A succeeds, we report B honestly and retain canary-gated exploration (or improve the proposer) rather than discarding online adaptation. Only if Hypothesis A itself fails under matched budgets do we lean on verified static **Ensembles** and Layer 2 harness improvements instead of forcing **Live Steward** where data does not earn it.
 
 **Open questions:**
 - Exact execution-strategy mapping between `wsp-ensemble/v1` role bindings and upstream runners (OpenEvolve, Legion) without leaking runner-specific fields (like `synthesizer`) into the **Ensemble** schema.
