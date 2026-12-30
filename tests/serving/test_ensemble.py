@@ -74,10 +74,23 @@ class TestEnsembleSpec(unittest.TestCase):
         ens = _sample_ensemble(include_mutable=True)
         self.assertEqual(ens.frozen_roles(), ["orch", "critic"])
         self.assertEqual(ens.mutable_roles(), ["coding"])
+        # Canonically sorted role route map ensures reordered manifests execute identically.
         self.assertEqual(
-            ens.role_route_map(),
-            {"orch": "role/orch", "coding": "role/coding", "critic": "role/critic"},
+            list(ens.role_route_map().items()),
+            [("coding", "role/coding"), ("critic", "role/critic"), ("orch", "role/orch")],
         )
+        reordered_roles = {k: ens.roles[k] for k in ("critic", "orch", "coding")}
+        ens_reordered = EnsembleSpec(
+            name=ens.name,
+            description=ens.description,
+            base_model=ens.base_model,
+            roles=reordered_roles,
+        )
+        self.assertEqual(ens.canonical_sha256(), ens_reordered.canonical_sha256())
+        self.assertEqual(
+            list(ens.role_route_map().items()), list(ens_reordered.role_route_map().items())
+        )
+        self.assertEqual(ens.compile_role_prompts(), ens_reordered.compile_role_prompts())
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "ensemble.yaml"
             save_ensemble(ens, p)
@@ -151,48 +164,55 @@ class TestEnsembleSpec(unittest.TestCase):
 
     def test_ensemble_scorecard_binding(self):
         ens = _sample_ensemble()
+        exec_sha = "a" * 64
+        other_sha = "b" * 64
         sc = EnsembleScorecardSpec(
             ensemble_name=ens.name,
             ensemble_sha256=ens.canonical_sha256(),
-            execution_config_sha256="exec-sha-1",
+            execution_config_sha256=exec_sha,
             base_model_id=ens.base_model.model_id,
             arch_family="qwen2",
             model_type="qwen3",
             metrics={"score": 60.5},
             guardrails_passed=True,
         )
-        self.assertEqual(sc.verify_binding(ens, execution_config_sha256="exec-sha-1"), [])
-        # Missing or whitespace hashes MUST fail at construction
-        with self.assertRaises(ValidationError):
-            EnsembleScorecardSpec(
-                ensemble_name=ens.name,
-                ensemble_sha256="",
-                execution_config_sha256="exec-sha-1",
-                base_model_id=ens.base_model.model_id,
-                arch_family="qwen2",
-                guardrails_passed=True,
-            )
-        with self.assertRaises(ValidationError):
-            EnsembleScorecardSpec(
-                ensemble_name=ens.name,
-                ensemble_sha256=ens.canonical_sha256(),
-                execution_config_sha256="   ",
-                base_model_id=ens.base_model.model_id,
-                arch_family="qwen2",
-                guardrails_passed=True,
-            )
+        self.assertEqual(sc.verify_binding(ens, execution_config_sha256=exec_sha), [])
+        # Missing, whitespace, or malformed non-SHA256 hashes MUST fail at construction
+        for bad_hash in ("", "   ", "bogus", "z" * 64, "a" * 63):
+            with self.assertRaises(ValidationError):
+                EnsembleScorecardSpec(
+                    ensemble_name=ens.name,
+                    ensemble_sha256=bad_hash,
+                    execution_config_sha256=exec_sha,
+                    base_model_id=ens.base_model.model_id,
+                    arch_family="qwen2",
+                    guardrails_passed=True,
+                )
+            with self.assertRaises(ValidationError):
+                EnsembleScorecardSpec(
+                    ensemble_name=ens.name,
+                    ensemble_sha256=ens.canonical_sha256(),
+                    execution_config_sha256=bad_hash,
+                    base_model_id=ens.base_model.model_id,
+                    arch_family="qwen2",
+                    guardrails_passed=True,
+                )
+        # Malformed expected execution_config_sha256 fails verify_binding even if bogus
+        self.assertTrue(
+            any("64" in f for f in sc.verify_binding(ens, execution_config_sha256="bogus"))
+        )
         # Wrong execution hash, wrong ensemble name, wrong arch_family/model_type all fail
         self.assertTrue(
-            any("execution_config_sha256 mismatch" in f for f in sc.verify_binding(ens, execution_config_sha256="other"))
+            any("execution_config_sha256 mismatch" in f for f in sc.verify_binding(ens, execution_config_sha256=other_sha))
         )
         self.assertTrue(
-            any("ensemble_name mismatch" in f for f in sc.model_copy(update={"ensemble_name": "other"}).verify_binding(ens, execution_config_sha256="exec-sha-1"))
+            any("ensemble_name mismatch" in f for f in sc.model_copy(update={"ensemble_name": "other"}).verify_binding(ens, execution_config_sha256=exec_sha))
         )
         self.assertTrue(
-            any("arch_family mismatch" in f for f in sc.model_copy(update={"arch_family": "llama", "model_type": "llama"}).verify_binding(ens, execution_config_sha256="exec-sha-1"))
+            any("arch_family mismatch" in f for f in sc.model_copy(update={"arch_family": "llama", "model_type": "llama"}).verify_binding(ens, execution_config_sha256=exec_sha))
         )
         self.assertTrue(
-            any("model_type mismatch" in f for f in sc.model_copy(update={"model_type": "qwen2"}).verify_binding(ens, execution_config_sha256="exec-sha-1"))
+            any("model_type mismatch" in f for f in sc.model_copy(update={"model_type": "qwen2"}).verify_binding(ens, execution_config_sha256=exec_sha))
         )
 
     def test_compile_role_prompts_uses_manifest_contracts(self):

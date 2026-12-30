@@ -11,9 +11,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -61,6 +63,40 @@ def verify_parity_fixtures(
         out["invalid"] = {**inv_res, "agreement_ok": bool(inv_ok)}
         out["passed"] = bool(valid_res["passed"] and inv_ok)
     return out
+
+
+def _sanitize_backend_endpoint(url: str) -> str:
+    """Normalize backend endpoint identity without persisting credentials, queries, or fragments."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parts = urlsplit(raw)
+    if not parts.scheme or not parts.hostname:
+        return raw.split("?", 1)[0].split("#", 1)[0]
+    host = parts.hostname.lower()
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{parts.port}" if parts.port is not None else host
+    path = parts.path.rstrip("/")
+    return urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
+
+
+def _resolve_effective_backend_url(
+    base_url: str | None, config_path: Path | str | None
+) -> str:
+    if base_url and base_url.strip():
+        return base_url.strip()
+    if config_path is not None:
+        try:
+            import yaml
+
+            raw = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+            cfg_base = str(((raw.get("llm") or {}).get("api_base")) or "").strip()
+            if cfg_base:
+                return cfg_base
+        except (OSError, Exception):  # noqa: BLE001 - fall back to env/default
+            pass
+    return os.environ.get("OPENAI_BASE_URL", "http://localhost:8000/v1").strip()
 
 
 def run_ensemble_eval(
@@ -129,6 +165,8 @@ def run_ensemble_eval(
         if invalid_fixture is not None
         else ""
     )
+    effective_backend_url = _resolve_effective_backend_url(base_url, config_path)
+    sanitized_backend = _sanitize_backend_endpoint(effective_backend_url)
     prereg_cfg = {
         "schema": "wsp-ensemble-eval/v1",
         "ensemble_name": ens.name,
@@ -137,6 +175,7 @@ def run_ensemble_eval(
         "evaluator_sha256": hashlib.sha256(eval_p.read_bytes()).hexdigest(),
         "config_file_sha256": cfg_sha,
         "invalid_fixture_sha256": inv_sha,
+        "backend_endpoint": sanitized_backend,
         "mode": mode,
         "sandbox": sandbox,
         "eval_sandbox": eff_eval_sb,
@@ -198,7 +237,7 @@ def run_ensemble_eval(
             ),
             generator=GeneratorSpec(
                 mode=mode,  # type: ignore[arg-type]
-                base_url=base_url,
+                base_url=effective_backend_url,
                 api_key=api_key,
                 swarm_agents=eff_swarm_agents,
                 role_counts=role_counts,

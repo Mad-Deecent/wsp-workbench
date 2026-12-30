@@ -488,7 +488,7 @@ async def test_custom_and_single_role_ensembles_dispatch_cleanly(tmp_path: Path)
         )
         m_cfg = oe_cfg.llm.models[0]
         swarm = m_cfg.init_client(m_cfg)  # type: ignore[misc]
-        assert [r for r, _ in swarm._roster] == list(roles.keys())
+        assert [r for r, _ in swarm._roster] == sorted(roles.keys())
 
         seen_sids: list[str] = []
 

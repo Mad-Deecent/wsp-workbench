@@ -27,6 +27,7 @@ from wsp_workbench.weights.schema import BaseModelSpec
 ENSEMBLE_SCHEMA_VERSION = "wsp-ensemble/v1"
 ENSEMBLE_SCORECARD_SCHEMA_VERSION = "wsp-ensemble-scorecard/v1"
 _ROLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _is_hf_uri_like(ref: str) -> bool:
@@ -204,18 +205,19 @@ class EnsembleSpec(BaseModel):
         return self
 
     def role_route_map(self) -> dict[str, str]:
-        """Return ordered mapping from role name to `Cartridge Proxy` route name."""
-        return {name: f"role/{name}" for name in self.roles}
+        """Return canonically sorted mapping from role name to `Cartridge Proxy` route name."""
+        return {name: f"role/{name}" for name in sorted(self.roles)}
 
     def compile_role_prompts(self) -> list[tuple[str, str]]:
-        """Compile explicit `(role_name, prompt_template)` pairs from role contracts.
+        """Compile explicit `(role_name, prompt_template)` pairs in canonical sorted order.
 
         Uses each Role's `summary`, `use_for`, and `avoid_for` declarations so
         custom role names dispatch cleanly without hardcoded prompt lists.
         Escapes literal braces so `.format(program=...)` stays safe on JSON examples.
         """
         prompts: list[tuple[str, str]] = []
-        for name, role in self.roles.items():
+        for name in sorted(self.roles):
+            role = self.roles[name]
             esc = lambda s: s.replace("{", "{{").replace("}", "}}")  # noqa: E731
             summary_txt = esc(role.summary)
             use_txt = esc("; ".join(role.use_for))
@@ -252,8 +254,8 @@ class EnsembleSpec(BaseModel):
             raise ValueError("At least one BackendConfig is required to compile ProxyConfig.")
         base_name = (served_base_model or self.base_model.model_id).strip()
         routes = {
-            f"role/{name}": role.to_route_spec(name)
-            for name, role in self.roles.items()
+            f"role/{name}": self.roles[name].to_route_spec(name)
+            for name in sorted(self.roles)
         }
         return ProxyConfig(
             base_model=base_name,
@@ -279,12 +281,22 @@ class EnsembleScorecardSpec(BaseModel):
     guardrails_passed: bool = False
     notes: str = ""
 
-    @field_validator("ensemble_sha256", "execution_config_sha256", "ensemble_name", "base_model_id")
+    @field_validator("ensemble_name", "base_model_id")
     @classmethod
     def _non_blank_required(cls, v: str) -> str:
         s = v.strip()
         if not s:
             raise ValueError("Required scorecard binding field cannot be empty or whitespace.")
+        return s
+
+    @field_validator("ensemble_sha256", "execution_config_sha256")
+    @classmethod
+    def _valid_sha256_hex(cls, v: str) -> str:
+        s = v.strip().lower()
+        if not _SHA256_HEX_RE.match(s):
+            raise ValueError(
+                f"Scorecard digest must be exactly 64 lowercase hexadecimal characters, got {v!r}."
+            )
         return s
 
     @model_validator(mode="after")
@@ -303,19 +315,23 @@ class EnsembleScorecardSpec(BaseModel):
             failures.append(
                 f"ensemble_name mismatch: scorecard={self.ensemble_name!r} vs ensemble={ensemble.name!r}"
             )
-        ens_sha = self.ensemble_sha256.strip()
-        if not ens_sha:
-            failures.append("ensemble_sha256 is required and cannot be empty")
+        ens_sha = self.ensemble_sha256.strip().lower()
+        if not _SHA256_HEX_RE.match(ens_sha):
+            failures.append("ensemble_sha256 must be exactly 64 lowercase hexadecimal characters")
         elif ens_sha != ensemble.canonical_sha256():
             failures.append(
                 f"ensemble_sha256 mismatch: scorecard={ens_sha[:12]} vs ensemble={ensemble.canonical_sha256()[:12]}"
             )
-        expected_exec = execution_config_sha256.strip()
-        exec_sha = self.execution_config_sha256.strip()
-        if not expected_exec:
-            failures.append("expected execution_config_sha256 is required and cannot be empty")
-        elif not exec_sha:
-            failures.append("execution_config_sha256 is required and cannot be empty")
+        expected_exec = execution_config_sha256.strip().lower()
+        exec_sha = self.execution_config_sha256.strip().lower()
+        if not _SHA256_HEX_RE.match(expected_exec):
+            failures.append(
+                "expected execution_config_sha256 must be exactly 64 lowercase hexadecimal characters"
+            )
+        elif not _SHA256_HEX_RE.match(exec_sha):
+            failures.append(
+                "execution_config_sha256 must be exactly 64 lowercase hexadecimal characters"
+            )
         elif exec_sha != expected_exec:
             failures.append(
                 f"execution_config_sha256 mismatch: scorecard={exec_sha[:12]} vs expected={expected_exec[:12]}"

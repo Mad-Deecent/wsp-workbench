@@ -251,15 +251,31 @@ def test_remote_benchmark_auto_runs_valid_parity_and_tracks_provenance_drift(
     assert seen_seeds == [77]
     assert res["run_summary"]["seed"] == 77
 
-    # Resume rejection for msgboard, proxy_remote_hf_passthrough, eval_image, seed, and config file content.
+    # Resume rejection for msgboard, proxy_remote_hf_passthrough, eval_image, seed, base_url, and config file content.
     for key, val in (
         ("msgboard", True),
         ("proxy_remote_hf_passthrough", True),
         ("eval_image", "python:3.13-slim"),
         ("seed", 88),
+        ("base_url", "http://other-backend.local:8000/v1"),
     ):
         with pytest.raises((RuntimeError, ValueError)):
             ree.run_ensemble_eval(**{**base_kwargs, key: val})
+
+    # Sanitized backend endpoint strips credentials/query/fragment before recording in manifest.
+    cred_out = tmp_path / "cred_out"
+    cred_res = ree.run_ensemble_eval(
+        **{
+            **base_kwargs,
+            "out_dir": cred_out,
+            "base_url": "https://user:supersecret@api.example.com:8443/v1?token=leak#frag",
+        }
+    )
+    manifest_text = (cred_out / "manifest.json").read_text(encoding="utf-8")
+    assert "supersecret" not in manifest_text
+    assert "token=leak" not in manifest_text
+    assert "frag" not in manifest_text
+    assert cred_res["manifest"]["config"]["backend_endpoint"] == "https://api.example.com:8443/v1"
 
     cfg.write_text(yaml.safe_dump({"max_iterations": 2}), encoding="utf-8")
     with pytest.raises((RuntimeError, ValueError)):
