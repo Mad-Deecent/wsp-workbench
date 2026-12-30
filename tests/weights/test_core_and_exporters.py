@@ -651,6 +651,128 @@ class TestCoreAndExporters(unittest.TestCase):
             self.assertTrue(report.donors[0].tokenizer_check["chat_template_match"])
             self.assertFalse(report.donors[1].tokenizer_check["chat_template_match"])
 
+    def test_compile_delta_uses_resolved_arch_family_and_model_type(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            basis_dir = root / "phi3_basis"
+            basis_dir.mkdir()
+            g = torch.Generator().manual_seed(77)
+            u_qkv, _ = torch.linalg.qr(torch.randn((24, 2), generator=g), mode="reduced")
+            vh_qkv, _ = torch.linalg.qr(torch.randn((16, 2), generator=g), mode="reduced")
+            u_gu, _ = torch.linalg.qr(torch.randn((32, 2), generator=g), mode="reduced")
+            vh_gu, _ = torch.linalg.qr(torch.randn((16, 2), generator=g), mode="reduced")
+            s = torch.tensor([1.5, 0.5], dtype=torch.float32)
+            save_file(
+                {
+                    "model.layers.0.self_attn.qkv_proj.weight::U": u_qkv.contiguous(),
+                    "model.layers.0.self_attn.qkv_proj.weight::S": s.clone(),
+                    "model.layers.0.self_attn.qkv_proj.weight::Vh": vh_qkv.T.contiguous(),
+                    "model.layers.0.mlp.gate_up_proj.weight::U": u_gu.contiguous(),
+                    "model.layers.0.mlp.gate_up_proj.weight::S": s.clone(),
+                    "model.layers.0.mlp.gate_up_proj.weight::Vh": vh_gu.T.contiguous(),
+                },
+                str(basis_dir / "svd_basis.safetensors"),
+            )
+            # Manifest intentionally omits arch_family to verify compile_delta
+            # resolves recipe.base_model.arch_family rather than falling back to generic_decoder.
+            (basis_dir / "manifest.json").write_text(
+                json.dumps({"schema_version": "2.0", "config_check": {"base_config_sha256": "deadbeef"}}),
+                encoding="utf-8",
+            )
+
+            recipe_phi3 = RecipeSpec(
+                slug="unit/phi3-arch-family",
+                title="Phi3 arch_family without legacy arch",
+                description="Ensure arch=None with arch_family=phi3 resolves PHI3_SPEC.",
+                base_model=BaseModelSpec(model_id="org/phi3-base", arch_family="phi3", num_layers=1),
+                max_rank=2,
+                donors=[
+                    DonorSpec(
+                        name="d1",
+                        model_id="org/phi3-donor",
+                        band_weights={"0:2": 1.0},
+                        module_weights={"attn": 0.0, "mlp": 1.0},
+                    )
+                ],
+            )
+            delta_phi3 = compile_delta(recipe_phi3, {"d1": basis_dir}, device="cpu")
+            self.assertEqual(delta_phi3.arch.family, "phi3")
+            # Because PHI3_SPEC classifies qkv_proj as attn (weight=0.0) and gate_up_proj as mlp (weight=1.0),
+            # only gate_up_proj survives. Under the old generic_decoder bug both survived at weight=1.0.
+            self.assertEqual(list(delta_phi3.factors.keys()), ["model.layers.0.mlp.gate_up_proj.weight"])
+
+            # Explicit arch_family is also not silently overwritten by a mismatched manifest arch_family.
+            (basis_dir / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "2.0",
+                        "arch_family": "qwen2",
+                        "config_check": {"base_config_sha256": "deadbeef"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            delta_phi3_no_override = compile_delta(recipe_phi3, {"d1": basis_dir}, device="cpu")
+            self.assertEqual(delta_phi3_no_override.arch.family, "phi3")
+            self.assertEqual(
+                list(delta_phi3_no_override.factors.keys()),
+                ["model.layers.0.mlp.gate_up_proj.weight"],
+            )
+
+            # model_type alone (arch=None, arch_family=None) resolves through the registry too.
+            (basis_dir / "manifest.json").write_text(
+                json.dumps({"schema_version": "2.0", "config_check": {"base_config_sha256": "deadbeef"}}),
+                encoding="utf-8",
+            )
+            recipe_q3 = RecipeSpec(
+                slug="unit/qwen3-model-type",
+                title="Qwen3 model_type without legacy arch",
+                description="Ensure arch=None with model_type=qwen3 resolves qwen2 family.",
+                base_model=BaseModelSpec(model_id="org/qwen3-base", model_type="qwen3", num_layers=1),
+                max_rank=2,
+                donors=[DonorSpec(name="d1", model_id="org/qwen3-donor", band_weights={"0:2": 1.0})],
+            )
+            delta_q3 = compile_delta(recipe_q3, {"d1": basis_dir}, device="cpu")
+            self.assertEqual(delta_q3.arch.family, "qwen2")
+
+            # Explicit generic_decoder declaration stays authoritative over manifest arch_family.
+            (basis_dir / "manifest.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "2.0",
+                        "arch_family": "qwen2",
+                        "config_check": {"base_config_sha256": "deadbeef"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            recipe_explicit_generic = RecipeSpec(
+                slug="unit/explicit-generic",
+                title="Explicit generic_decoder",
+                description="Explicit generic_decoder must not be overwritten by donor manifest.",
+                base_model=BaseModelSpec(
+                    model_id="org/generic-base",
+                    arch_family="generic_decoder",
+                    num_layers=1,
+                ),
+                max_rank=2,
+                donors=[DonorSpec(name="d1", model_id="org/generic-donor", band_weights={"0:2": 1.0})],
+            )
+            delta_generic = compile_delta(recipe_explicit_generic, {"d1": basis_dir}, device="cpu")
+            self.assertEqual(delta_generic.arch.family, "generic_decoder")
+
+            # Omitted arch metadata still infers from donor manifest arch_family.
+            recipe_undeclared = RecipeSpec(
+                slug="unit/undeclared-arch",
+                title="Undeclared arch",
+                description="Omitted arch fields should still infer from donor manifest.",
+                base_model=BaseModelSpec(model_id="org/undeclared-base", num_layers=1),
+                max_rank=2,
+                donors=[DonorSpec(name="d1", model_id="org/undeclared-donor", band_weights={"0:2": 1.0})],
+            )
+            delta_inferred = compile_delta(recipe_undeclared, {"d1": basis_dir}, device="cpu")
+            self.assertEqual(delta_inferred.arch.family, "qwen2")
+
 
 if __name__ == "__main__":
     unittest.main()

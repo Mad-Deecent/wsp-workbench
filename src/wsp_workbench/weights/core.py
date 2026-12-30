@@ -729,7 +729,8 @@ def compile_delta(
     """Compile 1..N cached SVD donor bases using a RecipeSpec into a CompiledDelta."""
     dev = resolve_device(device)
     lora_dtype = resolve_lora_dtype(recipe.lora_dtype, dev)
-    arch = resolve_arch(recipe.base_model.arch)
+    declared = recipe.base_model.resolved_arch
+    arch = declared.spec if declared is not None else resolve_arch(None)
 
     readers: dict[str, Any] = {}
     manifests: dict[str, dict[str, Any]] = {}
@@ -745,7 +746,7 @@ def compile_delta(
             manifests[d.name] = manifest
             if base_sha is None:
                 base_sha = (manifest.get("config_check") or {}).get("base_config_sha256")
-            if arch.family == "generic_decoder" and manifest.get("arch_family"):
+            if declared is None and arch.family == "generic_decoder" and manifest.get("arch_family"):
                 arch = resolve_arch(manifest["arch_family"])
             sf_path = bdir / "svd_basis.safetensors"
             if not sf_path.exists():

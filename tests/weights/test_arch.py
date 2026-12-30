@@ -136,6 +136,62 @@ class TestArchTaxonomy(unittest.TestCase):
             d3 = discover_checkpoint_arch(p)
             self.assertEqual((d3.arch_family, d3.model_type, d3.source), ("generic_decoder", "mystery_net", "unknown"))
 
+    def test_arch_name_hints_owned_by_registry(self):
+        # Built-in families resolve via registry-owned heuristic hints.
+        cases = (
+            ("Qwen3ForCausalLM", "qwen2"),
+            ("LlamaForCausalLM", "llama"),
+            ("MistralForCausalLM", "llama"),
+            ("NanbeigeForCausalLM", "llama"),
+            ("Gemma2ForCausalLM", "gemma2"),
+            ("Phi3ForCausalLM", "phi3"),
+        )
+        for arch_cls, expected_family in cases:
+            disc = discover_checkpoint_arch({"architectures": [arch_cls]})
+            self.assertEqual(
+                (disc.arch_family, disc.source),
+                (expected_family, "heuristic_architectures"),
+                msg=arch_cls,
+            )
+
+        # Custom registration with arch_name_hints participates automatically.
+        register_arch(
+            ArchSpec(
+                family="hint_test_fam",
+                model_types=("hint_test_mt",),
+                arch_name_hints=("hintold",),
+            ),
+            replace=True,
+        )
+        d_custom = discover_checkpoint_arch({"architectures": ["HintOldForCausalLM"]})
+        self.assertEqual((d_custom.arch_family, d_custom.source), ("hint_test_fam", "heuristic_architectures"))
+
+        # Conflicting arch_name_hint registration fails closed.
+        with self.assertRaises(ValueError):
+            register_arch(
+                ArchSpec(
+                    family="hint_conflict_fam",
+                    model_types=("hint_conflict_mt",),
+                    arch_name_hints=("hintold",),
+                )
+            )
+
+        # Replacing a family removes stale arch_name_hints cleanly.
+        register_arch(
+            ArchSpec(
+                family="hint_test_fam",
+                model_types=("hint_test_mt",),
+                arch_name_hints=("hintnew",),
+            ),
+            replace=True,
+        )
+        self.assertEqual(
+            discover_checkpoint_arch({"architectures": ["HintOldForCausalLM"]}).source,
+            "unknown",
+        )
+        d_new = discover_checkpoint_arch({"architectures": ["HintNewForCausalLM"]})
+        self.assertEqual((d_new.arch_family, d_new.source), ("hint_test_fam", "heuristic_architectures"))
+
 
 if __name__ == "__main__":
     unittest.main()

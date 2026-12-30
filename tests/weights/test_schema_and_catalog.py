@@ -290,6 +290,82 @@ class TestSchemaAndCatalog(unittest.TestCase):
                 guardrails_passed=True,
             )
 
+    def test_unified_scorecard_binding_hex_and_metadata_checks(self):
+        recipe = RecipeSpec(
+            slug="unit/unified-binding",
+            title="Unified Binding",
+            description="Ensure recipe scorecard shares hex-digest and metadata checks.",
+            base_model=BaseModelSpec(model_id="org/base", arch="qwen3", num_layers=2),
+            max_rank=4,
+            donors=[DonorSpec(name="d1", model_id="org/d1", band_weights={"0:4": 1.0})],
+        )
+        self.assertIsNotNone(recipe.base_model.resolved_arch)
+        self.assertEqual(recipe.base_model.resolved_arch.spec.family, "qwen2")  # type: ignore[union-attr]
+        self.assertIsNone(BaseModelSpec(model_id="org/plain", num_layers=2).resolved_arch)
+
+        base_sc = ScorecardSpec(
+            recipe_slug="unit/unified-binding",
+            recipe_sha256=recipe.canonical_sha256(),
+            dataset_name="d",
+            dataset_n=10,
+            dataset_md5="abc",
+            n_errors=0,
+            vs_base=ContrastStats(delta=0.1, ci95=(0.01, 0.2), perm_p=0.01),
+            vs_spectrum_matched_randctrl=ContrastStats(delta=0.1, ci95=(0.01, 0.2), perm_p=0.01),
+            guardrails_passed=True,
+        )
+
+        # Malformed non-SHA256 recipe_sha256 is rejected consistently with EnsembleScorecardSpec.
+        sc_bad_hex = base_sc.model_copy(update={"recipe_sha256": "not-a-sha256"})
+        self.assertTrue(
+            any("64 lowercase hexadecimal" in f for f in sc_bad_hex.verify_scorecard_gates(recipe))
+        )
+
+        # Uppercase hex normalizes and matches canonical digest.
+        sc_upper = base_sc.model_copy(update={"recipe_sha256": recipe.canonical_sha256().upper()})
+        self.assertEqual(sc_upper.verify_scorecard_gates(recipe), [])
+
+        # Present-but-mismatched metadata fails even when require_metadata=False.
+        sc_wrong_base = base_sc.model_copy(update={"base_model_id": "org/other-base"})
+        self.assertTrue(
+            any("base_model_id mismatch" in f for f in sc_wrong_base.verify_scorecard_gates(recipe))
+        )
+        sc_wrong_fam = base_sc.model_copy(update={"arch_family": "llama"})
+        self.assertTrue(
+            any("arch_family mismatch" in f for f in sc_wrong_fam.verify_scorecard_gates(recipe))
+        )
+        sc_wrong_mt = base_sc.model_copy(update={"model_type": "qwen2"})
+        self.assertTrue(
+            any("model_type mismatch" in f for f in sc_wrong_mt.verify_scorecard_gates(recipe))
+        )
+
+        # Model-type-only Scorecard metadata resolves its implied family against family-only Recipes.
+        qwen2_recipe = RecipeSpec(
+            slug="unit/family-only",
+            title="Family Only",
+            description="Ensure model_type-only scorecard metadata checks implied arch family.",
+            base_model=BaseModelSpec(model_id="org/base", arch="qwen2", num_layers=2),
+            max_rank=4,
+            donors=[DonorSpec(name="d1", model_id="org/d1", band_weights={"0:4": 1.0})],
+        )
+        sc_fam_only = base_sc.model_copy(
+            update={"recipe_slug": qwen2_recipe.slug, "recipe_sha256": qwen2_recipe.canonical_sha256()}
+        )
+        # Legacy Scorecard with no architecture metadata stays accepted when require_metadata=False.
+        self.assertEqual(sc_fam_only.verify_scorecard_gates(qwen2_recipe), [])
+        # Compatible model_type-only metadata (qwen3 belongs to qwen2 family) passes.
+        self.assertEqual(
+            sc_fam_only.model_copy(update={"model_type": "qwen3"}).verify_scorecard_gates(qwen2_recipe),
+            [],
+        )
+        # Incompatible model_type-only metadata (phi3 belongs to phi3 family != qwen2) fails.
+        self.assertTrue(
+            any(
+                "arch_family mismatch" in f
+                for f in sc_fam_only.model_copy(update={"model_type": "phi3"}).verify_scorecard_gates(qwen2_recipe)
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
