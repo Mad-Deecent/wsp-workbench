@@ -949,3 +949,41 @@ def test_synthesized_live_edges_require_affirmative_preregistration(tmp_path: Pa
     assert node_prereg["provenance_status"] == "preregistered"
     assert edge_prereg_sha["provenance_status"] == "preregistered"
     assert node_prereg_sha["provenance_status"] == "preregistered"
+
+
+def test_prior_art_and_branch_recommendation_validation() -> None:
+    manifest_path = REPO_ROOT / "docs" / "research" / "lineage.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert validate_lineage_manifest(manifest) == []
+
+    q_by_id = {q["id"]: q for q in manifest["questions"]}
+    for qid in ("Q1", "Q2", "Q3", "Q4", "Q5", "CHARTER_A", "CHARTER_B"):
+        q = q_by_id[qid]
+        assert q.get("research_classification") in {
+            "replication",
+            "engineering_validation",
+            "extension",
+            "potentially_novel",
+            "redundant",
+        }
+        assert q.get("branch_recommendation") in {"continue", "consolidate", "defer", "retire"}
+        assert isinstance(q.get("prior_art"), list) and len(q["prior_art"]) >= 1
+        assert isinstance(q.get("differentiation"), str) and q["differentiation"].strip()
+        assert isinstance(q.get("recommendation_rationale"), str) and q["recommendation_rationale"].strip()
+
+    snap = compile_snapshot(repo_root=REPO_ROOT, generated_at="2026-12-30T20:20:00Z")
+    snap_q4 = next(q for q in snap["questions"] if q["id"] == "Q4")
+    assert snap_q4["branch_recommendation"] == "continue"
+    assert any("2610.32046" in p["ref"] for p in snap_q4["prior_art"])
+
+    bad_class = json.loads(json.dumps(manifest))
+    bad_class["questions"][0]["research_classification"] = "speculative"
+    assert any("research_classification" in e for e in validate_lineage_manifest(bad_class))
+
+    bad_rec = json.loads(json.dumps(manifest))
+    bad_rec["questions"][0]["branch_recommendation"] = "maybe"
+    assert any("branch_recommendation" in e for e in validate_lineage_manifest(bad_rec))
+
+    bad_pa = json.loads(json.dumps(manifest))
+    bad_pa["questions"][0]["prior_art"] = [{"citation": "Only title"}]
+    assert any("prior_art[0]" in e for e in validate_lineage_manifest(bad_pa))

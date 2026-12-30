@@ -18,6 +18,8 @@ Do not rely on chat summaries alone when modifying schemas, CLI contracts, servi
 
 ## Core Invariants & Guardrails
 
+- **Product priority hierarchy:** Accessibility on modest consumer hardware and verifiable private deployment come first; original research is secondary. Treat established research as an implementation opportunity, keep replication and engineering validation as legitimate deliverables, and prefer simpler mechanisms whenever evidence shows equivalent or superior practical utility relative to compute cost and operational complexity.
+- **Standing prior-art & decision-impact gate:** Before opening a new experimental branch or committing substantial compute, establish and record (a) what is already known from primary literature and prior ledger runs (distinguishing observation from interpretation), (b) what specifically remains unknown, (c) why the experiment is necessary (classified as `replication`, `engineering_validation`, `extension`, or `potentially_novel`), and (d) what result would materially change our engineering decisions or scientific understanding.
 - **Stick to `GLOSSARY.md` vocabulary:** use exact canonical terms (`Base Checkpoint`, `Architecture Family`, `Model Type`, `Cartridge`, `Donor Basis`, `Recipe`, `Scorecard`, `Role`, `Ensemble`, `Swarm`, `Task`, `Sandbox`, `Cartridge Proxy`, `Live Steward`, `Canary Gate`, `Sandbox Auth Proxy`, `Message Board`, `Evaluator`). Do not invent ad-hoc terms in code, docs, or PR titles without agreeing on them with the maintainer and updating `GLOSSARY.md`.
 - **Lean core wheel ([ADR-0004](docs/adr/0004-unified-single-package-optional-extras.md)):** keep `wsp_workbench.__init__`, `wsp_workbench.cli`, and core modules free of top-level imports of `torch`, `numpy`, `safetensors`, `transformers`, `peft`, `openevolve`, `legion`, and `mcp`. Import optional extras lazily inside commands/functions with actionable install hints.
 - **Separate proxy trust boundaries ([ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md), [ADR-0005](docs/adr/0005-ensemble-manifest-and-managed-proxy-lifecycle.md)):** never run `CartridgeProxyServer` in-process with `HostLLMProxy`. Managed `wsp serve proxy` subprocesses must bind to loopback with ephemeral ports, token-authenticated admin routes passed via environment (never argv or sandbox configs), and parent-death monitoring.
@@ -69,5 +71,6 @@ pytest -v tests/integration/ experiments/test_*.py
 Before opening a PR:
 - Confirm `git status` and `git diff --stat` contain only intentional files.
 - Verify any changed CLI flags, outputs, and relative Markdown links against the live repo.
+- Run a private-deployment check verifying no accidental cloud endpoint defaults, unintended outbound network calls, or undeclared external dependencies in `src/`.
 - Run a secret/path/hostname leak scan across all modified files.
 - Note clearly in the PR description what was verified and what remains unverified (for example, live GPU or Docker tests skipped in offline environments).

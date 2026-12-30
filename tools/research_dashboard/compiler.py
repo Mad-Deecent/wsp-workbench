@@ -81,6 +81,18 @@ BRANCH_TYPES = frozenset(
 
 PROVENANCE_STATUSES = frozenset({"preregistered", "reconstructed", "inferred", "unknown"})
 
+RESEARCH_CLASSIFICATIONS = frozenset(
+    {
+        "replication",
+        "engineering_validation",
+        "extension",
+        "potentially_novel",
+        "redundant",
+    }
+)
+
+BRANCH_RECOMMENDATIONS = frozenset({"continue", "consolidate", "defer", "retire"})
+
 CHANGE_CATEGORIES = frozenset(
     {
         "finding",
@@ -419,6 +431,34 @@ def _normalize_telemetry(
     return out
 
 
+def _validate_prior_art_fields(
+    obj: dict[str, Any], *, label: str, errors: list[str]
+) -> None:
+    """Validate optional prior-art, classification, and recommendation metadata."""
+    rc = obj.get("research_classification")
+    if rc is not None and rc not in RESEARCH_CLASSIFICATIONS:
+        errors.append(f"{label} invalid research_classification: {rc!r}")
+    br = obj.get("branch_recommendation")
+    if br is not None and br not in BRANCH_RECOMMENDATIONS:
+        errors.append(f"{label} invalid branch_recommendation: {br!r}")
+    for opt_text in ("differentiation", "recommendation_rationale"):
+        val = obj.get(opt_text)
+        if val is not None and (not isinstance(val, str) or not val.strip()):
+            errors.append(f"{label} {opt_text} must be a non-empty string when present")
+    pa = obj.get("prior_art")
+    if pa is not None:
+        if not isinstance(pa, list):
+            errors.append(f"{label} prior_art must be a list")
+        else:
+            for p_idx, item in enumerate(pa):
+                if not isinstance(item, dict):
+                    errors.append(f"{label} prior_art[{p_idx}] must be an object")
+                    continue
+                for req in ("citation", "ref", "overlap"):
+                    if not isinstance(item.get(req), str) or not item[req].strip():
+                        errors.append(f"{label} prior_art[{p_idx}] missing non-empty {req}")
+
+
 def validate_lineage_manifest(manifest: dict[str, Any]) -> list[str]:
     """Validate `docs/research/lineage.json` invariants and return a list of errors."""
     errors: list[str] = []
@@ -451,6 +491,7 @@ def validate_lineage_manifest(manifest: dict[str, Any]) -> list[str]:
         for req in ("title", "plain_english_question", "summary"):
             if not isinstance(q.get(req), str) or not q[req].strip():
                 errors.append(f"questions[{idx}] ({qid}) missing non-empty {req}")
+        _validate_prior_art_fields(q, label=f"questions[{idx}] ({qid})", errors=errors)
 
     nodes = manifest.get("nodes")
     if not isinstance(nodes, list) or not nodes:
@@ -496,6 +537,7 @@ def validate_lineage_manifest(manifest: dict[str, Any]) -> list[str]:
         for req in ("title", "plain_english_summary"):
             if not isinstance(node.get(req), str) or not node[req].strip():
                 errors.append(f"nodes[{idx}] ({nid}) missing non-empty {req}")
+        _validate_prior_art_fields(node, label=f"nodes[{idx}] ({nid})", errors=errors)
 
     edges = manifest.get("edges")
     if not isinstance(edges, list):
