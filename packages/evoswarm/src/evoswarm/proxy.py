@@ -492,21 +492,23 @@ class HostLLMProxy:
                         if resp_status >= 400:
                             error_class = proxy._classify_http_error(resp_status)
                             error_message = f"upstream HTTP {resp_status}"
-                except httpx.TimeoutException as exc:
+                except httpx.TimeoutException:
                     error_class = "timeout"
-                    error_message = str(exc)
+                    error_message = "upstream timeout"
                     if not headers_sent:
                         resp_status = 502
                         self._write_json(
-                            502, {"error": {"message": str(exc), "type": "proxy_error"}}
+                            502,
+                            {"error": {"message": error_message, "type": "proxy_error"}},
                         )
                 except httpx.HTTPError as exc:
                     error_class = "proxy_error"
-                    error_message = str(exc)
+                    error_message = f"upstream proxy error ({type(exc).__name__})"
                     if not headers_sent:
                         resp_status = 502
                         self._write_json(
-                            502, {"error": {"message": str(exc), "type": "proxy_error"}}
+                            502,
+                            {"error": {"message": error_message, "type": "proxy_error"}},
                         )
                 finally:
                     if method == "POST":
