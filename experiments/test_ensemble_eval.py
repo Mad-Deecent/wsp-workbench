@@ -1558,6 +1558,13 @@ def test_recover_zero_candidate_eval_result_verifies_and_fails_closed(tmp_path: 
     with pytest.raises(RuntimeError, match="Non-canonical"):
         ree.recover_zero_candidate_eval_result(out_dir)
 
+    # Invalid preflight baseline scores (bool, "NaN", "Infinity") MUST fail closed.
+    for bad_score in (True, "NaN", "Infinity", float("nan"), float("inf")):
+        bad_pf = [{**spans[0], "score": bad_score}, *spans[1:]]
+        (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in bad_pf) + "\n", encoding="utf-8")
+        with pytest.raises(RuntimeError, match="must be (numeric|finite)"):
+            ree.recover_zero_candidate_eval_result(out_dir)
+
     (tdir / "events.jsonl").write_text("\n".join(json.dumps(s) for s in spans) + "\n", encoding="utf-8")
     extra_tdir = out_dir / "traces" / "run2-zzz"
     extra_tdir.mkdir(parents=True)

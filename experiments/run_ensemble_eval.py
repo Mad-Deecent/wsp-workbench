@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -930,7 +931,16 @@ def recover_zero_candidate_eval_result(
         raise RuntimeError(
             f"Expected exactly 1 preflight baseline span in {events_path}, found {len(preflights)}"
         )
-    baseline_score = float(preflights[0]["score"])
+    raw_score = preflights[0].get("score")
+    if isinstance(raw_score, bool) or not isinstance(raw_score, (int, float)):
+        raise RuntimeError(
+            f"Preflight baseline score must be numeric in {events_path}, got {raw_score!r}"
+        )
+    baseline_score = float(raw_score)
+    if not math.isfinite(baseline_score):
+        raise RuntimeError(
+            f"Preflight baseline score must be finite in {events_path}, got {raw_score!r}"
+        )
 
     trace_stats = _summarize_proxy_trace(str(events_path), run_id)
     if trace_stats["bad_lines"] > 0:
@@ -1083,7 +1093,7 @@ def recover_zero_candidate_eval_result(
         "recovered_from_artifacts": True,
     }
     (out_p / "eval_result.json").write_text(
-        json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(record, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8"
     )
     return record
 
