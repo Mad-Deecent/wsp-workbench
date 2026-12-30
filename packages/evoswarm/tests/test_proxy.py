@@ -69,6 +69,7 @@ def test_host_llm_proxy_injects_key_and_enforces_budget() -> None:
                 "completion_tokens": 20,
                 "total_tokens": 50,
                 "blocked": 1,
+                "estimated_usage_requests": 0,
             }
     finally:
         upstream.shutdown()
@@ -416,6 +417,7 @@ def test_host_llm_proxy_fail_closed_fallback_when_json_omits_usage() -> None:
             assert stats["completion_tokens"] == 30
             assert stats["prompt_tokens"] >= 1
             assert stats["total_tokens"] == stats["prompt_tokens"] + stats["completion_tokens"]
+            assert stats["estimated_usage_requests"] == 1
 
             # Next request should be blocked because fallback charged ~42+ tokens against 55 budget.
             r2 = httpx.post(
@@ -471,6 +473,7 @@ def test_host_llm_proxy_fail_closed_fallback_when_sse_omits_usage() -> None:
             assert stats["completion_tokens"] == 30
             assert stats["prompt_tokens"] >= 1
             assert stats["total_tokens"] == stats["prompt_tokens"] + stats["completion_tokens"]
+            assert stats["estimated_usage_requests"] == 1
 
             r2 = httpx.post(
                 f"{proxy.url}/chat/completions",

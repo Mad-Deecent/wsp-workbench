@@ -464,7 +464,9 @@ def test_run_evolve_propagates_bound_evaluator_into_swarm_llm(
     swarm_llm = m_cfg.init_client(m_cfg)
     assert isinstance(swarm_llm, SwarmLLM)
     assert isinstance(swarm_llm.candidate_evaluator, SandboxedEvaluator)
-    assert swarm_llm.candidate_evaluator is captured["evaluator"]
+    assert isinstance(captured["evaluator"], SandboxedEvaluator)
+    assert captured["evaluator"].eval_phase == "final"
+    assert swarm_llm.candidate_evaluator.eval_phase == "selection"
     assert swarm_llm.candidate_evaluator.run_id == "r-docker-tel"
     assert swarm_llm.candidate_evaluator.events_jsonl == str(events_path)
     assert swarm_llm.candidate_evaluator.otlp_endpoint == "http://127.0.0.1:4318"
@@ -490,7 +492,8 @@ def test_run_evolve_propagates_bound_evaluator_into_swarm_llm(
     m_cfg2 = cfg2.llm.models[0]  # type: ignore[attr-defined]
     swarm_llm2 = m_cfg2.init_client(m_cfg2)
     assert isinstance(swarm_llm2, SwarmLLM)
-    assert swarm_llm2.candidate_evaluator is captured["evaluator"]
+    assert captured["evaluator"].eval_phase == "final"  # type: ignore[attr-defined]
+    assert swarm_llm2.candidate_evaluator.eval_phase == "selection"
     assert callable(getattr(swarm_llm2.candidate_evaluator, "evaluate_source", None))
     eval_res = swarm_llm2._evaluate_candidate_sync("x = 2\n")
     assert eval_res.metrics["combined_score"] == 2.5
@@ -502,5 +505,142 @@ def test_run_evolve_propagates_bound_evaluator_into_swarm_llm(
     assert any(
         r.get("name") == "evoswarm.eval.candidate"
         and r.get("evoswarm.run_id") == "r-local-tel"
+        and r.get("evoswarm.eval_phase") == "selection"
         for r in lines
     )
+
+
+def test_swarm_selection_timeout_budget_scales_with_candidates(tmp_path: Path) -> None:
+    from evoswarm.evolve_bridge import (
+        GeneratorSpec,
+        OpenEvolveClientFactory,
+        RunSpec,
+        SandboxSpec,
+        build_openevolve_config,
+    )
+
+    prog = tmp_path / "prog.py"
+    ev = tmp_path / "ev.py"
+    cfg_yaml = tmp_path / "cfg_60.yaml"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev.write_text("def evaluate(p):\n    return {'combined_score': 1.0}\n", encoding="utf-8")
+    cfg_yaml.write_text("evaluator:\n  timeout: 60\n", encoding="utf-8")
+
+    cfg_on = build_openevolve_config(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            config_path=cfg_yaml,
+            sandbox=SandboxSpec(backend="local", eval_sandbox="none"),
+            generator=GeneratorSpec(
+                mode="swarm",
+                model="m-test",
+                swarm_agents=3,
+                pi_slot_timeout=150.0,
+                select_best=True,
+            ),
+        )
+    )
+    m_on = cfg_on.llm.models[0]
+    assert isinstance(m_on.init_client, OpenEvolveClientFactory)
+    assert cfg_on.evaluator.timeout == 120
+    assert m_on.init_client.selection_budget_s == 4 * 120.0
+    assert m_on.timeout >= 150 + 90 + 4 * 120
+
+    cfg_off = build_openevolve_config(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            config_path=cfg_yaml,
+            sandbox=SandboxSpec(backend="local", eval_sandbox="none"),
+            generator=GeneratorSpec(
+                mode="swarm",
+                model="m-test",
+                swarm_agents=3,
+                pi_slot_timeout=150.0,
+                select_best=False,
+            ),
+        )
+    )
+    m_off = cfg_off.llm.models[0]
+    assert isinstance(m_off.init_client, OpenEvolveClientFactory)
+    assert m_off.init_client.selection_budget_s == 0.0
+    assert m_off.timeout >= 150 + 90
+    assert m_off.timeout < m_on.timeout
+
+    cfg_roles = build_openevolve_config(
+        RunSpec(
+            initial_program=prog,
+            evaluator=ev,
+            config_path=cfg_yaml,
+            sandbox=SandboxSpec(backend="local", eval_sandbox="none"),
+            generator=GeneratorSpec(
+                mode="swarm",
+                model="m-test",
+                swarm_agents=2,
+                role_models={"a": "m1", "b": "m2", "c": "m3", "d": "m4"},
+                pi_slot_timeout=100.0,
+                select_best=True,
+            ),
+        )
+    )
+    m_roles = cfg_roles.llm.models[0]
+    assert isinstance(m_roles.init_client, OpenEvolveClientFactory)
+    assert m_roles.init_client.selection_budget_s == 5 * 120.0
+    assert m_roles.timeout >= 100 + 90 + 5 * 120
+
+
+def test_eval_phase_separates_selection_and_final_telemetry_cursors(
+    tmp_path: Path,
+) -> None:
+    import uuid
+
+    prog = tmp_path / "prog.py"
+    ev_high = tmp_path / "ev_high.py"
+    ev_final = tmp_path / "ev_final.py"
+    events_path = tmp_path / "events.jsonl"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev_high.write_text("def evaluate(p):\n    return {'combined_score': 100.0}\n", encoding="utf-8")
+    ev_final.write_text("def evaluate(p):\n    return {'combined_score': 10.0}\n", encoding="utf-8")
+    run_id = f"phase-{uuid.uuid4().hex[:8]}"
+
+    # Rejected/selection candidate with huge score must NOT shift the final cursor or best-so-far.
+    run_evaluator_local(
+        ev_high,
+        prog,
+        run_id=run_id,
+        eval_phase="selection",
+        events_jsonl=events_path,
+    )
+    run_evaluator_local(
+        ev_final,
+        prog,
+        run_id=run_id,
+        eval_phase="final",
+        events_jsonl=events_path,
+    )
+    run_evaluator_local(
+        ev_high,
+        prog,
+        run_id=run_id,
+        eval_phase="final",
+        events_jsonl=events_path,
+    )
+
+    records = [
+        json.loads(line)
+        for line in events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    sel = [r for r in records if r.get("evoswarm.eval_phase") == "selection"]
+    fin = [r for r in records if r.get("evoswarm.eval_phase") == "final"]
+    assert len(sel) == 1
+    assert sel[0]["evoswarm.iter"] == 1
+    assert sel[0]["score_delta"] == 0.0
+    assert len(fin) == 2
+    assert fin[0]["evoswarm.iter"] == 1
+    assert fin[0]["score"] == 10.0
+    assert fin[0]["score_delta"] == 0.0
+    assert fin[1]["evoswarm.iter"] == 2
+    assert fin[1]["score"] == 100.0
+    assert fin[1]["score_delta"] == 90.0

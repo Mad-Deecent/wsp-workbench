@@ -266,6 +266,57 @@ def test_swarm_evaluate_candidate_uses_evaluate_source_and_emits_telemetry(
 
 
 @pytest.mark.asyncio
+async def test_swarm_slow_candidate_evaluator_completes_under_derived_budget() -> None:
+    import asyncio
+    import time
+
+    from openevolve.evaluation_result import EvaluationResult
+
+    from evoswarm.evolve_bridge import swarm_selection_budget_s
+
+    per_eval_timeout_s = 0.5
+    selection_budget = swarm_selection_budget_s(
+        swarm_agents=3,
+        role_models=None,
+        eval_timeout_s=per_eval_timeout_s,
+        select_best=True,
+    )
+    assert selection_budget == 4 * per_eval_timeout_s
+
+    seed = "def score():\n    return 0\n"
+
+    def _sb_factory(sid: str) -> _FakeSandbox:
+        val = 10 if "explorer" in sid else 2
+        return _FakeSandbox(f"def score():\n    return {val}\n", f"HYPOTHESIS: {sid}\nCHANGE: ok")
+
+    def _slow_eval(code: str) -> EvaluationResult:
+        # Exceeds a single eval_timeout_s * 1 budget sequentially (4 * 0.2s = 0.8s > 0.5s),
+        # but completes comfortably under the derived (n_specialists + 1) * eval_timeout_s budget.
+        time.sleep(0.2)
+        score = 10.0 if "return 10" in code else 2.0
+        return EvaluationResult(metrics={"combined_score": score}, artifacts={})
+
+    swarm = SwarmLLM(
+        model="m",
+        api_base="http://router.local/v1",
+        program_filename="sol.py",
+        seed_code=seed,
+        sandbox_backend="local",
+        sandbox_factory=_sb_factory,
+        synthesizer=_StubLLM("```python\ndef score():\n    return 3\n```"),
+        candidate_evaluator=_slow_eval,
+        timeout_s=per_eval_timeout_s,
+    )
+    out = await asyncio.wait_for(
+        swarm.generate("improve sol.py"),
+        timeout=selection_budget + 2.0,
+    )
+    assert "return 10" in out
+    assert swarm.last_selection is not None
+    assert swarm.last_selection["winner"] == "explorer"
+
+
+@pytest.mark.asyncio
 async def test_vllm_openai_llm_thinking_and_usage() -> None:
     with respx.mock(assert_all_called=True) as router:
         route = router.post("http://router.local/v1/chat/completions").mock(

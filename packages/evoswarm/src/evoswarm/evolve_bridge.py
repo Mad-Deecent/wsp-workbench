@@ -5,13 +5,14 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import socket
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -43,6 +44,25 @@ EvolveMode = Literal["vllm", "pi", "swarm"]
 EvalSandboxMode = Literal["auto", "none", "docker", "substrate"]
 
 
+def _has_separate_evaluator_models(
+    oe_cfg: OpenEvolveConfig, *, proxy_url: str = ""
+) -> bool:
+    """Return True when evaluator LLM models are distinct from `llm.models` or bypass the proxy."""
+    eval_models = list(getattr(oe_cfg.llm, "evaluator_models", None) or ())
+    if not eval_models:
+        return False
+    gen_model_ids = {id(m) for m in (getattr(oe_cfg.llm, "models", None) or ())}
+    if any(id(m) not in gen_model_ids for m in eval_models):
+        return True
+    if bool(getattr(oe_cfg.evaluator, "use_llm_feedback", False)) and proxy_url:
+        norm_proxy = proxy_url.rstrip("/")
+        return any(
+            (getattr(m, "api_base", "") or "").rstrip("/") != norm_proxy
+            for m in eval_models
+        )
+    return False
+
+
 def _normalize_role_models(
     role_models: tuple[tuple[str, str], ...] | dict[str, str] | None,
 ) -> dict[str, str]:
@@ -51,6 +71,20 @@ def _normalize_role_models(
     if isinstance(role_models, dict):
         return {str(k): str(v) for k, v in role_models.items()}
     return {str(k): str(v) for k, v in role_models}
+
+
+def swarm_selection_budget_s(
+    *,
+    swarm_agents: int,
+    role_models: tuple[tuple[str, str], ...] | dict[str, str] | None,
+    eval_timeout_s: float,
+    select_best: bool,
+) -> float:
+    """Upper-bound wall budget for sequential `SwarmLLM._select_best_candidate` grading."""
+    if not select_best:
+        return 0.0
+    n_specialists = max(2, int(swarm_agents), len(_normalize_role_models(role_models)))
+    return float(n_specialists + 1) * float(eval_timeout_s)
 
 
 @dataclass(frozen=True)
@@ -128,6 +162,7 @@ class _LocalTelemetryEvaluator:
     otlp_endpoint: str
     service_name: str
     program_filename: str = "solution.py"
+    eval_phase: str = ""
 
     def evaluate_source(self, program_source: str) -> Any:
         with tempfile.TemporaryDirectory(prefix="evoswarm-local-eval-") as tmp:
@@ -141,6 +176,7 @@ class _LocalTelemetryEvaluator:
             Path(program_path),
             timeout_s=self.timeout_s,
             run_id=self.run_id,
+            eval_phase=self.eval_phase,
             events_jsonl=self.events_jsonl or None,
             otlp_endpoint=self.otlp_endpoint or None,
             service_name=self.service_name or None,
@@ -321,6 +357,16 @@ class OpenEvolveClientFactory:
             eff_synth_api_key if eff_synth_base_url else synthesizer_api_key
         )
         self.candidate_evaluator = candidate_evaluator
+        self.selection_budget_s = (
+            swarm_selection_budget_s(
+                swarm_agents=self.swarm_agents,
+                role_models=self.role_models,
+                eval_timeout_s=self.eval_timeout_s,
+                select_best=self.select_best,
+            )
+            if self.mode == "swarm"
+            else 0.0
+        )
 
     def __eq__(self, other: object) -> bool:
         return isinstance(other, OpenEvolveClientFactory) and self.__dict__ == other.__dict__
@@ -502,7 +548,20 @@ def build_openevolve_config(
             candidate_evaluator=candidate_evaluator,
         )
         if gen.mode in ("pi", "swarm"):
-            m_cfg.timeout = max(int(m_cfg.timeout or 0), int(gen.pi_slot_timeout) + 90)
+            selection_s = (
+                swarm_selection_budget_s(
+                    swarm_agents=gen.swarm_agents,
+                    role_models=gen.role_models,
+                    eval_timeout_s=eval_timeout_s,
+                    select_best=gen.select_best,
+                )
+                if gen.mode == "swarm"
+                else 0.0
+            )
+            m_cfg.timeout = max(
+                int(m_cfg.timeout or 0),
+                int(gen.pi_slot_timeout) + 90 + math.ceil(selection_s),
+            )
 
     return oe
 
@@ -571,6 +630,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 events_jsonl=resolved_events,
                 otlp_endpoint=resolved_otlp,
                 service_name=resolved_service,
+                eval_phase="final",
             )
         elif resolved_events or resolved_otlp:
             oe_eval = _LocalTelemetryEvaluator(
@@ -581,8 +641,11 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                 otlp_endpoint=resolved_otlp,
                 service_name=resolved_service,
                 program_filename=prog_path.name,
+                eval_phase="final",
             )
-        candidate_evaluator = oe_eval if not isinstance(oe_eval, str) else None
+        candidate_evaluator = (
+            replace(oe_eval, eval_phase="selection") if not isinstance(oe_eval, str) else None
+        )
         oe_cfg = build_openevolve_config(
             spec,
             board=board,
@@ -710,17 +773,52 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
             proxy_stats = proxy_obj.stats()
     wall_s = round(time.monotonic() - t0, 2)
 
-    totals = extract_usage_totals(out_path)
-    if proxy_stats is not None and int(proxy_stats.get("total_tokens", 0) or 0) > 0:
-        p_tok = int(proxy_stats.get("prompt_tokens", 0) or 0)
-        c_tok = int(proxy_stats.get("completion_tokens", 0) or 0)
-        t_tok = int(proxy_stats.get("total_tokens", p_tok + c_tok) or (p_tok + c_tok))
-        totals = {
-            **totals,
-            "prompt_tokens": p_tok,
-            "completion_tokens": c_tok,
-            "total_tokens": t_tok,
+    openevolve_totals = extract_usage_totals(out_path)
+    openevolve_tokens = {
+        "prompt_tokens": int(openevolve_totals.get("prompt_tokens", 0) or 0),
+        "completion_tokens": int(openevolve_totals.get("completion_tokens", 0) or 0),
+        "total_tokens": int(openevolve_totals.get("total_tokens", 0) or 0),
+    }
+    proxy_tokens = (
+        {
+            "prompt_tokens": int(proxy_stats.get("prompt_tokens", 0) or 0),
+            "completion_tokens": int(proxy_stats.get("completion_tokens", 0) or 0),
+            "total_tokens": int(proxy_stats.get("total_tokens", 0) or 0),
         }
+        if proxy_stats is not None
+        else None
+    )
+    proxy_estimated_usage = bool(
+        proxy_stats is not None
+        and int(proxy_stats.get("estimated_usage_requests", 0) or 0) > 0
+    )
+    has_separate_evaluator_models = _has_separate_evaluator_models(
+        oe_cfg, proxy_url=proxy_url
+    )
+    proxy_complete = bool(
+        proxy_stats is not None
+        and int(proxy_stats.get("total_tokens", 0) or 0) > 0
+        and not proxy_estimated_usage
+        and not has_separate_evaluator_models
+    )
+    if proxy_complete:
+        assert proxy_tokens is not None
+        totals = {
+            **openevolve_totals,
+            **proxy_tokens,
+        }
+        token_source = "proxy"
+    else:
+        totals = openevolve_totals
+        token_source = "openevolve_log_or_checkpoint"
+    token_accounting: dict[str, Any] = {
+        "source": token_source,
+        "proxy_complete": proxy_complete,
+        "proxy_estimated_usage": proxy_estimated_usage,
+        "has_separate_evaluator_models": has_separate_evaluator_models,
+        "proxy_tokens": proxy_tokens,
+        "openevolve_tokens": openevolve_tokens,
+    }
 
     norm_role_models = _normalize_role_models(gen.role_models)
     summary: dict[str, Any] = {
@@ -737,6 +835,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
         "best_artifacts": _decode_artifacts(result.best_program),
         "wall_seconds": wall_s,
         "out_dir": str(out_path),
+        "token_accounting": token_accounting,
         **totals,
     }
     if board_stats is not None:
@@ -765,4 +864,5 @@ __all__ = [
     "extract_usage_totals",
     "resolve_eval_sandbox",
     "run_evolve",
+    "swarm_selection_budget_s",
 ]

@@ -77,6 +77,7 @@ class HostLLMProxy:
         self._total_tokens = 0
         self._reserved_tokens = 0
         self._blocked = 0
+        self._estimated_usage_requests = 0
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -103,6 +104,7 @@ class HostLLMProxy:
                 "completion_tokens": self._completion_tokens,
                 "total_tokens": self._total_tokens,
                 "blocked": self._blocked,
+                "estimated_usage_requests": self._estimated_usage_requests,
             }
 
     def _resolve_upstream(self, request_path: str) -> tuple[str, str, str]:
@@ -160,10 +162,18 @@ class HostLLMProxy:
             self._reserved_tokens += reserved
             return reserved, clamped_max
 
-    def _release_and_record(self, reserved: int, usage: dict[str, Any] | None) -> None:
+    def _release_and_record(
+        self,
+        reserved: int,
+        usage: dict[str, Any] | None,
+        *,
+        usage_estimated: bool = False,
+    ) -> None:
         with self._lock:
             if reserved > 0:
                 self._reserved_tokens = max(0, self._reserved_tokens - reserved)
+            if usage_estimated:
+                self._estimated_usage_requests += 1
             if isinstance(usage, dict):
                 p = int(usage.get("prompt_tokens", 0) or 0)
                 c = int(usage.get("completion_tokens", 0) or 0)
@@ -225,7 +235,7 @@ class HostLLMProxy:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
         usage = parsed.get("usage") if isinstance(parsed, dict) else None
-        return usage if isinstance(usage, dict) else None
+        return usage if isinstance(usage, dict) and usage else None
 
     @staticmethod
     def _parse_sse_usage(line: str) -> dict[str, Any] | None:
@@ -477,7 +487,9 @@ class HostLLMProxy:
                         )
                 finally:
                     if method == "POST":
+                        usage_estimated = False
                         if usage is None and 200 <= resp_status < 300:
+                            usage_estimated = True
                             if sse_raw_bytes > 0:
                                 est_comp = (
                                     max(1, sse_completion_chars // 3)
@@ -491,7 +503,9 @@ class HostLLMProxy:
                                 "completion_tokens": est_comp,
                                 "total_tokens": est_prompt + est_comp,
                             }
-                        proxy._release_and_record(reserved, usage)
+                        proxy._release_and_record(
+                            reserved, usage, usage_estimated=usage_estimated
+                        )
                     proxy._emit_span(
                         trace_id=trace_id,
                         span_id=span_id,
