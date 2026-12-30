@@ -45,6 +45,7 @@ class HostLLMProxy:
         max_tokens_budget: int | None = None,
         default_reservation: int = 4096,
         timeout_s: float = 180.0,
+        drain_timeout_s: float = 10.0,
         route_upstreams: dict[str, tuple[str, str]] | None = None,
         telemetry: TelemetryExporter | None = None,
         run_id: str = "",
@@ -63,6 +64,7 @@ class HostLLMProxy:
         self.max_tokens_budget = max_tokens_budget
         self.default_reservation = max(1, int(default_reservation))
         self.timeout_s = float(timeout_s)
+        self.drain_timeout_s = max(0.0, float(drain_timeout_s))
         self.run_id = run_id
 
         self._owns_telemetry = False
@@ -509,12 +511,15 @@ class HostLLMProxy:
         if self._thread is not None:
             self._thread.join(timeout=5)
             self._thread = None
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + self.drain_timeout_s
         with self._in_flight_cond:
             while self._in_flight > 0:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    break
+                    raise TimeoutError(
+                        f"HostLLMProxy shutdown timed out with {self._in_flight} "
+                        "in-flight request handler(s)."
+                    )
                 self._in_flight_cond.wait(timeout=remaining)
         if self._owns_telemetry and self._telemetry is not None:
             self._telemetry.close()
