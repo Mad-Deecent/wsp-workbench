@@ -522,14 +522,17 @@ async def run_experiment(args: argparse.Namespace) -> dict[str, Any]:
             port=proxy_listen_port,
             max_tokens_budget=None,
             timeout_s=float(args.proxy_timeout_s),
+            drain_timeout_s=15.0,
         )
         proxy_stats: dict[str, int] = {}
+        proxy_drain_error = ""
         board_dump: dict[str, list[dict[str, Any]]] = {}
         ledger_stats: dict[str, Any] = {}
         swept: dict[str, Any] = {}
         agent_results: list[dict[str, Any]] = []
         config_record: dict[str, Any] = {}
-        with proxy:
+        proxy.__enter__()
+        try:
             ledger_port = ledger.start()
             board_port = board.bound_port
             proxy_port = int(proxy.url.rsplit(":", 1)[1].split("/", 1)[0])
@@ -632,8 +635,16 @@ async def run_experiment(args: argparse.Namespace) -> dict[str, Any]:
                     swept = sweep_substrate_actors(atespace=args.atespace, prefix=prefix)
                 except Exception as exc:  # noqa: BLE001
                     swept = {"error": str(exc)}
-        # Read proxy stats post-drain so all in-flight completions are accounted for.
+        finally:
+            try:
+                proxy.__exit__(None, None, None)
+            except TimeoutError as exc:
+                proxy_drain_error = str(exc)
+                logger.warning("Proxy drain timed out cleanly (continuing to summary): %s", exc)
+        # Read proxy stats post-drain so all completed requests are accounted for.
         proxy_stats = proxy.stats()
+        if proxy_drain_error:
+            proxy_stats["drain_timeout"] = 1  # type: ignore[assignment]
 
         judge_result = evaluate_with_upstream_judge(cache_dir, out_dir / "solution.json")
         parity_ok = int(judge_result["metrics"]["solved_count"]) == int(
