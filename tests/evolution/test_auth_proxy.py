@@ -843,3 +843,61 @@ def test_host_llm_proxy_releases_reservation_before_502_write_exactly_once(
         upstream.shutdown()
         upstream.server_close()
         t.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("reasons", "expected"),
+    [
+        (["stop", "length"], "length"),
+        (["length", "stop"], "stop"),
+    ],
+)
+def test_host_llm_proxy_records_last_non_empty_sse_finish_reason(
+    tmp_path: Path, reasons: list[str], expected: str
+) -> None:
+    events_path = tmp_path / f"events-{'-'.join(reasons)}.jsonl"
+
+    class _MultiFinishSSE(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            chunks = [
+                'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":null}]}\n\n',
+                f'data: {json.dumps({"choices": [{"delta": {}, "finish_reason": reasons[0]}]})}\n\n',
+                f'data: {json.dumps({"choices": [{"delta": {}, "finish_reason": reasons[1]}]})}\n\n',
+                'data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":4,"total_tokens":12}}\n\n',
+                "data: [DONE]\n\n",
+            ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for ch in chunks:
+                self.wfile.write(ch.encode("utf-8"))
+                self.wfile.flush()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _MultiFinishSSE)
+    t = threading.Thread(target=upstream.serve_forever, daemon=True)
+    t.start()
+    try:
+        with HostLLMProxy(
+            upstream_base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+            events_jsonl=events_path,
+        ) as proxy:
+            with httpx.stream(
+                "POST",
+                f"{proxy.url}/chat/completions",
+                json={"model": "test", "stream": True, "messages": []},
+                timeout=10,
+            ) as resp:
+                assert resp.status_code == 200
+                _ = resp.read()
+        ev = json.loads(events_path.read_text(encoding="utf-8").strip())
+        assert ev["finish_reason"] == expected
+        assert ev["total_tokens"] == 12
+    finally:
+        upstream.shutdown()
+        upstream.server_close()
+        t.join(timeout=5)
