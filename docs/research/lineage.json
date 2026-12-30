@@ -2517,16 +2517,16 @@
       "source": "find-q3-cp-parked",
       "target": "open-unchoked-cp-thinking",
       "branch_type": "follow_up",
-      "label": "Optional unchoked revisit (parked)",
-      "preceding_evidence": "Neither cohort tested thinking-ON with native context ceiling.",
-      "remaining_uncertainty": "True thinking-enabled unchoked effect size on circle packing.",
-      "experimental_delta": "Kept explicitly parked pending human decision.",
-      "expected_learning": "Only run if owner prioritizes closing Q3 over new domains.",
+      "label": "Unchoked 32K base audit (complete)",
+      "preceding_evidence": "Thinking-ON 6K truncated 72/72 controls; thinking-OFF 6K was non-significant (p_2s=0.2500).",
+      "remaining_uncertainty": "Whether the 6K failure was purely a truncation confound (comparative Cartridge vs control cohort remains unrun).",
+      "experimental_delta": "Ran seed 3001 base model at 32K ctx / max_tokens=24576 thinking-ON (0/12 truncations, 0.6464).",
+      "expected_learning": "Confirmed truncation elimination on base model; Q3 retired without launching an 18-run campaign.",
       "reconstructed_context": false,
       "reconstructed_from": [
         "docs/EXPERIMENT_TRACKER.md"
       ],
-      "provenance_status": "inferred"
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-hyp-q3-to-retired-rect",
