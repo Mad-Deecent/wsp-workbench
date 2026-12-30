@@ -411,6 +411,15 @@ def test_wave_timeout_and_partial_stdout_preserved_on_timeout() -> None:
     run_substrate_fanout_batch(tasks, concurrency=2, runner=runner_wave)
     assert float(_flag_value(runner_wave.calls[1]["cmd"], "--timeout")) == 90.0
 
+    # Heterogeneous [60, 60, 120] at concurrency 2 under FIFO dispatch: 180 + 30 = 210s.
+    het_tasks = [
+        FanoutTask(task_id="h1", code="pass", timeout_s=60.0),
+        FanoutTask(task_id="h2", code="pass", timeout_s=60.0),
+        FanoutTask(task_id="h3", code="pass", timeout_s=120.0),
+    ]
+    run_substrate_fanout_batch(het_tasks, concurrency=2, runner=runner_wave)
+    assert float(_flag_value(runner_wave.calls[2]["cmd"], "--timeout")) >= 210.0
+
     # TimeoutExpired with partial stdout (bytes) preserves completed tasks and times out only missing ones.
     partial_line = json.dumps({"id": "t1", "stdout": "done", "stderr": ""}).encode("utf-8") + b"\n"
     timeout_exc = subprocess.TimeoutExpired(
@@ -424,6 +433,34 @@ def test_wave_timeout_and_partial_stdout_preserved_on_timeout() -> None:
     assert records["t1"] == FanoutRecord(task_id="t1", stdout="done", stderr="", error="")
     assert "timed out" in records["t2"].error
     assert records["t2"].stderr == "hung on t2"
+
+
+def test_parse_fanout_jsonl_isolates_oversized_int_and_deep_nesting() -> None:
+    tasks = [
+        FanoutTask(task_id="ok", code="pass", timeout_s=5.0),
+        FanoutTask(task_id="missing", code="pass", timeout_s=5.0),
+    ]
+    huge_int_line = '{"id": "bad1", "x": ' + ("9" * 4500) + "}"
+    deep_nested_line = ("[" * 1200) + ("0") + ("]" * 1200)
+    good_line = json.dumps({"id": "ok", "stdout": "clean", "stderr": ""})
+    mixed_stdout = f"{huge_int_line}\n{deep_nested_line}\n{good_line}\n"
+
+    # Normal output path isolates bad lines and preserves valid sibling.
+    runner = FakeFanoutRunner(stdout=mixed_stdout)
+    records = run_substrate_fanout_batch(tasks, runner=runner)
+    assert records["ok"] == FanoutRecord(task_id="ok", stdout="clean", stderr="", error="")
+    assert records["missing"].error == "missing_result"
+
+    # TimeoutExpired partial output path isolates bad lines and preserves valid sibling.
+    timeout_exc = subprocess.TimeoutExpired(
+        cmd=["substrate-fanout"],
+        timeout=35.0,
+        output=mixed_stdout.encode("utf-8"),
+        stderr=b"partial",
+    )
+    timeout_records = run_substrate_fanout_batch(tasks, runner=FakeFanoutRunner(exc=timeout_exc))
+    assert timeout_records["ok"] == FanoutRecord(task_id="ok", stdout="clean", stderr="", error="")
+    assert "timed out" in timeout_records["missing"].error
 
 
 def test_duplicate_input_ids_rejected_and_duplicate_response_ids_fail_closed(tmp_path: Path) -> None:

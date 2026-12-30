@@ -128,11 +128,11 @@ def _decode_timeout_stream(stream: str | bytes | None) -> str:
 
 
 def _wave_timeout_s(tasks: Sequence[FanoutTask], eff_concurrency: int) -> float:
-    """Compute an LPT wave-aware outer timeout covering queued tasks plus headroom."""
+    """Compute a FIFO wave-aware outer timeout covering queued tasks plus headroom."""
     loads = [0.0] * eff_concurrency
-    for dur in sorted((max(0.0, float(t.timeout_s)) for t in tasks), reverse=True):
+    for task in tasks:
         idx = loads.index(min(loads))
-        loads[idx] += dur
+        loads[idx] += max(0.0, float(task.timeout_s))
     return max(loads) + 30.0
 
 
@@ -150,7 +150,7 @@ def _parse_fanout_jsonl(
             continue
         try:
             rec = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(rec, dict):
             continue
