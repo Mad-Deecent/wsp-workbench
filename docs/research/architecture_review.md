@@ -24,17 +24,17 @@ Re-auditing **actual runtime imports** and challenging **every proposed new abst
 
 ## 1. Verified Runtime Dependency Audit of Proposed Removals
 
-Every target below was checked across `src/`, `experiments/`, `hack/`, `tools/`, `tests/`, `examples/`, and `notebooks/`:
+Every target below was checked across `src/`, `experiments/`, `hack/`, `tools/`, `tests/`, `scripts/`, `.github/`, `examples/`, and `notebooks/`:
 
-| Module (`wsp_workbench.*`) | LOC | `src/` Callers | `experiments/` / `hack/` / `notebooks/` Callers | `tests/` Callers | True Removal / Move Blast Radius |
+| Module (`wsp_workbench.*`) | LOC | `src/` Callers | `experiments/` / `hack/` / `scripts/` / `.github/` / `notebooks/` Callers | `tests/` Callers | True Removal / Move Blast Radius |
 | :--- | ---: | :--- | :--- | :--- | :--- |
 | **`evolution.evaluators.binary_fuse`** | 733 | **0** | `experiments/{m3_harness,run_bff_swarm,verify_bff_head_to_head}.py` | `tests/evolution/test_telemetry_and_bff.py` | **Clean Phase 1 move** to `experiments/` (update 3 experiment imports + 1 test). |
-| **`serving.steward`** | 1,510 | **0** | **0** | `tests/serving/{test_admin_client,test_cartridge_id,test_telemetry_and_steward}.py`, `test_core_wheel_boundaries.py` | **Clean Phase 1 quarantine** to `experiments/` (update boundary/unit tests). |
+| **`serving.steward`** | 1,510 | **0** | `.github/workflows/ci.yml:49` *(import check)* | `tests/serving/{test_admin_client,test_cartridge_id,test_telemetry_and_steward}.py`, `test_core_wheel_boundaries.py` | **Clean Phase 1 quarantine** to `experiments/` (update CI import check + boundary/unit tests). |
 | **`serving.admin_client`** | 299 | `serving/steward.py` | `experiments/py_campaign_runner.py` | `tests/serving/test_admin_client.py`, `test_core_wheel_boundaries.py` | **Keep** while `CartridgeProxyServer` and `py_campaign_runner.py` exist (do not orphan). |
 | **`weights.scoring`** | 586 | `evolution/scaffold.py:243,326` *(string templates only)* | **0** | `tests/weights/test_scoring_and_cli.py` | **Phase 1 move after updating 2 template strings** in `scaffold.py`. |
-| **`evolution.legion`** + **`[legion]`** | 407 | `cli.py:953,1048` (+ `swarm_*_cmd`), `evolution/mcp.py:24–30`, `evolution/generators/pi_agent.py:262` *(2 JS helper imports from `legion.harbor.harnesses.pi`)* | **0** | `test_legion_bridge.py`, `test_ensemble.py:13`, `test_swarm_spec.py:12`, `test_ensemble_release_criterion.py:18`, `test_core_wheel_boundaries.py` | **4 coupling points must migrate BEFORE removal.** Also check `msgboard` transitive dependency (currently pulled via `[legion]`). |
+| **`evolution.legion`** + **`[legion]`** | 407 | `cli.py:953,1048` (+ `swarm_*_cmd`), `evolution/mcp.py:24–30`, `evolution/generators/pi_agent.py:262` *(2 JS helper imports from `legion.harbor.harnesses.pi`)* | **`.github/workflows/ci.yml:150,187–188`**, **`scripts/upstream_battery.py:325–340`** *(catches `ImportError` silently!)* | `test_legion_bridge.py`, **`test_cli_and_mcp.py:21–22,74`**, `test_ensemble.py:13`, `test_swarm_spec.py:12`, `test_ensemble_release_criterion.py:18`, `test_core_wheel_boundaries.py` | **6 coupling points (incl. CI + `upstream_battery.py`) must migrate BEFORE removal.** Also check `msgboard` transitive dependency (currently pulled via `[legion]`). |
 | **`evolution.mcp`** | 422 | `cli.py` (`mcp_cmd`) | **0** | `tests/evolution/test_cli_and_mcp.py`, `test_core_wheel_boundaries.py` | **Decouple from `legion` in Phase 1**; keep `[mcp]` as thin optional adapter. |
-| **`runtime.sandboxes.{actor_session,substrate}`** | 825 | **7 modules:** `runtime/sandboxes/__init__.py`, `evaluators/sandboxed.py` (`run_substrate_fanout_batch`), `cli.py` (`--sandbox`/`--eval-sandbox`/`--atespace`/`sandbox_gc_cmd`), `evolution/mcp.py`, `evolution/runner.py`, `generators/swarm.py`, `generators/pi_agent.py` | `experiments/sandbox_client.py`, `hack/experiments/lwe_collab_swarm/run_lwe_swarm.py` | `tests/evolution/test_generators.py`, `tests/runtime/test_sandboxes.py` | **NOT a trivial Phase 1 move — Phase 2 multi-module decoupling.** Requires removing hardcoded `Literal["local", "docker", "substrate"]` unions and `fanout` wiring cleanly. |
+| **`runtime.sandboxes.{actor_session,substrate}`** | 825 | **7 modules:** `runtime/sandboxes/__init__.py`, `evaluators/sandboxed.py` (`run_substrate_fanout_batch`), `cli.py` (`--sandbox`/`--eval-sandbox`/`--atespace`/`sandbox_gc_cmd`), `evolution/mcp.py`, `evolution/runner.py`, `generators/swarm.py`, `generators/pi_agent.py` | `experiments/sandbox_client.py`, `hack/experiments/lwe_collab_swarm/run_lwe_swarm.py`, `scripts/run_battery.py`, `scripts/upstream_battery.py` | `tests/evolution/test_generators.py`, `tests/runtime/test_sandboxes.py` | **NOT a trivial Phase 1 move — Phase 2 multi-module decoupling.** Requires removing hardcoded `Literal["local", "docker", "substrate"]` unions and `fanout` wiring cleanly. |
 | **`evolution.board`** | 294 | **5 modules:** `pi_agent.py`, `swarm.py`, `vllm_openai.py`, `mcp.py`, `runner.py` *(lazy `msgboard` imports)* | **0** | `test_board.py`, `test_generators.py`, `test_core_wheel_boundaries.py` | **Keep existing `BoardEndpoint` contract.** Note `msgboard` is currently installed transitively via `[legion]`; declare it as its own tiny optional extra or swap `BoardEndpoint`'s local default backing in-place. |
 | **`serving.backends`** | 235 | `scaffold.py`, `serving/proxy.py` | `notebooks/01_colab_t4_quickstart.ipynb` | `test_core_wheel_boundaries.py` | **Keep & reuse directly.** Already implements `VLLMHotSwapBackend` (`list_models`, `load_cartridge(load_inplace=True)`, `unload_cartridge`, safe redirects) and `PeftTransformersBackend`. |
 | **`weights.catalog`** | 345 | `cli.py`, `serving/proxy.py`, `serving/steward.py` | `experiments/run_ensemble_eval.py` | `tests/weights/test_schema_and_catalog.py`, `test_core_wheel_boundaries.py` | **Keep.** Add `WSP_OFFLINE=1` fail-closed guard; do not wrap in a new resolver abstraction. |
@@ -69,7 +69,7 @@ Every new abstraction suggested in the previous draft must clear the **same** ba
 ### A. Delete or Move Out of `src/` Without Replacement
 - **`[legion]` extra, `evolution/legion.py`, `examples/legion-starter`** *(after migrating the 4 coupling points listed in Section 1)* — unversioned `license=None` git pin dragging 106 deps, zero experiment callers.
 - **`evolution/evaluators/binary_fuse.py` → `experiments/`** — 0 `src/` callers; single C99 benchmark leaking into core (`CHARTER.md` Non-Goal #1).
-- **`serving/steward.py` → `experiments/`** — 0 callers in `src/`, `experiments/`, `hack/`, `examples/`, or `notebooks/`; speculative until `Q4` earns promotion back to `src/`.
+- **`serving/steward.py` → `experiments/`** — 0 callers in `src/`, `experiments/`, `hack/`, `examples/`, or `notebooks/` (update `.github/workflows/ci.yml:49` import check + tests); speculative until `Q4` earns promotion back to `src/`.
 - **`weights/scoring.py` → `experiments/`** *(after updating `scaffold.py:243,326` templates)* — benchmark scoring helper belonging in `experiments/` per `FR-05`.
 - **Stale historical campaign scripts → `experiments/archive/`** *(tag commit first to preserve `NFR-01` reproducibility)* — `m3_harness.py`, `py_opt_harness.py`, `py_campaign_runner.py`, `run_m42b_ext.py`, `run_placebo_replication.py`.
 
@@ -124,7 +124,7 @@ Every new abstraction suggested in the previous draft must clear the **same** ba
 | **Live Steward** (`serving/steward.py`) | 1,510 | Research Infra | **Quarantine to `experiments/`** | 0 callers in `src/`/`experiments/`/`hack/`. Re-promote only if `Q4` earns it over simpler alternatives. | Low | Removes `[drift]` pressure from core | 0.5–1d |
 | **Weight Scoring** (`weights/scoring.py`) | 586 | Research Infra | **Move to `experiments/`** | Migrate `scaffold.py:243,326` templates first (`FR-05`). | Low | None | 0.5d |
 | **Ensemble & Swarm Specs** (`serving/{ensemble,swarm,cartridge_id}.py`) | 956 | Core / Duplication | **Consolidate** | Unify behind canonical `SwarmSpec` (`ADR-0006`) with thin `wsp-ensemble/v1` compatibility loader. | Low–Medium | None | 1–2d |
-| **Legion Bridge** (`evolution/legion.py`, `examples/legion-starter`) | 407 | Debt / Unused | **Remove (consumer-first)** | Migrate 4 coupling points first (`pi_agent.py:262`, `cli.py:953,1048`, `mcp.py:24–30`, 4 test files). | Low (if consumer-first) | **Removes `[legion]` (106+ deps, `license=None`)** | 1–2d |
+| **Legion Bridge** (`evolution/legion.py`, `examples/legion-starter`) | 407 | Debt / Unused | **Remove (consumer-first)** | Migrate all 6 coupling points first (`pi_agent.py:262`, `cli.py:953,1048`, `mcp.py:24–30`, `.github/workflows/ci.yml:150,187–188`, `scripts/upstream_battery.py:325–340`, and 5 test files incl. `test_cli_and_mcp.py:21–22,74`). | Low (if consumer-first) | **Removes `[legion]` (106+ deps, `license=None`)** | 1–2d |
 | **MCP Server** (`evolution/mcp.py`) | 422 | Optional Infra | **Decouple & Keep Optional** | Strip Legion imports in Phase 1; keep optional `[mcp]` adapter for IDE/enterprise integration. | Low | Decouples `[mcp]` from `[legion]` | 1d |
 | **Agent Generators** (`evolution/generators/{pi_agent,swarm,vllm_openai}.py`) | 1,311 | Core | **Keep Seam; Pilot Host-Driven** | Keep `vllm_openai.py`. Inline 2 JS helper strings from `legion` in `pi_agent.py:262`. Pilot host-driven Pi vs. `mini-swe-agent`/`SWE-ReX` directly via OpenEvolve's `LLMInterface` in `experiments/`. | Medium | Potential removal of in-container Node 22 | Pilot + 2–4d |
 | **Message Board** (`evolution/board.py`) | 294 | Core / Optional Infra | **Keep Interface** | Actively imported by 5 `src/` modules. Decouple `msgboard` from `[legion]` (standalone optional extra or in-place local SQLite backing). **No** new `StateStore`. | Low | Separates `msgboard` from `[legion]` | 0.5–1d |
@@ -147,7 +147,7 @@ Every new abstraction suggested in the previous draft must clear the **same** ba
 | **`AgentHarness` seam** | Bespoke ~180 LOC Python loop | Proposed new `AgentHarness` seam | **Rejected** — OpenEvolve `LLMInterface` + `SandboxBackend` already form the seam; pilot directly in `experiments/`. |
 | **Native vLLM client** | Proposed new ~200 LOC client | Proposed new ~200 LOC client | **Rejected — already exists** (`serving/backends.py::VLLMHotSwapBackend`). |
 | **`substrate` / `actor_session` extraction** | Phase 1 move | Phase 1 move | **Moved to Phase 2** — verified **7 `src/` module touchpoints** (`sandboxed.py`, `cli.py`, `mcp.py`, `runner.py`, `swarm.py`, `pi_agent.py`, `sandboxes/__init__.py`). |
-| **`[legion]` removal** | Delete immediately | Delete after `mcp.py`/`cli.py` | **4 verified consumer sites** incl. `pi_agent.py:262` JS helpers, 4 serving/integration tests, and transitive `msgboard` dep. |
+| **`[legion]` removal** | Delete immediately | Delete after `mcp.py`/`cli.py` | **6 verified consumer sites** incl. `.github/workflows/ci.yml:150,187–188`, `scripts/upstream_battery.py:325–340`, `pi_agent.py:262` JS helpers, `test_cli_and_mcp.py:21–22,74`, 4 serving/integration tests, and transitive `msgboard` dep. |
 | **`CartridgeProxy` / `[s3]` / OTLP / `[mcp]`** | Delete/replace | Keep optional / opt-in | **Unchanged (keep optional / opt-in)** — preserves scale-out & enterprise readiness at zero workstation cost. |
 
 ---
@@ -223,26 +223,27 @@ flowchart TD
 
 ## 8. Verified Migration Sequencing Roadmap (Pending Approval — No Implementation Yet)
 
-1. **Phase 0 — Private-Deployment Defaults & Offline Gate** *(Zero breaking changes)*
+1. **Phase 0 — Private-Deployment Defaults & Offline Gate**
    - Fix `cli.py:1042–1044` cloud defaults → local loopback (`http://localhost:8000/v1`).
-   - Default `DockerSandbox` to `network="none"` (explicit opt-in where needed).
+   - **Separate evaluator isolation from agent connectivity for Docker:** `runtime/sandboxes/__init__.py:54` explicitly passes `network=str(kwargs.get("network") or "bridge")`, overriding any `DockerSandbox` constructor default (`docker.py:66`). Changing both to `"none"` would **break** in-container Pi access to the host LLM and board (`pi_agent.py:468,522`; `docker.py:97–101`). Default **untrusted evaluator** containers to `network="none"` while keeping agent connectivity explicit and opt-in until the Phase 3 host-driven pilot removes the need for in-container HTTP calls. **Exit gate:** connectivity test (in-container agent reaches loopback/auth proxy when opted in) + denied-egress test (`network="none"` blocks outbound traffic).
    - Add `--offline` / `WSP_OFFLINE=1` fail-closed guards directly at existing fetch boundaries (`weights/core.py`, `weights/catalog.py`, `serving/proxy.py`).
    - Switch `[evolve]` (`openevolve>=0.4.2`) to a wheelhouse-compatible PyPI pin.
 2. **Phase 1 — Zero-Risk Moves & Consumer-First `[legion]` Removal** *(Zero new abstractions)*
    - Move `evolution/evaluators/binary_fuse.py` → `experiments/` (update 3 experiment scripts + `test_telemetry_and_bff.py`).
-   - Quarantine `serving/steward.py` → `experiments/` (0 `src/`/`experiments/`/`hack/` callers; keep `admin_client.py` while `proxy.py` & `py_campaign_runner.py` use it).
+   - Quarantine `serving/steward.py` → `experiments/` (update `.github/workflows/ci.yml:49` import check + tests; keep `admin_client.py` while `proxy.py` & `py_campaign_runner.py` use it).
    - Update `evolution/scaffold.py:243,326` templates off `weights.scoring`, then move `weights/scoring.py` → `experiments/`.
-   - Migrate **all 4 `[legion]` coupling points BEFORE removing `[legion]`**:
-     1. Move `recommend_evolve_config` out of `evolution/legion.py`.
+   - Migrate **all 6 `[legion]` coupling points BEFORE removing `[legion]`**:
+     1. Move `recommend_evolve_config` out of `evolution/legion.py` and update **`.github/workflows/ci.yml:150,187–188`**.
      2. Inline the two ~15-line JS extension strings in `evolution/generators/pi_agent.py:262`.
      3. Decouple `evolution/mcp.py:24–30` and `cli.py:953,1048`.
-     4. Update/retire Legion-only assertions in `test_ensemble.py`, `test_swarm_spec.py`, `test_ensemble_release_criterion.py`, `test_legion_bridge.py`, and `test_core_wheel_boundaries.py`.
-     5. Decide `msgboard` packaging (keep as standalone tiny optional extra *or* swap `BoardEndpoint`'s local default backing in-place with stdlib `sqlite3`).
-     6. Remove `[legion]`, `evolution/legion.py`, and `examples/legion-starter`.
-   - **Phase 1 Exit Gate:** Installed-wheel smoke tests for core CLI (`wsp --help`, `wsp weights list-recipes`, `wsp init`), optional `[mcp]` import/startup, Colab notebook backend imports, and generated scaffold execution.
+     4. Update **`scripts/upstream_battery.py:325–340`** so it no longer silently swallows a missing `validate_legion_spec` and falsely reports success.
+     5. Update/retire Legion-only assertions in **`test_cli_and_mcp.py:21–22,74`**, `test_ensemble.py`, `test_swarm_spec.py`, `test_ensemble_release_criterion.py`, `test_legion_bridge.py`, and `test_core_wheel_boundaries.py`.
+     6. Decide `msgboard` packaging (keep as standalone tiny optional extra *or* swap `BoardEndpoint`'s local default backing in-place with stdlib `sqlite3`).
+     7. Remove `[legion]`, `evolution/legion.py`, and `examples/legion-starter`.
+   - **Phase 1 Exit Gate:** Installed-wheel smoke tests **run from outside the checkout** for core CLI (`wsp --help`, `wsp weights list-recipes`, **`wsp scaffold <dest> --template evolve-quickstart`** per `cli.py:924–931` — note `wsp init` does not exist), optional `[mcp]` import/startup, Colab notebook backend imports, and execution of the generated scaffold workspace.
 3. **Phase 2 — Reuse Existing Serving Seams & Decouple Cluster Sandboxes**
    - Wire existing `serving/backends.py::VLLMHotSwapBackend` as the zero-proxy direct serving path for single-server runs while keeping `CartridgeProxyServer` optional for pooled multi-GPU/enterprise deployments.
-   - Decouple all **7 `src/` `substrate`/`atespace` touchpoints** (`runtime/sandboxes/__init__.py`, `evaluators/sandboxed.py`, `cli.py`, `evolution/mcp.py`, `evolution/runner.py`, `generators/swarm.py`, `generators/pi_agent.py`) and load cluster sandboxes via ~10 lines of stdlib `importlib.metadata.entry_points`.
+   - Decouple all **7 `src/` `substrate`/`atespace` touchpoints** (`runtime/sandboxes/__init__.py`, `evaluators/sandboxed.py`, `cli.py`, `evolution/mcp.py`, `evolution/runner.py`, `generators/swarm.py`, `generators/pi_agent.py`) plus `scripts/run_battery.py` and `scripts/upstream_battery.py`, loading cluster sandboxes via ~10 lines of stdlib `importlib.metadata.entry_points`.
    - Consolidate `wsp-ensemble/v1` and `wsp-swarm/v1` YAML loading behind canonical `SwarmSpec` (pending any `ADR-0006` review).
 4. **Phase 3 — Empirical Harness Pilot & OpenEvolve Native Simplification**
    - Pilot **host-driven Pi** (`BashOperations`/tool extension) vs. **`mini-swe-agent` + `SWE-ReX`** directly in `experiments/` implementing OpenEvolve's existing `LLMInterface` against `SandboxBackend`.
