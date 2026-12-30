@@ -102,7 +102,7 @@ Schema OK: r1-distill-qwen-1.5b/oe-tapered-safe-r16 (sha256=49358e4dc99b, donors
 Scorecard gates: PASS
 ```
 
-### 3. Check compatibility and compile a Cartridge (requires `[compile]`)
+### 3. Check compatibility, cache Donor Bases, and compile a Cartridge (requires `[compile]`)
 
 For CPU-only compilation:
 
@@ -111,10 +111,20 @@ uv pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.2"
 uv pip install -e ".[compile,peft,drift]"
 ```
 
-Run the streaming compatibility gate against a Base Checkpoint and one or more donors, then compile:
+Using the bundled `r1-distill-qwen-1.5b/oe-tapered-safe-r16` Recipe as an example, check compatibility, cache the top-k SVD Donor Bases under `./bases/<donor-name>`, and compile:
 
 ```bash
-wsp weights check <base-model-or-path> <donor-model-or-path>
+BASE=deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B
+
+wsp weights check "$BASE" \
+  nvidia/Nemotron-Research-Reasoning-Qwen-1.5B \
+  nvidia/DLER-R1-1.5B-Research \
+  agentica-org/DeepScaleR-1.5B-Preview
+
+wsp weights cache-basis --base "$BASE" --donor nvidia/Nemotron-Research-Reasoning-Qwen-1.5B --out ./bases/nemotron
+wsp weights cache-basis --base "$BASE" --donor nvidia/DLER-R1-1.5B-Research --out ./bases/dler
+wsp weights cache-basis --base "$BASE" --donor agentica-org/DeepScaleR-1.5B-Preview --out ./bases/deepscaler
+
 wsp weights build r1-distill-qwen-1.5b/oe-tapered-safe-r16 --bases-dir ./bases --out ./out/oe-r16
 ```
 
@@ -122,13 +132,24 @@ Use `--format gguf` or `--format merged` to target other local runtimes (default
 
 ### 4. Serve Cartridges behind the Cartridge Proxy
 
-Start the decoupled routing proxy in front of a vLLM server:
+Create a minimal `routes.yaml`:
+
+```yaml
+base_model: deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B
+backends:
+  - http://127.0.0.1:8000/v1
+routes:
+  role/reasoning:
+    path: ./out/oe-r16
+```
+
+Start the decoupled routing proxy in front of your vLLM server:
 
 ```bash
 wsp serve proxy --config ./routes.yaml --cache-dir ./lora-cache
 ```
 
-Data traffic listens on `127.0.0.1:8081` and the loopback admin API (`/admin/slots`, `/admin/swap`) listens on `127.0.0.1:8082` by default. Pass `--require-admin-token` (or set `WSP_PROXY_ADMIN_TOKEN`) to enforce bearer authentication on admin routes.
+Data traffic listens on `127.0.0.1:8081` and the loopback admin API (`/admin/slots`, `/admin/swap`) listens on `127.0.0.1:8082` by default. Set a bearer token via `WSP_PROXY_ADMIN_TOKEN` (or `--admin-token <token>`) to authenticate admin routes, and optionally pass `--require-admin-token` to fail startup if no token is configured even on loopback.
 
 ### 5. Scaffold and run an evolutionary task (requires `[evolve]`)
 
