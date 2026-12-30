@@ -3,10 +3,18 @@
 from evoswarm.board import BoardEndpoint, EvoSwarmBoard
 from evoswarm.evaluators.binary_fuse import BinaryFuseEvaluator, BinaryFuseResult
 from evoswarm.evaluators.sandboxed import SandboxedEvaluator, check_evaluator_parity
-from evoswarm.evolve_bridge import build_openevolve_config, run_evolve
-from evoswarm.generators.pi_agent import PiAgentFactory, PiAgentLLM
-from evoswarm.generators.swarm import SwarmFactory, SwarmLLM
-from evoswarm.generators.vllm_openai import VLLMOpenAIFactory, VLLMOpenAILLM
+from evoswarm.evolve_bridge import (
+    GeneratorSpec,
+    OpenEvolveClientFactory,
+    RunSpec,
+    SandboxSpec,
+    TelemetrySpec,
+    build_openevolve_config,
+    run_evolve,
+)
+from evoswarm.generators.pi_agent import PiAgentLLM
+from evoswarm.generators.swarm import SwarmLLM
+from evoswarm.generators.vllm_openai import VLLMOpenAILLM
 from evoswarm.legion_bridge import (
     recommend_evolve_config,
     recommend_legion_spec,
@@ -30,18 +38,20 @@ __all__ = [
     "BoardEndpoint",
     "DockerSandbox",
     "EvoSwarmBoard",
+    "GeneratorSpec",
     "HostLLMProxy",
     "LocalSandbox",
-    "PiAgentFactory",
+    "OpenEvolveClientFactory",
     "PiAgentLLM",
+    "RunSpec",
     "SandboxBackend",
     "SandboxExecResult",
+    "SandboxSpec",
     "SandboxedEvaluator",
     "SubstrateSandbox",
-    "SwarmFactory",
     "SwarmLLM",
     "TelemetryEmitter",
-    "VLLMOpenAIFactory",
+    "TelemetrySpec",
     "VLLMOpenAILLM",
     "build_openevolve_config",
     "check_evaluator_parity",

@@ -148,7 +148,13 @@ def render_markdown_report(manifest: dict[str, Any]) -> str:
 
 def main() -> int:
     from evoswarm.evaluators.sandboxed import check_evaluator_parity, run_evaluator_local
-    from evoswarm.evolve_bridge import run_evolve
+    from evoswarm.evolve_bridge import (
+        GeneratorSpec,
+        RunSpec,
+        SandboxSpec,
+        TelemetrySpec,
+        run_evolve,
+    )
     from evoswarm.sandboxes import DEFAULT_ACTOR_ROUTER_HOST, DEFAULT_ATESPACE, DEFAULT_TEMPLATE
 
     parser = argparse.ArgumentParser(description="Run a resumable multi-task OpenEvolve battery.")
@@ -284,28 +290,34 @@ def main() -> int:
                 )
                 try:
                     summary = run_evolve(
-                        prog,
-                        ev,
-                        config_path=norm_cfg,
-                        mode=mode,  # type: ignore[arg-type]
-                        sandbox=arm_sandbox,  # type: ignore[arg-type]
-                        eval_sandbox=arm_eval_sandbox,  # type: ignore[arg-type]
-                        atespace=args.atespace,
-                        sandbox_template=args.sandbox_template,
-                        actor_router_host=args.actor_router_host,
-                        model=model,
-                        base_url=args.base_url,
-                        api_key=args.api_key,
-                        enable_thinking=args.enable_thinking,
-                        iterations=arm_iters,
-                        pi_max_turns=args.pi_max_turns,
-                        pi_slot_timeout=args.pi_slot_timeout,
-                        synthesizer_model=synth_model,
-                        role_models=role_models,
-                        select_best=bool(arm.get("select_best", True)),
-                        max_token_budget=args.max_token_budget,
-                        run_id=run_id,
-                        out_dir=arm_out,
+                        RunSpec(
+                            initial_program=prog,
+                            evaluator=ev,
+                            config_path=norm_cfg,
+                            iterations=arm_iters,
+                            out_dir=arm_out,
+                            sandbox=SandboxSpec(
+                                backend=arm_sandbox,  # type: ignore[arg-type]
+                                eval_sandbox=arm_eval_sandbox,  # type: ignore[arg-type]
+                                atespace=args.atespace,
+                                template=args.sandbox_template,
+                                actor_router_host=args.actor_router_host,
+                            ),
+                            generator=GeneratorSpec(
+                                mode=mode,  # type: ignore[arg-type]
+                                model=model,
+                                base_url=args.base_url,
+                                api_key=args.api_key,
+                                enable_thinking=args.enable_thinking,
+                                pi_max_turns=args.pi_max_turns,
+                                pi_slot_timeout=args.pi_slot_timeout,
+                                synthesizer_model=synth_model,
+                                role_models=role_models,
+                                select_best=bool(arm.get("select_best", True)),
+                                max_token_budget=args.max_token_budget,
+                            ),
+                            telemetry=TelemetrySpec(run_id=run_id),
+                        )
                     )
                     status = "ok"
                 except Exception as exc:  # noqa: BLE001 - keep running remaining arms

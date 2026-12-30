@@ -50,7 +50,7 @@ _NOISY_STDOUT_PREFIXES = (
     "run_packing() returned",
 )
 _EVAL_STATE_LOCK = threading.Lock()
-_EVAL_RUN_STATE: dict[tuple[int, str], tuple[int, float | None]] = {}
+_EVAL_RUN_STATE: dict[tuple[int, str, str], tuple[int, float | None]] = {}
 
 
 def extract_stdout_diagnostic(stdout: str, stderr: str = "") -> str:
@@ -299,9 +299,15 @@ def run_substrate_fanout_batch(
     }
 
 
-def _next_eval_cursor(run_id: str, score: float, eval_failed: bool, baseline_score: float | None) -> tuple[int, float | None]:
-    """Track per-(pid, run_id) iteration index and score delta against baseline or best-so-far."""
-    key = (os.getpid(), run_id)
+def _next_eval_cursor(
+    run_id: str,
+    score: float,
+    eval_failed: bool,
+    baseline_score: float | None,
+    eval_phase: str = "",
+) -> tuple[int, float | None]:
+    """Track per-(pid, run_id, eval_phase) iteration index and score delta."""
+    key = (os.getpid(), run_id, eval_phase)
     with _EVAL_STATE_LOCK:
         prev_iter, prev_best = _EVAL_RUN_STATE.get(key, (0, None))
         cur_iter = prev_iter + 1
@@ -332,6 +338,7 @@ def _emit_eval_span(
     baseline_score: float | None = None,
     diff_novelty: float | None = None,
     parent_traceparent: str | None = None,
+    eval_phase: str = "",
 ) -> None:
     if emitter is None:
         return
@@ -341,7 +348,9 @@ def _emit_eval_span(
     error_text = result.artifacts.get("error", "") if eval_failed else ""
     error_class = classify_eval_error(error_text, eval_failed=eval_failed)
     candidate_sha = hashlib.sha256(program_source.encode("utf-8")).hexdigest()
-    auto_iter, score_delta = _next_eval_cursor(run_id, score, eval_failed, baseline_score)
+    auto_iter, score_delta = _next_eval_cursor(
+        run_id, score, eval_failed, baseline_score, eval_phase=eval_phase
+    )
     eff_iter = auto_iter if iteration is None else iteration
     novelty = diff_novelty
     if novelty is None:
@@ -365,6 +374,8 @@ def _emit_eval_span(
     }
     if run_id:
         attrs["evoswarm.run_id"] = run_id
+    if eval_phase:
+        attrs["evoswarm.eval_phase"] = eval_phase
     if score_delta is not None:
         attrs["score_delta"] = score_delta
     if novelty is not None:
@@ -483,6 +494,7 @@ def run_evaluator_local(
     otlp_endpoint: str | None = None,
     service_name: str | None = None,
     run_id: str = "",
+    eval_phase: str = "",
     iteration: int | None = None,
     baseline_score: float | None = None,
     diff_novelty: float | None = None,
@@ -530,6 +542,7 @@ def run_evaluator_local(
             baseline_score=baseline_score,
             diff_novelty=diff_novelty,
             parent_traceparent=parent_traceparent,
+            eval_phase=eval_phase,
         )
     return res
 
@@ -662,6 +675,7 @@ class SandboxedEvaluator:
     otlp_endpoint: str = ""
     service_name: str = ""
     baseline_score: float | None = None
+    eval_phase: str = ""
 
     def evaluate_source(
         self,
@@ -715,6 +729,7 @@ class SandboxedEvaluator:
             start_ns=start_ns,
             end_ns=time.time_ns(),
             baseline_score=self.baseline_score,
+            eval_phase=self.eval_phase,
         )
         return res
 
@@ -804,6 +819,7 @@ class SandboxedEvaluator:
                 start_ns=start_ns,
                 end_ns=end_ns,
                 baseline_score=self.baseline_score,
+                eval_phase=self.eval_phase,
             )
             out[key] = res
         return out

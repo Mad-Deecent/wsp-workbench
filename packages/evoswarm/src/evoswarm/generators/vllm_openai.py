@@ -13,6 +13,10 @@ from evoswarm.board import BoardEndpoint
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_TIMEOUT_S = 120.0
+DEFAULT_RETRIES = 2
+DEFAULT_RETRY_DELAY_S = 2.0
+
 
 class BudgetExceededError(RuntimeError):
     """Raised when `HostLLMProxy` rejects a request with HTTP 429 `budget_exceeded`."""
@@ -29,9 +33,9 @@ class VLLMOpenAILLM(LLMInterface):
         api_key: str = "EMPTY",
         temperature: float = 0.7,
         max_tokens: int = 4096,
-        timeout: float = 120.0,
-        retries: int = 2,
-        retry_delay: float = 2.0,
+        timeout: float = DEFAULT_TIMEOUT_S,
+        retries: int = DEFAULT_RETRIES,
+        retry_delay: float = DEFAULT_RETRY_DELAY_S,
         enable_thinking: bool | None = None,
         board: BoardEndpoint | None = None,
     ) -> None:
@@ -87,7 +91,7 @@ class VLLMOpenAILLM(LLMInterface):
         last_err: Exception | None = None
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             for attempt in range(self.retries + 1):
-                try:
+                async def _attempt() -> str:
                     resp = await client.post(
                         f"{self.api_base}/chat/completions",
                         headers=headers,
@@ -110,7 +114,10 @@ class VLLMOpenAILLM(LLMInterface):
                         return ""
                     content = (choices[0].get("message") or {}).get("content") or ""
                     return str(content)
-                except (httpx.HTTPError, ValueError, KeyError) as exc:
+
+                try:
+                    return await asyncio.wait_for(_attempt(), timeout=self.timeout)
+                except (httpx.HTTPError, TimeoutError, ValueError, KeyError) as exc:
                     last_err = exc
                     if attempt < self.retries:
                         logger.warning(
@@ -122,47 +129,3 @@ class VLLMOpenAILLM(LLMInterface):
                         await asyncio.sleep(self.retry_delay)
         assert last_err is not None
         raise last_err
-
-
-class VLLMOpenAIFactory:
-    """Picklable factory for OpenEvolve `LLMModelConfig.init_client`.
-
-    Intentionally a plain class (not a dataclass) so `dataclasses.asdict()`
-    inside OpenEvolve's `ProcessParallelController` keeps it callable.
-    """
-
-    def __init__(
-        self,
-        *,
-        enable_thinking: bool | None = None,
-        max_tokens: int = 4096,
-        temperature: float = 0.7,
-        timeout: float = 120.0,
-        board: BoardEndpoint | None = None,
-    ) -> None:
-        self.enable_thinking = enable_thinking
-        self.max_tokens = max_tokens
-        self.temperature = temperature
-        self.timeout = timeout
-        self.board = board
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, VLLMOpenAIFactory) and self.__dict__ == other.__dict__
-
-    def __call__(self, model_cfg: Any) -> VLLMOpenAILLM:
-        return VLLMOpenAILLM(
-            model=model_cfg.name,
-            api_base=model_cfg.api_base,
-            api_key=getattr(model_cfg, "api_key", None) or "EMPTY",
-            temperature=(
-                model_cfg.temperature
-                if getattr(model_cfg, "temperature", None) is not None
-                else self.temperature
-            ),
-            max_tokens=getattr(model_cfg, "max_tokens", None) or self.max_tokens,
-            timeout=float(getattr(model_cfg, "timeout", None) or self.timeout),
-            retries=int(getattr(model_cfg, "retries", None) or 2),
-            retry_delay=float(getattr(model_cfg, "retry_delay", None) or 2.0),
-            enable_thinking=self.enable_thinking,
-            board=self.board,
-        )

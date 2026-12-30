@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
+import pytest
 import yaml
 
 from evoswarm.proxy import HostLLMProxy
@@ -69,6 +70,7 @@ def test_host_llm_proxy_injects_key_and_enforces_budget() -> None:
                 "completion_tokens": 20,
                 "total_tokens": 50,
                 "blocked": 1,
+                "estimated_usage_requests": 0,
             }
     finally:
         upstream.shutdown()
@@ -416,6 +418,7 @@ def test_host_llm_proxy_fail_closed_fallback_when_json_omits_usage() -> None:
             assert stats["completion_tokens"] == 30
             assert stats["prompt_tokens"] >= 1
             assert stats["total_tokens"] == stats["prompt_tokens"] + stats["completion_tokens"]
+            assert stats["estimated_usage_requests"] == 1
 
             # Next request should be blocked because fallback charged ~42+ tokens against 55 budget.
             r2 = httpx.post(
@@ -471,6 +474,7 @@ def test_host_llm_proxy_fail_closed_fallback_when_sse_omits_usage() -> None:
             assert stats["completion_tokens"] == 30
             assert stats["prompt_tokens"] >= 1
             assert stats["total_tokens"] == stats["prompt_tokens"] + stats["completion_tokens"]
+            assert stats["estimated_usage_requests"] == 1
 
             r2 = httpx.post(
                 f"{proxy.url}/chat/completions",
@@ -479,6 +483,89 @@ def test_host_llm_proxy_fail_closed_fallback_when_sse_omits_usage() -> None:
             )
             assert r2.status_code == 429
             assert proxy.stats()["blocked"] == 1
+    finally:
+        upstream.shutdown()
+        upstream.server_close()
+        t.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    "bad_usage",
+    [
+        {"prompt_tokens": 100},
+        {"completion_tokens": 50},
+        {"prompt_tokens": True, "completion_tokens": 5},
+        {"prompt_tokens": -1, "completion_tokens": 5},
+        {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 99},
+        {},
+    ],
+)
+@pytest.mark.parametrize("stream", [False, True])
+def test_host_llm_proxy_marks_partial_or_invalid_usage_estimated(
+    bad_usage: dict[str, object], stream: bool
+) -> None:
+    class _BadUsageHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            if stream:
+                chunks = [
+                    'data: {"choices":[{"delta":{"content":"hello world"}}]}\n\n',
+                    f'data: {json.dumps({"choices": [], "usage": bad_usage})}\n\n',
+                    "data: [DONE]\n\n",
+                ]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                for ch in chunks:
+                    self.wfile.write(ch.encode("utf-8"))
+                    self.wfile.flush()
+            else:
+                body = json.dumps(
+                    {
+                        "choices": [{"message": {"content": "hello world"}}],
+                        "usage": bad_usage,
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _BadUsageHandler)
+    t = threading.Thread(target=upstream.serve_forever, daemon=True)
+    t.start()
+    try:
+        with HostLLMProxy(
+            upstream_base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+        ) as proxy:
+            if stream:
+                with httpx.stream(
+                    "POST",
+                    f"{proxy.url}/chat/completions",
+                    json={
+                        "model": "test",
+                        "stream": True,
+                        "messages": [{"role": "user", "content": "hi"}],
+                    },
+                    timeout=10,
+                ) as resp:
+                    assert resp.status_code == 200
+                    _ = resp.read()
+            else:
+                resp = httpx.post(
+                    f"{proxy.url}/chat/completions",
+                    json={"model": "test", "messages": [{"role": "user", "content": "hi"}]},
+                    timeout=10,
+                )
+                assert resp.status_code == 200
+            stats = proxy.stats()
+            assert stats["estimated_usage_requests"] == 1
+            assert stats["total_tokens"] > 0
     finally:
         upstream.shutdown()
         upstream.server_close()

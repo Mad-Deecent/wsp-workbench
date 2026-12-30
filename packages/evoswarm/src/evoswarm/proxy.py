@@ -77,6 +77,7 @@ class HostLLMProxy:
         self._total_tokens = 0
         self._reserved_tokens = 0
         self._blocked = 0
+        self._estimated_usage_requests = 0
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -103,6 +104,7 @@ class HostLLMProxy:
                 "completion_tokens": self._completion_tokens,
                 "total_tokens": self._total_tokens,
                 "blocked": self._blocked,
+                "estimated_usage_requests": self._estimated_usage_requests,
             }
 
     def _resolve_upstream(self, request_path: str) -> tuple[str, str, str]:
@@ -160,10 +162,18 @@ class HostLLMProxy:
             self._reserved_tokens += reserved
             return reserved, clamped_max
 
-    def _release_and_record(self, reserved: int, usage: dict[str, Any] | None) -> None:
+    def _release_and_record(
+        self,
+        reserved: int,
+        usage: dict[str, Any] | None,
+        *,
+        usage_estimated: bool = False,
+    ) -> None:
         with self._lock:
             if reserved > 0:
                 self._reserved_tokens = max(0, self._reserved_tokens - reserved)
+            if usage_estimated:
+                self._estimated_usage_requests += 1
             if isinstance(usage, dict):
                 p = int(usage.get("prompt_tokens", 0) or 0)
                 c = int(usage.get("completion_tokens", 0) or 0)
@@ -219,16 +229,39 @@ class HostLLMProxy:
         return ""
 
     @staticmethod
-    def _extract_usage_json(data: bytes) -> dict[str, Any] | None:
+    def _is_non_neg_int(value: Any) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+    @classmethod
+    def _extract_complete_usage(cls, usage_obj: Any) -> dict[str, int] | None:
+        """Return normalized token usage only when prompt, completion, and total are complete and valid."""
+        if not isinstance(usage_obj, dict):
+            return None
+        prompt = usage_obj.get("prompt_tokens")
+        completion = usage_obj.get("completion_tokens")
+        if not (cls._is_non_neg_int(prompt) and cls._is_non_neg_int(completion)):
+            return None
+        expected_total = prompt + completion
+        total = usage_obj.get("total_tokens")
+        if total is not None and (not cls._is_non_neg_int(total) or total != expected_total):
+            return None
+        return {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "total_tokens": expected_total,
+        }
+
+    @classmethod
+    def _extract_usage_json(cls, data: bytes) -> dict[str, int] | None:
         try:
             parsed = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
         usage = parsed.get("usage") if isinstance(parsed, dict) else None
-        return usage if isinstance(usage, dict) else None
+        return cls._extract_complete_usage(usage)
 
-    @staticmethod
-    def _parse_sse_usage(line: str) -> dict[str, Any] | None:
+    @classmethod
+    def _parse_sse_usage(cls, line: str) -> dict[str, int] | None:
         stripped = line.strip()
         if not stripped.startswith("data:"):
             return None
@@ -240,7 +273,7 @@ class HostLLMProxy:
         except json.JSONDecodeError:
             return None
         usage = parsed.get("usage") if isinstance(parsed, dict) else None
-        return usage if isinstance(usage, dict) and usage else None
+        return cls._extract_complete_usage(usage)
 
     @staticmethod
     def _extract_sse_delta_chars(line: str) -> int:
@@ -477,7 +510,9 @@ class HostLLMProxy:
                         )
                 finally:
                     if method == "POST":
+                        usage_estimated = False
                         if usage is None and 200 <= resp_status < 300:
+                            usage_estimated = True
                             if sse_raw_bytes > 0:
                                 est_comp = (
                                     max(1, sse_completion_chars // 3)
@@ -491,7 +526,9 @@ class HostLLMProxy:
                                 "completion_tokens": est_comp,
                                 "total_tokens": est_prompt + est_comp,
                             }
-                        proxy._release_and_record(reserved, usage)
+                        proxy._release_and_record(
+                            reserved, usage, usage_estimated=usage_estimated
+                        )
                     proxy._emit_span(
                         trace_id=trace_id,
                         span_id=span_id,
