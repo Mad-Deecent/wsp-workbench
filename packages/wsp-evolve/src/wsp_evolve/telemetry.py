@@ -19,7 +19,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_TRACEPARENT_RE = re.compile(r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+_TRACEPARENT_RE = re.compile(
+    r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(?:-.+)?$"
+)
 _ZERO_TRACE_ID = "0" * 32
 _ZERO_SPAN_ID = "0" * 16
 
@@ -60,16 +62,17 @@ def new_span_id() -> str:
 
 
 def parse_traceparent(header: str | None) -> TraceContext | None:
-    """Parse a W3C `traceparent` header (`00-<32hex>-<16hex>-<2hex>`), returning None if invalid."""
+    """Parse a W3C `traceparent` header, returning None if invalid."""
     if not header or not isinstance(header, str):
         return None
-    m = _TRACEPARENT_RE.fullmatch(header.strip().lower())
+    raw = header.strip().lower()
+    m = _TRACEPARENT_RE.fullmatch(raw)
     if m is None:
         return None
     version, trace_id, span_id, flags = m.groups()
     if version == "ff":
         return None
-    if version == "00" and (trace_id == _ZERO_TRACE_ID or span_id == _ZERO_SPAN_ID):
+    if version == "00" and len(raw.split("-")) != 4:
         return None
     if trace_id == _ZERO_TRACE_ID or span_id == _ZERO_SPAN_ID:
         return None

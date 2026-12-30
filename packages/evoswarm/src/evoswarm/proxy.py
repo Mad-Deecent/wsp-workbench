@@ -8,8 +8,11 @@ host, tracks cumulative token usage, and enforces an optional hard budget cap.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
+import urllib.parse
+from collections.abc import Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Self
@@ -23,6 +26,42 @@ from evoswarm.telemetry import (
     TelemetryEmitter,
     child_trace_context,
 )
+
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?)((?:(?:bearer|basic)\s+)?[^\s,;\"'<>]+)"
+)
+_AUTH_SCHEME_RE = re.compile(
+    r"(?i)\b(bearer|basic)\s+[^\s,;\"'<>]+"
+)
+_URL_USERINFO_RE = re.compile(
+    r"(https?://)([^/\s:@?#]+(?::[^/\s@?#]*)?)@"
+)
+_SENSITIVE_QUERY_RE = re.compile(
+    r"(?i)([?&](?:api_key|access_token|token|secret|key)=)([^&\s#'\"<>]+)"
+)
+
+
+def _sanitize_error_message(text: str, *, secrets: Iterable[str] = ()) -> str:
+    """Redact configured secrets, auth headers/tokens, URL userinfo, and secret query params."""
+    if not text:
+        return ""
+    sanitized = str(text)
+    unique_secrets = sorted(
+        {s for s in secrets if s and s != "EMPTY"},
+        key=len,
+        reverse=True,
+    )
+    for secret in unique_secrets:
+        if secret in sanitized:
+            sanitized = sanitized.replace(secret, "[REDACTED]")
+        encoded = urllib.parse.quote(secret, safe="")
+        if encoded and encoded != secret and encoded in sanitized:
+            sanitized = sanitized.replace(encoded, "[REDACTED]")
+    sanitized = _AUTH_HEADER_RE.sub(r"\1[REDACTED]", sanitized)
+    sanitized = _AUTH_SCHEME_RE.sub(r"\1 [REDACTED]", sanitized)
+    sanitized = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", sanitized)
+    sanitized = _SENSITIVE_QUERY_RE.sub(r"\1[REDACTED]", sanitized)
+    return sanitized
 
 
 class HostLLMProxy:
@@ -106,6 +145,15 @@ class HostLLMProxy:
                 "blocked": self._blocked,
                 "estimated_usage_requests": self._estimated_usage_requests,
             }
+
+    def _configured_secrets(self) -> tuple[str, ...]:
+        secrets: list[str] = []
+        if self._api_key and self._api_key != "EMPTY":
+            secrets.append(self._api_key)
+        for _url, key in self._route_upstreams.values():
+            if key and key != "EMPTY":
+                secrets.append(key)
+        return tuple(secrets)
 
     def _resolve_upstream(self, request_path: str) -> tuple[str, str, str]:
         base = self.upstream_base_url
@@ -494,19 +542,25 @@ class HostLLMProxy:
                             error_message = f"upstream HTTP {resp_status}"
                 except httpx.TimeoutException as exc:
                     error_class = "timeout"
-                    error_message = str(exc)
+                    error_message = _sanitize_error_message(
+                        str(exc), secrets=proxy._configured_secrets()
+                    )
                     if not headers_sent:
                         resp_status = 502
                         self._write_json(
-                            502, {"error": {"message": str(exc), "type": "proxy_error"}}
+                            502,
+                            {"error": {"message": error_message, "type": "proxy_error"}},
                         )
                 except httpx.HTTPError as exc:
                     error_class = "proxy_error"
-                    error_message = str(exc)
+                    error_message = _sanitize_error_message(
+                        str(exc), secrets=proxy._configured_secrets()
+                    )
                     if not headers_sent:
                         resp_status = 502
                         self._write_json(
-                            502, {"error": {"message": str(exc), "type": "proxy_error"}}
+                            502,
+                            {"error": {"message": error_message, "type": "proxy_error"}},
                         )
                 finally:
                     if method == "POST":
@@ -609,6 +663,11 @@ class HostLLMProxy:
             attrs["role"] = role
         if finish_reason:
             attrs["finish_reason"] = finish_reason
+        safe_error = (
+            _sanitize_error_message(error_message, secrets=self._configured_secrets())[:1000]
+            if error_message
+            else ""
+        )
         self._telemetry.emit_span(
             SpanRecord(
                 name="evoswarm.proxy.request",
@@ -619,7 +678,7 @@ class HostLLMProxy:
                 end_ns=end_ns,
                 kind=SPAN_KIND_CLIENT,
                 status_code=STATUS_ERROR if is_err else STATUS_OK,
-                error_message=error_message[:1000] if error_message else "",
+                error_message=safe_error,
                 attributes=attrs,
             )
         )

@@ -570,3 +570,133 @@ def test_host_llm_proxy_marks_partial_or_invalid_usage_estimated(
         upstream.shutdown()
         upstream.server_close()
         t.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("exc_factory", "expected_error_class"),
+    [
+        (
+            lambda msg: httpx.ReadTimeout(msg),
+            "timeout",
+        ),
+        (
+            lambda msg: httpx.ConnectError(msg),
+            "proxy_error",
+        ),
+    ],
+)
+def test_host_llm_proxy_redacts_secrets_in_errors_otlp_jsonl_and_502(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    exc_factory: object,
+    expected_error_class: str,
+) -> None:
+    from evoswarm.proxy import _sanitize_error_message
+    from evoswarm.telemetry import TelemetryEmitter
+
+    default_secret = "sk-default-ultra-secret-111"
+    route_secret = "sk-route-ultra-secret-222"
+    bearer_tok = "eyJhbGciOi.secret.bearer.tok"
+    basic_tok = "dXNlcjpwYXNzd29yZA=="
+    userinfo_secret = "uinfo-pass-secret-333"
+    query_secret = "qparam-secret-444"
+    token_secret = "qtoken-secret-555"
+
+    leaked_msg = (
+        f"upstream failed at https://svc:{userinfo_secret}@example.invalid:8443/v1/chat"
+        f"?api_key={query_secret}&access_token={token_secret}&model=m1 "
+        f"with Authorization: Bearer {bearer_tok}, Basic {basic_tok}, "
+        f"keys {default_secret} and {route_secret}"
+    )
+
+    direct = _sanitize_error_message(leaked_msg, secrets=(default_secret, route_secret, "EMPTY"))
+    for forbidden in (
+        default_secret,
+        route_secret,
+        bearer_tok,
+        basic_tok,
+        userinfo_secret,
+        query_secret,
+        token_secret,
+    ):
+        assert forbidden not in direct
+    assert "[REDACTED]" in direct
+    assert "model=m1" in direct
+
+    # Ensure raw exception containing all secrets never leaks via 502, JSONL, or OTLP.
+    received_otlp: list[bytes] = []
+
+    class _Collector(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            received_otlp.append(self.rfile.read(length))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    collector = ThreadingHTTPServer(("127.0.0.1", 0), _Collector)
+    c_thread = threading.Thread(target=collector.serve_forever, daemon=True)
+    c_thread.start()
+
+    events_path = tmp_path / f"events-{expected_error_class}.jsonl"
+    real_stream = httpx.Client.stream
+
+    def _failing_stream(self: httpx.Client, method: str, url: str, **kwargs: object) -> object:
+        if "example.invalid" in str(url):
+            raise exc_factory(leaked_msg)  # type: ignore[operator]
+        return real_stream(self, method, url, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "stream", _failing_stream)
+
+    try:
+        emitter = TelemetryEmitter(
+            otlp_endpoint=f"http://127.0.0.1:{collector.server_address[1]}/v1/traces",
+            service_name="evoswarm-redact-test",
+            events_jsonl=events_path,
+        )
+        with HostLLMProxy(
+            upstream_base_url="https://example.invalid:8443/v1",
+            api_key=default_secret,
+            route_upstreams={"alt": ("https://alt.invalid:8443/v1", route_secret)},
+            telemetry=emitter,
+        ) as proxy:
+            resp = httpx.post(
+                f"{proxy.url}/chat/completions",
+                json={"model": "m1", "messages": [{"role": "user", "content": "hi"}]},
+                timeout=10,
+            )
+        assert emitter.flush(timeout_s=5.0)
+        emitter.close()
+
+        assert resp.status_code == 502
+        body_text = resp.text
+        jsonl_text = events_path.read_text(encoding="utf-8")
+        otlp_text = b"\n".join(received_otlp).decode("utf-8")
+
+        assert json.loads(jsonl_text.strip())["error_class"] == expected_error_class
+        assert len(received_otlp) == 1
+
+        for surface_name, surface in (
+            ("502_body", body_text),
+            ("jsonl", jsonl_text),
+            ("otlp", otlp_text),
+        ):
+            assert "[REDACTED]" in surface, f"expected redaction marker in {surface_name}"
+            for forbidden in (
+                default_secret,
+                route_secret,
+                bearer_tok,
+                basic_tok,
+                userinfo_secret,
+                query_secret,
+                token_secret,
+            ):
+                assert forbidden not in surface, f"secret leaked in {surface_name}: {forbidden}"
+    finally:
+        collector.shutdown()
+        collector.server_close()
+        c_thread.join(timeout=5)
