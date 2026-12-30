@@ -13,12 +13,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import math
 import os
 import re
-import select
-import shutil
 import subprocess
 import time
 import urllib.error
@@ -26,13 +23,19 @@ import urllib.request
 import uuid
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from openevolve.evaluation_result import EvaluationResult
 
-from evoswarm.sandboxes.substrate import DEFAULT_ATESPACE, _ate_prefix
+from evoswarm.sandboxes.actor_session import (
+    ProcessRunner,
+    SubstrateActorConfig,
+    SubstrateActorSession,
+    default_ate_bin,
+)
+from evoswarm.sandboxes.substrate import DEFAULT_ATESPACE
 from evoswarm.telemetry import (
     SPAN_KIND_CLIENT,
     STATUS_ERROR,
@@ -48,17 +51,6 @@ DEFAULT_BFF_FAILURE_SCORE = -1e9
 ALLOWED_BFF_FILES = frozenset({"binaryfusefilter.h", "xorfilter.h"})
 MAX_BFF_FILE_BYTES = 512 * 1024
 MAX_BFF_TOTAL_BYTES = 1024 * 1024
-_PROXY_READY_RE = re.compile(rb"Proxying 127\.0\.0\.1:(\d+) ->")
-logger = logging.getLogger(__name__)
-
-
-def _is_not_found_error(detail: str) -> bool:
-    low = (detail or "").lower()
-    return "not found" in low or "notfound" in low or "does not exist" in low
-
-
-def _default_kubectl_ate_bin() -> str:
-    return os.environ.get("KUBECTL_ATE_BIN") or shutil.which("kubectl-ate") or "kubectl-ate"
 
 
 def _make_actor_name(candidate_id: str, *, run_id: str = "") -> str:
@@ -267,6 +259,7 @@ class BinaryFuseEvaluator:
         events_jsonl: str | Path | None = None,
         otlp_endpoint: str | None = None,
         service_name: str | None = None,
+        process_runner: ProcessRunner | None = None,
     ) -> None:
         resolved_atespace = atespace or namespace or os.environ.get(
             "EVOSWARM_ATESPACE", DEFAULT_ATESPACE
@@ -274,7 +267,7 @@ class BinaryFuseEvaluator:
         self.atespace = resolved_atespace
         self.template = (template or os.environ.get("EVOSWARM_BFF_TEMPLATE", DEFAULT_BFF_TEMPLATE)).strip()
         self.tag = tag.strip()
-        self.kubectl_ate_bin = kubectl_ate_bin or _default_kubectl_ate_bin()
+        self.kubectl_ate_bin = kubectl_ate_bin or default_ate_bin()
         self.context = os.environ.get("SUBSTRATE_KUBE_CONTEXT", "") if context is None else context
         self.kubeconfig = kubeconfig or ""
         self.endpoint = endpoint or ""
@@ -297,112 +290,7 @@ class BinaryFuseEvaluator:
         self._events_jsonl = str(events_jsonl) if events_jsonl else ""
         self._otlp_endpoint = otlp_endpoint or ""
         self._service_name = service_name or ""
-
-    def _ate_cmd(self, *args: str) -> list[str]:
-        cmd = _ate_prefix(self.kubectl_ate_bin, self.context)
-        if self.kubeconfig:
-            cmd.append(f"--kubeconfig={self.kubeconfig}")
-        if self.endpoint:
-            cmd.append(f"--endpoint={self.endpoint}")
-        if self.token_file:
-            cmd.append(f"--token-file={self.token_file}")
-        cmd.extend(args)
-        return cmd
-
-    def _run_ate(
-        self, *args: str, check: bool = True, timeout_s: float = 120.0
-    ) -> subprocess.CompletedProcess[str]:
-        cmd = self._ate_cmd(*args)
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
-        if check and proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "").strip()
-            raise RuntimeError(
-                f"kubectl-ate {' '.join(args)} failed (rc={proc.returncode}): {detail}"
-            )
-        return proc
-
-    def _start_proxy(self, actor_name: str) -> tuple[subprocess.Popen[bytes], int]:
-        cmd = self._ate_cmd(
-            "proxy",
-            "actor",
-            actor_name,
-            "0:80",
-            "-a",
-            self.atespace,
-            "--address=127.0.0.1",
-        )
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            bufsize=0,
-        )
-        deadline = time.monotonic() + self.proxy_ready_timeout_s
-        try:
-            assert proc.stderr is not None
-            while time.monotonic() < deadline:
-                remaining = max(0.05, deadline - time.monotonic())
-                ready, _, _ = select.select([proc.stderr], [], [], remaining)
-                if not ready:
-                    break
-                line = proc.stderr.readline()
-                if not line:
-                    break
-                match = _PROXY_READY_RE.search(line)
-                if match:
-                    return proc, int(match.group(1))
-        except Exception:
-            self._stop_proxy(proc)
-            raise
-        self._stop_proxy(proc)
-        raise TimeoutError(
-            f"Timed out starting kubectl-ate proxy for actor {actor_name} "
-            f"after {self.proxy_ready_timeout_s}s"
-        )
-
-    @staticmethod
-    def _stop_proxy(proc: subprocess.Popen[bytes]) -> None:
-        try:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                try:
-                    proc.wait(timeout=5)
-                except (subprocess.TimeoutExpired, OSError) as exc:
-                    logger.warning("kubectl-ate proxy did not exit after kill: %s", exc)
-        except OSError as exc:
-            logger.warning("failed stopping kubectl-ate proxy: %s", exc)
-
-    def _teardown_actor(self, actor_name: str, *, allow_not_found: bool = False) -> str:
-        errors: list[str] = []
-        for action, args in (
-            ("suspend", ("suspend", "actor", actor_name, "-a", self.atespace, "--mode=sync")),
-            ("delete", ("delete", "actor", actor_name, "-a", self.atespace)),
-        ):
-            try:
-                proc = self._run_ate(*args, check=False, timeout_s=self.teardown_timeout_s)
-                if proc.returncode != 0:
-                    detail = (proc.stderr or proc.stdout or "").strip()
-                    if allow_not_found and _is_not_found_error(detail):
-                        continue
-                    msg = f"{action} actor {actor_name} failed (rc={proc.returncode}): {detail}"
-                    if action == "delete":
-                        errors.append(msg)
-                    logger.warning(msg)
-            except (subprocess.SubprocessError, OSError) as exc:
-                msg = f"{action} actor {actor_name} raised {type(exc).__name__}: {exc}"
-                if action == "delete":
-                    errors.append(msg)
-                logger.warning(msg)
-        return "; ".join(errors)
+        self._process_runner = process_runner
 
     def _wait_healthz(self, port: int, *, timeout_s: float) -> dict[str, Any]:
         url = f"http://127.0.0.1:{port}/healthz"
@@ -574,43 +462,26 @@ class BinaryFuseEvaluator:
 
         cand_sha = _candidate_sha256(clean_files)
         actor_name = _make_actor_name(cid, run_id=self.run_id)
-        actor_attempted = False
-        actor_created = False
-        proxy_proc: subprocess.Popen[bytes] | None = None
         teardown_error = ""
         deadline = t0 + self.timeout_s
         http_status: int | None = None
+        actor_config = SubstrateActorConfig(
+            atespace=self.atespace,
+            template=self.template,
+            remote_port=80,
+            ate_bin=self.kubectl_ate_bin,
+            context=self.context,
+            kubeconfig=self.kubeconfig,
+            endpoint=self.endpoint,
+            token_file=self.token_file,
+            proxy_ready_timeout_s=self.proxy_ready_timeout_s,
+            command_timeout_s=max(1.0, self.timeout_s),
+            teardown_timeout_s=self.teardown_timeout_s,
+        )
+        session = SubstrateActorSession(actor_name, actor_config, runner=self._process_runner)
 
         try:
-            create_args = [
-                "create",
-                "actor",
-                actor_name,
-                "-a",
-                self.atespace,
-            ]
-            if self.tag:
-                create_args.append(f"--tag={self.tag}")
-            else:
-                create_args.append(f"--template={self.template}")
-
-            actor_attempted = True
-            self._run_ate(
-                *create_args,
-                check=True,
-                timeout_s=max(1.0, deadline - time.monotonic()),
-            )
-            actor_created = True
-            self._run_ate(
-                "resume",
-                "actor",
-                actor_name,
-                "-a",
-                self.atespace,
-                check=True,
-                timeout_s=max(1.0, deadline - time.monotonic()),
-            )
-            proxy_proc, port = self._start_proxy(actor_name)
+            port = session.start(tag=self.tag, deadline=deadline)
 
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -759,18 +630,9 @@ class BinaryFuseEvaluator:
                 http_status=http_status,
             )
         finally:
-            try:
-                if proxy_proc is not None:
-                    self._stop_proxy(proxy_proc)
-            finally:
-                if actor_attempted:
-                    teardown_error = self._teardown_actor(
-                        actor_name, allow_not_found=not actor_created
-                    )
+            teardown_error = session.stop(allow_not_found=False) or session.last_teardown_error
 
         if teardown_error:
-            from dataclasses import replace
-
             res = replace(res, teardown_error=teardown_error)
 
         self._emit_result(

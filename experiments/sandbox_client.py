@@ -4,18 +4,19 @@ from __future__ import annotations
 import json
 import os
 import re
-import select
-import shutil
-import subprocess
 import time
-import urllib.error
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
 
+from evoswarm.sandboxes.actor_session import (
+    ProcessRunner,
+    SubstrateActorConfig,
+    SubstrateActorSession,
+)
+
 DEFAULT_ATESPACE = os.environ.get("EVOSWARM_ATESPACE", os.environ.get("ATE_ATESPACE", "default"))
 DEFAULT_TEMPLATE = os.environ.get("C_SANDBOX_TEMPLATE", "c-sandbox-v1")
-_PROXY_READY_RE = re.compile(rb"Proxying 127\.0\.0\.1:(\d+) ->")
 _FIRST_FN_RE = re.compile(r"^FIRST_FN .+$", re.MULTILINE)
 _FAIL_RE = re.compile(r"^FAIL .+$", re.MULTILINE)
 _COMPILER_ERR_RE = re.compile(
@@ -30,16 +31,6 @@ _ASAN_CRASH_RE = re.compile(
     r"ERROR: AddressSanitizer:|ERROR: UndefinedBehaviorSanitizer:|runtime error:"
 )
 _LSAN_RE = re.compile(r"ERROR: LeakSanitizer:|detected memory leaks|byte\(s\) leaked in \d+ allocation")
-
-
-def _kubectl_ate_bin() -> str:
-    return os.environ.get("KUBECTL_ATE_BIN") or shutil.which("kubectl-ate") or "kubectl-ate"
-
-
-def _ate_cmd(*args: str) -> list[str]:
-    ctx = os.environ.get("SUBSTRATE_KUBE_CONTEXT", "")
-    prefix = [_kubectl_ate_bin(), f"--context={ctx}"] if ctx else [_kubectl_ate_bin()]
-    return [*prefix, *args]
 
 
 @dataclass
@@ -344,49 +335,28 @@ class CSandboxSession:
         atespace: str = DEFAULT_ATESPACE,
         template: str = DEFAULT_TEMPLATE,
         asan_options: str = "halt_on_error=1:abort_on_error=0:detect_leaks=1:print_summary=1",
+        process_runner: ProcessRunner | None = None,
     ) -> None:
         self.atespace = atespace
         self.template = template
         self.asan_options = asan_options
         slug = re.sub(r"[^a-z0-9-]+", "-", name_prefix.lower()).strip("-")[:24] or "csb"
         self.actor_name = f"csb-{slug}-{uuid.uuid4().hex[:8]}"[:48].rstrip("-")
-        self._proxy_proc: subprocess.Popen[bytes] | None = None
         self._port: int | None = None
-        self._created = False
-
-    def _run_ate(self, *args: str, check: bool = True, timeout: float = 120.0) -> subprocess.CompletedProcess[str]:
-        res = subprocess.run(_ate_cmd(*args), capture_output=True, text=True, timeout=timeout, check=False)
-        if check and res.returncode != 0:
-            raise RuntimeError(f"kubectl-ate {' '.join(args)} failed (rc={res.returncode}): {(res.stderr or res.stdout).strip()}")
-        return res
+        config = SubstrateActorConfig(
+            atespace=self.atespace,
+            template=self.template,
+            remote_port=8080,
+            context=os.environ.get("SUBSTRATE_KUBE_CONTEXT", ""),
+            proxy_ready_timeout_s=30.0,
+            command_timeout_s=120.0,
+            teardown_timeout_s=60.0,
+        )
+        self._session = SubstrateActorSession(self.actor_name, config, runner=process_runner)
 
     def start(self) -> None:
         try:
-            self._run_ate("create", "actor", self.actor_name, "-a", self.atespace, f"--template={self.template}")
-            self._created = True
-            self._run_ate("resume", "actor", self.actor_name, "-a", self.atespace)
-            proc = subprocess.Popen(
-                _ate_cmd("proxy", "actor", self.actor_name, "0:8080", "-a", self.atespace, "--address=127.0.0.1"),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                bufsize=0,
-            )
-            self._proxy_proc = proc
-            deadline = time.monotonic() + 30.0
-            assert proc.stderr is not None
-            while time.monotonic() < deadline:
-                ready, _, _ = select.select([proc.stderr], [], [], max(0.1, deadline - time.monotonic()))
-                if not ready:
-                    break
-                line = proc.stderr.readline()
-                if not line:
-                    break
-                m = _PROXY_READY_RE.search(line)
-                if m:
-                    self._port = int(m.group(1))
-                    break
-            if self._port is None:
-                raise RuntimeError(f"Timed out starting kubectl-ate proxy for {self.actor_name}")
+            self._port = self._session.start()
             req_deadline = time.monotonic() + 30.0
             while time.monotonic() < req_deadline:
                 try:
@@ -401,18 +371,8 @@ class CSandboxSession:
             raise
 
     def stop(self) -> None:
-        if self._proxy_proc is not None:
-            self._proxy_proc.terminate()
-            try:
-                self._proxy_proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self._proxy_proc.kill()
-            self._proxy_proc = None
         self._port = None
-        if self._created:
-            self._run_ate("suspend", "actor", self.actor_name, "-a", self.atespace, "--mode=sync", check=False)
-            self._run_ate("delete", "actor", self.actor_name, "-a", self.atespace, check=False)
-            self._created = False
+        self._session.stop(allow_not_found=True)
 
     def __enter__(self) -> CSandboxSession:
         self.start()
