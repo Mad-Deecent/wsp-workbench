@@ -31,39 +31,11 @@ from typing import Any, Self
 
 import yaml
 
-from wsp_workbench.serving.proxy import ProxyConfig
+from wsp_workbench.serving.routes import ProxyConfig, serialize_proxy_config
 
 
 def _serialize_proxy_config(cfg: ProxyConfig) -> dict[str, Any]:
-    backends = [
-        {
-            "url": b.url,
-            **({"api_key": b.api_key} if b.api_key else {}),
-            "max_loras": b.max_loras,
-            "timeout_s": b.timeout_s,
-            "remote_hf_passthrough": b.remote_hf_passthrough,
-        }
-        for b in cfg.backends
-    ]
-    routes: dict[str, dict[str, Any]] = {}
-    for name, spec in cfg.routes.items():
-        entry: dict[str, Any]
-        if spec.uri:
-            entry = {"uri": spec.uri}
-        elif spec.path:
-            entry = {"path": spec.path}
-        else:
-            entry = {"recipe": spec.recipe}
-        if spec.mutable is not None:
-            entry["mutable"] = bool(spec.mutable)
-        routes[name] = entry
-    return {
-        "base_model": cfg.base_model,
-        "max_loras_per_backend": cfg.max_loras_per_backend,
-        "enforce_declared_routes": bool(cfg.enforce_declared_routes),
-        "backends": backends,
-        "routes": routes,
-    }
+    return serialize_proxy_config(cfg)
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
