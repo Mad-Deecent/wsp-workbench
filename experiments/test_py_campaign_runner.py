@@ -1580,7 +1580,74 @@ def test_legacy_prereg_normalizes_and_rejects_treatment_or_uri_drift(tmp_path: P
             placebo_bank_sha256=bank_sha,
         )
 
-    # 3. Unmodified legacy M4.2 preregistration matching effective CampaignSpec passes cleanly.
+    # 3. Legacy prereg omitting optional pair_base_seeds / worker_count / block_wall_s
+    #    uses exact canonical M4.2 defaults (never runtime spec overrides).
+    minimal_legacy = {
+        "schema": "wsp-m42-placebo-replication/v1",
+        "task_name": "circle_packing",
+        "stock_baseline_score": 0.37,
+        "initial_program_sha256": hashlib.sha256(init_code.encode("utf-8")).hexdigest(),
+        "evaluator_sha256": hashlib.sha256(eval_src.encode("utf-8")).hexdigest(),
+        "placebo_bank_sha256": bank_sha,
+        "schedule": legacy_prereg["schedule"],
+    }
+    minimal_legacy["config_sha256"] = rpr.canonical_config_sha256(minimal_legacy)
+    min_base = rpr.build_campaign_spec_from_prereg(minimal_legacy)
+    assert min_base.worker_count == 3
+    assert min_base.block_wall_s == 1800.0
+    assert min_base.schedule[0].base_seed == 41000
+
+    seed_drift = CampaignSpec(
+        schema=min_base.schema,
+        campaign_name=min_base.campaign_name,
+        task_name=min_base.task_name,
+        block_wall_s=min_base.block_wall_s,
+        worker_count=min_base.worker_count,
+        stock_baseline_score=min_base.stock_baseline_score,
+        arms=min_base.arms,
+        schedule=(
+            BlockSpec(block_id="B1", arm_id="aligned_telemetry", pair_idx=0, within_pair_pos=0, pair_order="BP", base_seed=99999, placebo_source="A1"),
+            BlockSpec(block_id="P1", arm_id="placebo_telemetry", pair_idx=0, within_pair_pos=1, pair_order="BP", base_seed=99999, placebo_source="A1"),
+        ),
+    )
+    workers_drift = CampaignSpec(
+        schema=min_base.schema,
+        campaign_name=min_base.campaign_name,
+        task_name=min_base.task_name,
+        block_wall_s=min_base.block_wall_s,
+        worker_count=4,
+        stock_baseline_score=min_base.stock_baseline_score,
+        arms=min_base.arms,
+        schedule=min_base.schedule,
+    )
+    wall_drift = CampaignSpec(
+        schema=min_base.schema,
+        campaign_name=min_base.campaign_name,
+        task_name=min_base.task_name,
+        block_wall_s=900.0,
+        worker_count=min_base.worker_count,
+        stock_baseline_score=min_base.stock_baseline_score,
+        arms=min_base.arms,
+        schedule=min_base.schedule,
+    )
+    for bad_spec, match in (
+        (seed_drift, "schedule\\[0\\] mismatch"),
+        (workers_drift, "worker_count mismatch"),
+        (wall_drift, "block_wall_s mismatch"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            run_campaign(
+                spec=bad_spec,
+                session=session,
+                init_code=init_code,
+                eval_src=eval_src,
+                ports=ports,
+                prereg=minimal_legacy,
+                placebo_bank=bank,
+                placebo_bank_sha256=bank_sha,
+            )
+
+    # 4. Unmodified legacy M4.2 preregistration matching effective CampaignSpec passes cleanly.
     summary = run_campaign(
         spec=base_spec,
         session=session,

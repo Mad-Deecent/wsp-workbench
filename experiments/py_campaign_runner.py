@@ -59,6 +59,27 @@ ALLOWED_ARM_MODES: frozenset[str] = frozenset(
     {"static", "aligned_telemetry", "placebo_telemetry", "random_mutation"}
 )
 VOLATILE_PREREG_KEYS: frozenset[str] = frozenset({"frozen_at", "config_sha256", "git_sha"})
+LEGACY_M42_PAIR_BASE_SEEDS: tuple[int, ...] = (41000, 52000, 63000, 74000, 85000, 96000)
+LEGACY_M42_CADENCE_S: tuple[float, ...] = (360.0, 720.0, 1080.0, 1440.0)
+LEGACY_M42_DEFAULTS: dict[str, Any] = {
+    "schema": "wsp-m42-placebo-replication/v1",
+    "campaign_name": "m42",
+    "block_wall_s": 1800.0,
+    "worker_count": 3,
+    "cadence_s": LEGACY_M42_CADENCE_S,
+    "canary_max_tokens": 512,
+    "treatment_name": "standard",
+    "system_prompt": "",
+    "system_prompt_suffix": "",
+    "max_tokens": 8192,
+    "enable_thinking": True,
+    "temperature": 0.65,
+    "extra_body": {},
+    "starting_coding_uri": "",
+    "starting_orch_uri": "",
+    "pair_base_seeds": LEGACY_M42_PAIR_BASE_SEEDS,
+    "stock_baseline_score": 0.37182703,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -2259,6 +2280,96 @@ def run_block(
     return summary
 
 
+def normalize_legacy_prereg(prereg: dict[str, Any]) -> CampaignSpec:
+    """Normalize a legacy preregistration dict (without `arms`) using canonical M4.2 defaults."""
+    if not isinstance(prereg, dict):
+        raise ValueError("Legacy prereg must be a JSON object.")
+    legacy_sched = prereg.get("schedule")
+    if not isinstance(legacy_sched, list) or not legacy_sched:
+        raise ValueError("Legacy prereg without 'arms' must include a non-empty schedule list.")
+    cadence = tuple(float(x) for x in prereg.get("cadence_s", LEGACY_M42_DEFAULTS["cadence_s"]))
+    canary_max_tokens = int(
+        prereg.get("canary_max_tokens", LEGACY_M42_DEFAULTS["canary_max_tokens"])
+    )
+    treatment = PromptTreatment(
+        name=str(prereg.get("treatment_name", LEGACY_M42_DEFAULTS["treatment_name"])),
+        system_prompt=str(prereg.get("system_prompt", LEGACY_M42_DEFAULTS["system_prompt"])),
+        system_prompt_suffix=str(
+            prereg.get("system_prompt_suffix", LEGACY_M42_DEFAULTS["system_prompt_suffix"])
+        ),
+        max_tokens=int(prereg.get("max_tokens", LEGACY_M42_DEFAULTS["max_tokens"])),
+        enable_thinking=bool(
+            prereg.get("enable_thinking", LEGACY_M42_DEFAULTS["enable_thinking"])
+        ),
+        temperature=float(prereg.get("temperature", LEGACY_M42_DEFAULTS["temperature"])),
+        extra_body=prereg.get("extra_body", LEGACY_M42_DEFAULTS["extra_body"]),
+    )
+    starting_coding_uri = str(
+        prereg.get("starting_coding_uri", LEGACY_M42_DEFAULTS["starting_coding_uri"])
+    )
+    starting_orch_uri = str(
+        prereg.get("starting_orch_uri", LEGACY_M42_DEFAULTS["starting_orch_uri"])
+    )
+    raw_pair_seeds = prereg.get("pair_base_seeds", LEGACY_M42_DEFAULTS["pair_base_seeds"])
+    if not isinstance(raw_pair_seeds, (list, tuple)):
+        raise ValueError("Legacy prereg pair_base_seeds must be a list.")
+    pair_seeds = [int(s) for s in raw_pair_seeds]
+
+    arms: dict[str, ArmPolicy] = {}
+    schedule: list[BlockSpec] = []
+    for idx, entry in enumerate(legacy_sched):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Legacy prereg schedule[{idx}] must be a JSON object.")
+        aid = str(entry.get("arm_id") or entry.get("arm") or "")
+        if aid not in ALLOWED_ARM_MODES:
+            raise ValueError(f"Legacy prereg contains unsupported arm {aid!r}.")
+        if aid not in arms:
+            arms[aid] = ArmPolicy(
+                arm_id=aid,
+                mode=aid,  # type: ignore[arg-type]
+                treatment=treatment,
+                starting_coding_uri=starting_coding_uri,
+                starting_orch_uri=starting_orch_uri,
+                cadence_s=cadence,
+                canary_max_tokens=canary_max_tokens,
+            )
+        pair_idx = int(entry.get("pair_idx", -1))
+        if "base_seed" in entry:
+            base_seed = int(entry["base_seed"])
+        elif 0 <= pair_idx < len(pair_seeds):
+            base_seed = pair_seeds[pair_idx]
+        else:
+            raise ValueError(
+                f"Legacy prereg schedule[{idx}] missing base_seed and pair_idx {pair_idx} "
+                f"is out of range for pair_base_seeds (len={len(pair_seeds)})."
+            )
+        schedule.append(
+            BlockSpec(
+                block_id=str(entry.get("block_id", "")),
+                arm_id=aid,
+                pair_idx=pair_idx,
+                within_pair_pos=int(entry.get("within_pair_pos", -1)),
+                pair_order=str(entry.get("pair_order", "")),
+                base_seed=base_seed,
+                placebo_source=entry.get("placebo_source"),
+            )
+        )
+
+    return CampaignSpec(
+        schema=str(prereg.get("schema", LEGACY_M42_DEFAULTS["schema"])),
+        campaign_name=str(prereg.get("campaign_name", LEGACY_M42_DEFAULTS["campaign_name"])),
+        task_name=str(prereg.get("task_name", "")),
+        block_wall_s=float(prereg.get("block_wall_s", LEGACY_M42_DEFAULTS["block_wall_s"])),
+        worker_count=int(prereg.get("worker_count", LEGACY_M42_DEFAULTS["worker_count"])),
+        arms=arms,
+        schedule=tuple(schedule),
+        stock_baseline_score=float(
+            prereg.get("stock_baseline_score", LEGACY_M42_DEFAULTS["stock_baseline_score"])
+        ),
+        note=str(prereg.get("note", "")),
+    )
+
+
 def _verify_supplied_prereg(
     *,
     spec: CampaignSpec,
@@ -2298,6 +2409,61 @@ def _verify_supplied_prereg(
             f"Supplied prereg config_sha256 invalid: "
             f"stored={stored_cfg_sha!r}, recomputed={recomp_cfg_sha!r}"
         )
+
+    if "arms" not in prereg:
+        legacy_expected = normalize_legacy_prereg(prereg).to_prereg_dict(
+            initial_program_sha256=init_sha,
+            evaluator_sha256=eval_sha,
+            placebo_bank_sha256=bank_sha,
+        )
+        if legacy_expected["task_name"] != expected["task_name"]:
+            raise ValueError(
+                f"prereg task_name mismatch: prereg={legacy_expected['task_name']!r}, "
+                f"spec={expected['task_name']!r}"
+            )
+        if legacy_expected["block_wall_s"] != expected["block_wall_s"]:
+            raise ValueError(
+                f"prereg block_wall_s mismatch: prereg={legacy_expected['block_wall_s']!r}, "
+                f"spec={expected['block_wall_s']!r}"
+            )
+        if legacy_expected["worker_count"] != expected["worker_count"]:
+            raise ValueError(
+                f"prereg worker_count mismatch: prereg={legacy_expected['worker_count']!r}, "
+                f"spec={expected['worker_count']!r}"
+            )
+        if not math.isclose(
+            float(legacy_expected["stock_baseline_score"]),
+            float(expected["stock_baseline_score"]),
+            rel_tol=0.0,
+            abs_tol=1e-12,
+        ):
+            raise ValueError(
+                f"prereg stock_baseline_score mismatch: "
+                f"prereg={legacy_expected['stock_baseline_score']!r}, "
+                f"spec={expected['stock_baseline_score']!r}"
+            )
+        if set(legacy_expected["arms"].keys()) != set(expected["arms"].keys()):
+            raise ValueError(
+                f"prereg arms mismatch: prereg={sorted(legacy_expected['arms'].keys())}, "
+                f"spec={sorted(expected['arms'].keys())}"
+            )
+        for aid, exp_arm in expected["arms"].items():
+            if legacy_expected["arms"][aid] != exp_arm:
+                raise ValueError(
+                    f"prereg arms[{aid!r}] mismatch: "
+                    f"prereg={legacy_expected['arms'][aid]!r}, spec={exp_arm!r}"
+                )
+        if legacy_expected["schedule"] != expected["schedule"]:
+            for idx, (leg_blk, exp_blk) in enumerate(
+                zip(legacy_expected["schedule"], expected["schedule"])
+            ):
+                if leg_blk != exp_blk:
+                    raise ValueError(
+                        f"prereg schedule[{idx}] mismatch: prereg={leg_blk!r}, spec={exp_blk!r}"
+                    )
+            raise ValueError("prereg schedule length does not match CampaignSpec.schedule.")
+        return
+
     if "task_name" in prereg and str(prereg["task_name"]) != spec.task_name:
         raise ValueError(
             f"prereg task_name mismatch: prereg={prereg['task_name']!r}, spec={spec.task_name!r}"
@@ -2318,64 +2484,20 @@ def _verify_supplied_prereg(
                 f"prereg={raw_base!r}, spec={spec.stock_baseline_score!r}"
             )
 
-    if "arms" in prereg:
-        raw_arms = prereg["arms"]
-        if not isinstance(raw_arms, dict):
-            raise ValueError("prereg arms must be a JSON object.")
-        if set(raw_arms.keys()) != set(expected["arms"].keys()):
-            raise ValueError(
-                f"prereg arms mismatch: prereg={sorted(raw_arms.keys())}, "
-                f"spec={sorted(expected['arms'].keys())}"
-            )
-        norm_arms = {}
-        for aid in expected["arms"]:
-            raw_arm = raw_arms[aid]
-            if not isinstance(raw_arm, dict):
-                raise ValueError(f"prereg arms[{aid!r}] must be a JSON object.")
-            norm_arms[aid] = ArmPolicy.from_dict({**raw_arm, "arm_id": aid}).to_dict()
-    else:
-        # Normalize legacy prereg formats (which omit `arms`) using exact M4.2 builder defaults,
-        # then compare every arm policy field identically against `spec.arms`.
-        legacy_sched = prereg.get("schedule")
-        if not isinstance(legacy_sched, list):
-            raise ValueError("Legacy prereg without 'arms' must include a schedule list.")
-        legacy_treatment = PromptTreatment(
-            name=str(prereg.get("treatment_name", "standard")),
-            system_prompt=str(prereg.get("system_prompt", "")),
-            system_prompt_suffix=str(prereg.get("system_prompt_suffix", "")),
-            max_tokens=int(prereg.get("max_tokens", 8192)),
-            enable_thinking=bool(prereg.get("enable_thinking", True)),
-            temperature=float(prereg.get("temperature", 0.65)),
-            extra_body=prereg.get("extra_body", {}),
+    raw_arms = prereg["arms"]
+    if not isinstance(raw_arms, dict):
+        raise ValueError("prereg arms must be a JSON object.")
+    if set(raw_arms.keys()) != set(expected["arms"].keys()):
+        raise ValueError(
+            f"prereg arms mismatch: prereg={sorted(raw_arms.keys())}, "
+            f"spec={sorted(expected['arms'].keys())}"
         )
-        legacy_cadence = tuple(
-            float(x) for x in prereg.get("cadence_s", (360.0, 720.0, 1080.0, 1440.0))
-        )
-        legacy_cmt = int(prereg.get("canary_max_tokens", 512))
-        legacy_coding_uri = str(prereg.get("starting_coding_uri", ""))
-        legacy_orch_uri = str(prereg.get("starting_orch_uri", ""))
-        norm_arms = {}
-        for entry in legacy_sched:
-            if not isinstance(entry, dict):
-                raise ValueError("Legacy prereg schedule entries must be JSON objects.")
-            aid = str(entry.get("arm_id") or entry.get("arm") or "")
-            if aid not in ALLOWED_ARM_MODES:
-                raise ValueError(f"Legacy prereg contains unsupported arm {aid!r}.")
-            if aid not in norm_arms:
-                norm_arms[aid] = ArmPolicy(
-                    arm_id=aid,
-                    mode=aid,  # type: ignore[arg-type]
-                    treatment=legacy_treatment,
-                    starting_coding_uri=legacy_coding_uri,
-                    starting_orch_uri=legacy_orch_uri,
-                    cadence_s=legacy_cadence,
-                    canary_max_tokens=legacy_cmt,
-                ).to_dict()
-        if set(norm_arms.keys()) != set(expected["arms"].keys()):
-            raise ValueError(
-                f"prereg arms mismatch: prereg={sorted(norm_arms.keys())}, "
-                f"spec={sorted(expected['arms'].keys())}"
-            )
+    norm_arms = {}
+    for aid in expected["arms"]:
+        raw_arm = raw_arms[aid]
+        if not isinstance(raw_arm, dict):
+            raise ValueError(f"prereg arms[{aid!r}] must be a JSON object.")
+        norm_arms[aid] = ArmPolicy.from_dict({**raw_arm, "arm_id": aid}).to_dict()
 
     for aid, exp_arm in expected["arms"].items():
         if norm_arms[aid] != exp_arm:
@@ -2416,12 +2538,6 @@ def _verify_supplied_prereg(
                 raise ValueError(
                     f"prereg schedule[{idx}].arm_id mismatch: {raw_arm!r} != {blk.arm_id!r}"
                 )
-            if "arms" not in prereg and raw_arm in ALLOWED_ARM_MODES:
-                if spec.arms[blk.arm_id].mode != raw_arm:
-                    raise ValueError(
-                        f"prereg schedule[{idx}] arm mode mismatch: "
-                        f"{raw_arm!r} != {spec.arms[blk.arm_id].mode!r}"
-                    )
             if "base_seed" in raw_blk:
                 expected_seed = int(raw_blk["base_seed"])
             elif isinstance(pair_seeds, list) and blk.pair_idx < len(pair_seeds):
@@ -2546,6 +2662,9 @@ __all__ = [
     "InMemoryEvaluatorAdapter",
     "InMemoryServedModelsClient",
     "InMemoryStagingRepoStore",
+    "LEGACY_M42_CADENCE_S",
+    "LEGACY_M42_DEFAULTS",
+    "LEGACY_M42_PAIR_BASE_SEEDS",
     "LiveCanaryPanelAdapter",
     "PromptTreatment",
     "ServedModelsPort",
@@ -2563,6 +2682,7 @@ __all__ = [
     "finalize_block_repos",
     "make_default_ports",
     "make_guarded_admin_swap",
+    "normalize_legacy_prereg",
     "normalized_py_sha256",
     "run_block",
     "run_campaign",

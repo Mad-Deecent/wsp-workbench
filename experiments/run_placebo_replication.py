@@ -25,17 +25,18 @@ if str(HERE) not in sys.path:
 
 from campaign_core import CampaignSession  # noqa: E402
 from py_campaign_runner import (  # noqa: E402
+    LEGACY_M42_CADENCE_S,
+    LEGACY_M42_DEFAULTS,
+    LEGACY_M42_PAIR_BASE_SEEDS,
     VOLATILE_PREREG_KEYS,
-    ArmPolicy,
-    BlockSpec,
     CampaignSpec,
-    PromptTreatment,
     canonical_config_sha256,
     compute_attempt_seed,
     delete_tracked_staging_repos,
     exact_paired_sign_flip_p,
     finalize_block_repos,
     make_default_ports,
+    normalize_legacy_prereg,
     run_block,
     run_campaign,
     select_telemetry_source,
@@ -49,10 +50,10 @@ from py_opt_harness import (  # noqa: E402
 )
 
 PLACEBO_SOURCE_BLOCKS: tuple[str, ...] = ("A1", "A2", "A3", "C1", "C2", "C3")
-PAIR_BASE_SEEDS: tuple[int, ...] = (41000, 52000, 63000, 74000, 85000, 96000)
-CADENCE_S: tuple[float, ...] = (360.0, 720.0, 1080.0, 1440.0)
+PAIR_BASE_SEEDS: tuple[int, ...] = LEGACY_M42_PAIR_BASE_SEEDS
+CADENCE_S: tuple[float, ...] = LEGACY_M42_CADENCE_S
 ORDER_SEED = 202612292
-STOCK_BASELINE = 0.37182703
+STOCK_BASELINE = float(LEGACY_M42_DEFAULTS["stock_baseline_score"])
 
 # Retained solely for backwards-compatible monkeypatching in `test_campaign_core.py`.
 _run_single_block = run_block
@@ -176,57 +177,7 @@ def select_tick_window_stats(
 
 def build_campaign_spec_from_prereg(prereg: dict[str, Any]) -> CampaignSpec:
     """Convert a legacy M4.2 preregistration dict into a validated `CampaignSpec`."""
-    cadence = tuple(float(x) for x in prereg.get("cadence_s", CADENCE_S))
-    canary_max_tokens = int(prereg.get("canary_max_tokens", 512))
-    treatment = PromptTreatment(
-        name="standard",
-        max_tokens=int(prereg.get("max_tokens", 8192)),
-        enable_thinking=bool(prereg.get("enable_thinking", True)),
-        temperature=0.65,
-    )
-    arms = {
-        "aligned_telemetry": ArmPolicy(
-            arm_id="aligned_telemetry",
-            mode="aligned_telemetry",
-            treatment=treatment,
-            cadence_s=cadence,
-            canary_max_tokens=canary_max_tokens,
-        ),
-        "placebo_telemetry": ArmPolicy(
-            arm_id="placebo_telemetry",
-            mode="placebo_telemetry",
-            treatment=treatment,
-            cadence_s=cadence,
-            canary_max_tokens=canary_max_tokens,
-        ),
-    }
-    pair_seeds = [int(s) for s in prereg.get("pair_base_seeds", PAIR_BASE_SEEDS)]
-    schedule: list[BlockSpec] = []
-    for entry in prereg["schedule"]:
-        pair_idx = int(entry["pair_idx"])
-        arm_id = str(entry.get("arm_id") or entry["arm"])
-        schedule.append(
-            BlockSpec(
-                block_id=str(entry["block_id"]),
-                arm_id=arm_id,
-                pair_idx=pair_idx,
-                within_pair_pos=int(entry["within_pair_pos"]),
-                pair_order=str(entry["pair_order"]),
-                base_seed=int(entry.get("base_seed", pair_seeds[pair_idx])),
-                placebo_source=entry.get("placebo_source"),
-            )
-        )
-    return CampaignSpec(
-        schema=str(prereg.get("schema", "wsp-m42-placebo-replication/v1")),
-        campaign_name="m42",
-        task_name=str(prereg["task_name"]),
-        block_wall_s=float(prereg.get("block_wall_s", 1800.0)),
-        worker_count=int(prereg.get("worker_count", 3)),
-        arms=arms,
-        schedule=tuple(schedule),
-        stock_baseline_score=float(prereg["stock_baseline_score"]),
-        note=str(prereg.get("note", "")),
-    )
+    return normalize_legacy_prereg(prereg)
 
 
 def cmd_build_bank(args: argparse.Namespace) -> int:
