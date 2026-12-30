@@ -1,11 +1,16 @@
-"""Test E Phase 0 Qualification Gate driver for AHC044 / AHC071 / AHC073.
+"""Test E Phase 0 Qualification Gate driver for AHC044 / AHC071 (AHC073 reserved).
 
 Runs ``N`` independent Base-solo iterative optimization runs (default ``5 x 10 min``)
 against any OpenAI-compatible ``--base-url`` and ``--model-id`` with explicit unchoked
 reasoning parameters (``--context-window 32768 --max-tokens 16384 --thinking-mode true``),
-isolated ``python -I -B`` candidate grading, atomic per-run checkpointing, and
-``doe-experiment-ledger``-compatible ``parity.json``, ``doe_config.json``, and
-``summary.json`` outputs.
+hardened isolated ``python -I -B`` candidate grading, fail-closed canonical config hashing
+across ``manifest.json`` and every per-run checkpoint on ``--resume``, strict deadline
+enforcement rejecting late candidates, and ``doe-experiment-ledger``-compatible
+``parity.json``, ``doe_config.json``, and ``summary.json`` outputs.
+
+Per ``docs/EXPERIMENT_TRACKER.md`` Test E governance, ``ahc073`` is reserved as the
+untouched confirmation task and is rejected by default unless ``--allow-confirmation-task``
+is explicitly passed.
 """
 
 from __future__ import annotations
@@ -16,6 +21,7 @@ import json
 import math
 import os
 import re
+import shlex
 import statistics
 import subprocess
 import sys
@@ -40,11 +46,23 @@ from scorers import (  # noqa: E402
     evaluate_program_isolated,
     get_task_spec,
     load_split_inputs,
+    reference_code_sha256,
     run_parity_check,
+    scorer_source_sha256,
 )
 
-HARNESS_VERSION = "ahc_test_e_phase0_v1"
+HARNESS_VERSION = "ahc_test_e_phase0_v2"
 PROMPT_VERSION = "ahc_solo_iter_v1"
+
+RESERVED_CONFIRMATION_TASKS: frozenset[str] = frozenset({"ahc073"})
+PHASE0_ALLOWED_TASKS: tuple[str, ...] = tuple(
+    sorted(t for t in TASKS if t not in RESERVED_CONFIRMATION_TASKS)
+)
+
+MIN_QUALIFYING_RUNS = 5
+MIN_QUALIFYING_WALL_CLOCK_S = 600
+MIN_QUALIFYING_CONTEXT_WINDOW = 32768
+MIN_QUALIFYING_MAX_TOKENS = 16384
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _UNCLOSED_THINK_RE = re.compile(r"<think>.*\Z", re.DOTALL | re.IGNORECASE)
@@ -61,6 +79,16 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     _atomic_write_text(path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+
+
+def _canonical_sha256(obj: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _driver_source_sha256() -> str:
+    return hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
 
 
 def _parse_bool(raw: str) -> bool:
@@ -103,6 +131,32 @@ def extract_python_code(text: str) -> str | None:
     return None
 
 
+def check_qualifying_config(
+    *,
+    num_runs: int,
+    wall_clock_s: int,
+    context_window: int,
+    max_tokens: int,
+    thinking_mode: bool,
+    smoke_only: bool,
+) -> tuple[bool, list[str]]:
+    """Return ``(is_qualifying_config, disqualifying_reasons)`` per Test E Phase 0 rules."""
+    reasons: list[str] = []
+    if smoke_only:
+        reasons.append("marked as non-qualifying smoke run (--smoke)")
+    if num_runs < MIN_QUALIFYING_RUNS:
+        reasons.append(f"num_runs={num_runs} < {MIN_QUALIFYING_RUNS} (abbreviated)")
+    if wall_clock_s < MIN_QUALIFYING_WALL_CLOCK_S:
+        reasons.append(f"wall_clock_s={wall_clock_s} < {MIN_QUALIFYING_WALL_CLOCK_S} (abbreviated)")
+    if context_window < MIN_QUALIFYING_CONTEXT_WINDOW:
+        reasons.append(f"context_window={context_window} < {MIN_QUALIFYING_CONTEXT_WINDOW}")
+    if max_tokens < MIN_QUALIFYING_MAX_TOKENS:
+        reasons.append(f"max_tokens={max_tokens} < {MIN_QUALIFYING_MAX_TOKENS}")
+    if not thinking_mode:
+        reasons.append("thinking_mode=false (Phase 0 requires unchoked thinking)")
+    return (len(reasons) == 0), reasons
+
+
 def evaluate_phase0_gate(
     runs: list[dict[str, Any]],
     *,
@@ -111,13 +165,16 @@ def evaluate_phase0_gate(
     min_valid_fraction: float = 0.8,
     min_beat_trivial_fraction: float = 0.4,
     min_remaining_gap: float = 0.20,
+    is_qualifying_config: bool = True,
+    disqualifying_reasons: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compute exact Test E Phase 0 Qualification Gate pass/fail metrics.
 
     Rules (matching ``docs/EXPERIMENT_TRACKER.md`` Test E):
     - ``strong_ref > trivial_ref`` (higher-is-better scores).
     - Invalid runs are scored at ``0.0`` inside ``median_best``.
-    - Passes iff all four thresholds hold:
+    - ``qualified`` is ``True`` ONLY if ``is_qualifying_config`` is ``True`` AND all four
+      thresholds pass:
       1. ``valid_runs >= ceil(0.8 * num_runs)`` (4/5 for 5 runs)
       2. ``beat_trivial_runs >= ceil(0.4 * num_runs)`` (2/5 for 5 runs, strictly ``> trivial_ref``)
       3. ``remaining_gap = (strong_ref - median_best) / (strong_ref - trivial_ref) >= 0.20``
@@ -158,7 +215,13 @@ def evaluate_phase0_gate(
     beat_trivial_pass = beat_trivial_runs >= req_beat
     remaining_gap_pass = remaining_gap >= min_remaining_gap
     infra_errors_pass = infra_error_count == 0
-    qualified = valid_runs_pass and beat_trivial_pass and remaining_gap_pass and infra_errors_pass
+    raw_thresholds_passed = (
+        valid_runs_pass and beat_trivial_pass and remaining_gap_pass and infra_errors_pass
+    )
+    reasons = list(disqualifying_reasons or [])
+    if not is_qualifying_config and not reasons:
+        reasons.append("non-qualifying configuration")
+    qualified = is_qualifying_config and raw_thresholds_passed
 
     return {
         "num_runs": num_runs,
@@ -180,6 +243,9 @@ def evaluate_phase0_gate(
         "infra_error_count": infra_error_count,
         "infra_error_rate": round(infra_error_count / max(1, total_evals), 6),
         "infra_errors_pass": infra_errors_pass,
+        "raw_thresholds_passed": raw_thresholds_passed,
+        "is_qualifying_config": is_qualifying_config,
+        "disqualifying_reasons": reasons,
         "qualified": qualified,
     }
 
@@ -209,12 +275,18 @@ def _build_initial_user_prompt(task_id: str, *, num_public: int, wall_clock_s: i
         f"{spec.problem_statement.strip()}\n\n"
         f"Evaluation loop:\n"
         f"- Your program will be graded automatically on {num_public} public feedback seeds "
-        f"each turn over a ~{wall_clock_s // 60}-minute budget (then your best valid program "
-        f"will be graded on unseen held-out seeds).\n"
+        f"each turn over a ~{max(1, wall_clock_s // 60)}-minute budget (then your best valid "
+        f"program will be graded on unseen held-out seeds).\n"
         f"- Start with a fast, 100%-valid solver that strictly obeys all constraints and beats "
         f"a naive baseline, then improve the algorithm across turns.\n"
         f"- Output ONLY the complete Python 3 script inside one ```python ... ``` block."
     )
+
+
+def _prompt_sha256(task_id: str, *, per_case_timeout_s: float, num_public: int, wall_clock_s: int) -> str:
+    sys_p = _build_system_prompt(task_id, per_case_timeout_s)
+    usr_p = _build_initial_user_prompt(task_id, num_public=num_public, wall_clock_s=wall_clock_s)
+    return hashlib.sha256((sys_p + "\n---\n" + usr_p).encode("utf-8")).hexdigest()
 
 
 def _format_eval_feedback(
@@ -251,7 +323,9 @@ def _format_eval_feedback(
     if best_public_score is not None:
         lines.append(f"- Best valid public mean_score so far: {best_public_score:.2f}")
     else:
-        lines.append("- Best valid public mean_score so far: NONE (priority #1: produce a valid solver)")
+        lines.append(
+            "- Best valid public mean_score so far: NONE (priority #1: produce a valid solver)"
+        )
     lines.append(
         "Improve the algorithm to maximize mean_score while staying strictly valid and well "
         "within the per-case time limit. Return the FULL updated script in ```python ... ```."
@@ -350,6 +424,7 @@ def _run_single_solo_qualification(
     *,
     run_idx: int,
     run_seed: int,
+    effective_config_sha256: str,
     task_id: str,
     base_url: str,
     api_key: str,
@@ -367,11 +442,12 @@ def _run_single_solo_qualification(
     request_timeout_s: float,
     run_json_path: Path,
     best_code_path: Path,
+    sandbox_cmd: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Execute one independent Base-solo qualification run and grade best code on held-out seeds."""
     t_start = time.monotonic()
     deadline = t_start + wall_clock_s
-    min_turn_budget_s = 15.0 if wall_clock_s >= 60 else 0.5
+    min_turn_budget_s = 15.0 if wall_clock_s >= 60 else 0.1
 
     system_prompt = _build_system_prompt(task_id, per_case_timeout_s)
     initial_prompt = _build_initial_user_prompt(
@@ -389,12 +465,13 @@ def _run_single_solo_qualification(
     completion_tokens_total = 0
     total_tokens_total = 0
     truncations = 0
+    late_turns = 0
     infra_error_count = 0
     total_evals = 0
 
     for turn in range(max_turns):
         remaining_s = deadline - time.monotonic()
-        if turn > 0 and remaining_s < min_turn_budget_s:
+        if remaining_s <= 0 or (turn > 0 and remaining_s < min_turn_budget_s):
             break
 
         messages = _build_rolling_messages(
@@ -405,7 +482,8 @@ def _run_single_solo_qualification(
             last_code=last_code,
             last_feedback=last_feedback,
         )
-        req_timeout = max(10.0, min(request_timeout_s, max(10.0, remaining_s + 5.0)))
+        # Bound socket timeout strictly to remaining deadline budget.
+        req_timeout = max(0.5, min(request_timeout_s, remaining_s))
         turn_seed = run_seed + turn
 
         try:
@@ -422,11 +500,41 @@ def _run_single_solo_qualification(
                 timeout_s=req_timeout,
             )
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError) as exc:
+            # Distinguish deadline-expiry timeout from real infra error when socket hit deadline.
+            now = time.monotonic()
+            if now >= deadline and isinstance(exc, (TimeoutError, urllib.error.URLError)):
+                late_turns += 1
+                turns.append(
+                    {
+                        "turn": turn,
+                        "elapsed_s": round(now - t_start, 3),
+                        "status": "late_after_deadline",
+                        "late_after_deadline": True,
+                        "promoted": False,
+                        "error": f"LLM request expired at run deadline ({wall_clock_s}s): {str(exc)[:200]}",
+                        "infra_error": False,
+                    }
+                )
+                _atomic_write_json(
+                    run_json_path,
+                    {
+                        "run_idx": run_idx,
+                        "seed": run_seed,
+                        "effective_config_sha256": effective_config_sha256,
+                        "completed": False,
+                        "turns": turns,
+                        "best_public_score": best_public_score,
+                        "best_turn": best_turn,
+                        "late_turns": late_turns,
+                        "infra_error_count": infra_error_count,
+                    },
+                )
+                break
             infra_error_count += 1
             turns.append(
                 {
                     "turn": turn,
-                    "elapsed_s": round(time.monotonic() - t_start, 3),
+                    "elapsed_s": round(now - t_start, 3),
                     "status": "llm_request_error",
                     "error": str(exc)[:400],
                     "infra_error": True,
@@ -437,15 +545,18 @@ def _run_single_solo_qualification(
                 {
                     "run_idx": run_idx,
                     "seed": run_seed,
+                    "effective_config_sha256": effective_config_sha256,
                     "completed": False,
                     "turns": turns,
                     "best_public_score": best_public_score,
                     "best_turn": best_turn,
+                    "late_turns": late_turns,
                     "infra_error_count": infra_error_count,
                 },
             )
             continue
 
+        response_received_at = time.monotonic()
         usage = resp["usage"]
         prompt_tokens_total += usage["prompt_tokens"]
         completion_tokens_total += usage["completion_tokens"]
@@ -454,9 +565,48 @@ def _run_single_solo_qualification(
         if truncated:
             truncations += 1
 
+        # Strict qualification control: reject any candidate arriving past the run deadline.
+        if response_received_at > deadline:
+            late_turns += 1
+            turns.append(
+                {
+                    "turn": turn,
+                    "elapsed_s": round(response_received_at - t_start, 3),
+                    "latency_s": resp["latency_s"],
+                    "prompt_tokens": usage["prompt_tokens"],
+                    "completion_tokens": usage["completion_tokens"],
+                    "total_tokens": usage["total_tokens"],
+                    "finish_reason": resp["finish_reason"],
+                    "truncated": truncated,
+                    "late_after_deadline": True,
+                    "promoted": False,
+                    "valid": False,
+                    "public_mean_score": 0.0,
+                    "eval_status": "late_after_deadline",
+                    "eval_error": f"Candidate returned after wall_clock_s={wall_clock_s} deadline",
+                    "infra_error": False,
+                }
+            )
+            _atomic_write_json(
+                run_json_path,
+                {
+                    "run_idx": run_idx,
+                    "seed": run_seed,
+                    "effective_config_sha256": effective_config_sha256,
+                    "completed": False,
+                    "turns": turns,
+                    "best_public_score": best_public_score,
+                    "best_turn": best_turn,
+                    "late_turns": late_turns,
+                    "infra_error_count": infra_error_count,
+                },
+            )
+            break
+
         code = extract_python_code(resp["content"])
         eval_res: ProgramEvalResult | None = None
         extract_error = ""
+        promoted = False
         if code is None:
             extract_error = (
                 "response truncated before code block"
@@ -471,6 +621,7 @@ def _run_single_solo_qualification(
                 public_inputs,
                 timeout_s=per_case_timeout_s,
                 stop_on_first_invalid=True,
+                sandbox_cmd=sandbox_cmd,
             )
             total_evals += 1
             if eval_res.infra_error:
@@ -480,6 +631,7 @@ def _run_single_solo_qualification(
                     best_public_score = eval_res.mean_score
                     best_code = code
                     best_turn = turn
+                    promoted = True
                     _atomic_write_text(best_code_path, code)
 
         remaining_after = max(0.0, deadline - time.monotonic())
@@ -503,6 +655,8 @@ def _run_single_solo_qualification(
                 "content_chars": len(resp["content"]),
                 "finish_reason": resp["finish_reason"],
                 "truncated": truncated,
+                "late_after_deadline": False,
+                "promoted": promoted,
                 "code_extracted": code is not None,
                 "code_sha256": hashlib.sha256(code.encode("utf-8")).hexdigest()[:16] if code else "",
                 "valid": bool(eval_res.valid) if eval_res else False,
@@ -519,15 +673,17 @@ def _run_single_solo_qualification(
             {
                 "run_idx": run_idx,
                 "seed": run_seed,
+                "effective_config_sha256": effective_config_sha256,
                 "completed": False,
                 "turns": turns,
                 "best_public_score": best_public_score,
                 "best_turn": best_turn,
+                "late_turns": late_turns,
                 "infra_error_count": infra_error_count,
             },
         )
 
-    # Final held-out verification of the single best valid program found during the run.
+    # Final held-out verification of the single best valid program found within deadline.
     held_out_eval: dict[str, Any] | None = None
     held_out_valid = False
     held_out_score = 0.0
@@ -541,6 +697,7 @@ def _run_single_solo_qualification(
             held_out_inputs,
             timeout_s=per_case_timeout_s,
             stop_on_first_invalid=False,
+            sandbox_cmd=sandbox_cmd,
         )
         total_evals += 1
         if ho_res.infra_error:
@@ -553,6 +710,7 @@ def _run_single_solo_qualification(
     run_record: dict[str, Any] = {
         "run_idx": run_idx,
         "seed": run_seed,
+        "effective_config_sha256": effective_config_sha256,
         "completed": True,
         "wall_s": wall_s,
         "turns_completed": len(turns),
@@ -568,6 +726,7 @@ def _run_single_solo_qualification(
         "completion_tokens": completion_tokens_total,
         "total_tokens": total_tokens_total,
         "truncations": truncations,
+        "late_turns": late_turns,
         "total_evals": total_evals,
         "infra_error_count": infra_error_count,
         "turns": turns,
@@ -592,8 +751,11 @@ def build_doe_config(
     top_p: float,
     base_seed: int,
     num_runs: int,
+    num_public: int,
+    smoke_only: bool = False,
+    sandbox_cmd: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Build explicit config JSON accepted by ``doe_ledger.py propose --config``."""
+    """Build explicit canonical effective config accepted by ``doe_ledger.py propose --config``."""
     return {
         "benchmark": f"ahc_test_e_{task_id}",
         "task": task_id,
@@ -615,7 +777,51 @@ def build_doe_config(
         "roles": ["solo"],
         "harness_version": HARNESS_VERSION,
         "prompt_version": PROMPT_VERSION,
+        "scorer_sha256": scorer_source_sha256(),
+        "driver_sha256": _driver_source_sha256(),
+        "reference_code_sha256": reference_code_sha256(task_id),
+        "prompt_sha256": _prompt_sha256(
+            task_id,
+            per_case_timeout_s=per_case_timeout_s,
+            num_public=num_public,
+            wall_clock_s=wall_clock_s,
+        ),
+        "smoke_only": smoke_only,
+        "sandbox_cmd": list(sandbox_cmd),
     }
+
+
+def _validate_resume_manifest(
+    *,
+    manifest_path: Path,
+    runs_dir: Path,
+    effective_config: dict[str, Any],
+    effective_config_sha256: str,
+) -> None:
+    """Fail closed if resume directory has unpinned checkpoints or ANY effective config drift."""
+    existing_run_files = sorted(runs_dir.glob("run_*.json")) if runs_dir.is_dir() else []
+    if not manifest_path.is_file():
+        if existing_run_files:
+            raise ValueError(
+                "Fail-closed resume: found existing run checkpoints without manifest.json "
+                f"({len(existing_run_files)} file(s)); refusing to reuse unpinned checkpoints."
+            )
+        return
+
+    prev = json.loads(manifest_path.read_text(encoding="utf-8"))
+    prev_sha = prev.get("effective_config_sha256")
+    prev_cfg = prev.get("effective_config")
+    if not isinstance(prev_sha, str) or not prev_sha or not isinstance(prev_cfg, dict):
+        raise ValueError(
+            "Fail-closed resume: manifest.json is missing effective_config_sha256 or effective_config."
+        )
+    if prev_sha != effective_config_sha256:
+        diffs: list[str] = []
+        for k in sorted(set(prev_cfg) | set(effective_config)):
+            if prev_cfg.get(k) != effective_config.get(k):
+                diffs.append(f"{k}: existing={prev_cfg.get(k)!r} != requested={effective_config.get(k)!r}")
+        diff_msg = "; ".join(diffs) if diffs else f"sha {prev_sha[:12]} != {effective_config_sha256[:12]}"
+        raise ValueError(f"Fail-closed resume drift ({diff_msg})")
 
 
 def run_phase0(
@@ -639,12 +845,23 @@ def run_phase0(
     request_timeout_s: float = 300.0,
     resume: bool = False,
     parity_only: bool = False,
+    smoke_only: bool = False,
+    allow_confirmation_task: bool = False,
+    golden_rust_verdicts_path: Path | None = None,
+    sandbox_cmd: tuple[str, ...] = (),
     public_inputs: list[tuple[int, str]] | None = None,
     held_out_inputs: list[tuple[int, str]] | None = None,
     catalog_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Run full Phase 0 Qualification Gate (parity check + N solo runs + summary)."""
     spec = get_task_spec(task_id)
+    if task_id in RESERVED_CONFIRMATION_TASKS and not allow_confirmation_task:
+        raise ValueError(
+            f"Task {task_id!r} is reserved as the untouched Test E confirmation task per "
+            "docs/EXPERIMENT_TRACKER.md and is excluded from Phase 0 by default. Pass "
+            "--allow-confirmation-task only for intentional final confirmation."
+        )
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     runs_dir = out_dir / "runs"
@@ -674,26 +891,31 @@ def run_phase0(
         top_p=top_p,
         base_seed=base_seed,
         num_runs=num_runs,
+        num_public=len(public_inputs),
+        smoke_only=smoke_only,
+        sandbox_cmd=sandbox_cmd,
     )
+    effective_config_sha256 = _canonical_sha256(doe_config)
+    manifest_path = out_dir / "manifest.json"
     doe_config_path = out_dir / "doe_config.json"
-    if resume and doe_config_path.is_file():
-        prev_cfg = json.loads(doe_config_path.read_text(encoding="utf-8"))
-        for key in (
-            "task",
-            "catalog_sha256",
-            "model_id",
-            "context_window",
-            "max_tokens",
-            "thinking_mode",
-            "wall_clock_s",
-            "base_url",
-            "seed",
-        ):
-            if prev_cfg.get(key) != doe_config.get(key):
-                raise ValueError(
-                    f"Fail-closed resume drift on {key!r}: "
-                    f"existing={prev_cfg.get(key)!r} != requested={doe_config.get(key)!r}"
-                )
+
+    if resume:
+        _validate_resume_manifest(
+            manifest_path=manifest_path,
+            runs_dir=runs_dir,
+            effective_config=doe_config,
+            effective_config_sha256=effective_config_sha256,
+        )
+
+    _atomic_write_json(
+        manifest_path,
+        {
+            "schema_version": "ahc-test-e-manifest/v1",
+            "effective_config_sha256": effective_config_sha256,
+            "git_sha": git_sha,
+            "effective_config": doe_config,
+        },
+    )
     _atomic_write_json(doe_config_path, doe_config)
 
     # Mandatory pre-flight parity verification (fail closed if anything fails).
@@ -704,6 +926,8 @@ def run_phase0(
         catalog_sha256=catalog_sha256,
         timeout_s=per_case_timeout_s,
         git_sha=git_sha[:12],
+        golden_rust_verdicts_path=golden_rust_verdicts_path,
+        sandbox_cmd=sandbox_cmd,
     )
     parity_path = out_dir / "parity.json"
     _atomic_write_json(parity_path, parity_report)
@@ -711,7 +935,20 @@ def run_phase0(
         raise RuntimeError(f"Parity check FAILED for {task_id}: {json.dumps(parity_report)}")
 
     if parity_only:
-        return {"parity": parity_report, "doe_config": doe_config}
+        return {
+            "parity": parity_report,
+            "doe_config": doe_config,
+            "effective_config_sha256": effective_config_sha256,
+        }
+
+    is_qualifying_cfg, disqualifying_reasons = check_qualifying_config(
+        num_runs=num_runs,
+        wall_clock_s=wall_clock_s,
+        context_window=context_window,
+        max_tokens=max_tokens,
+        thinking_mode=thinking_mode,
+        smoke_only=smoke_only,
+    )
 
     t_all = time.monotonic()
     run_records: list[dict[str, Any]] = []
@@ -721,13 +958,25 @@ def run_phase0(
         best_code_path = best_code_dir / f"run_{run_idx:02d}.py"
         if resume and run_json_path.is_file():
             existing = json.loads(run_json_path.read_text(encoding="utf-8"))
-            if existing.get("completed") is True and existing.get("seed") == run_seed:
+            ckpt_sha = existing.get("effective_config_sha256")
+            if ckpt_sha != effective_config_sha256:
+                raise ValueError(
+                    f"Fail-closed resume: checkpoint {run_json_path.name} effective_config_sha256 "
+                    f"({ckpt_sha!r}) != current ({effective_config_sha256!r})."
+                )
+            if existing.get("run_idx") != run_idx or existing.get("seed") != run_seed:
+                raise ValueError(
+                    f"Fail-closed resume: checkpoint {run_json_path.name} identity mismatch "
+                    f"(run_idx={existing.get('run_idx')!r}, seed={existing.get('seed')!r})."
+                )
+            if existing.get("completed") is True:
                 run_records.append(existing)
                 continue
 
         rec = _run_single_solo_qualification(
             run_idx=run_idx,
             run_seed=run_seed,
+            effective_config_sha256=effective_config_sha256,
             task_id=task_id,
             base_url=base_url,
             api_key=api_key,
@@ -745,6 +994,7 @@ def run_phase0(
             request_timeout_s=request_timeout_s,
             run_json_path=run_json_path,
             best_code_path=best_code_path,
+            sandbox_cmd=sandbox_cmd,
         )
         run_records.append(rec)
 
@@ -752,22 +1002,27 @@ def run_phase0(
         run_records,
         trivial_ref=float(parity_report["trivial_ref_held_out"]),
         strong_ref=float(parity_report["strong_ref_held_out"]),
+        is_qualifying_config=is_qualifying_cfg,
+        disqualifying_reasons=disqualifying_reasons,
     )
 
     total_tokens = sum(int(r.get("total_tokens", 0)) for r in run_records)
     total_wall_s = round(time.monotonic() - t_all, 3)
     summary: dict[str, Any] = {
-        "schema_version": "ahc-test-e-phase0-summary/v1",
+        "schema_version": "ahc-test-e-phase0-summary/v2",
         "task_id": task_id,
         "title": spec.title,
         "contest_date": spec.contest_date,
         "contamination_class": spec.contamination_class,
         "catalog_sha256": catalog_sha256,
+        "effective_config_sha256": effective_config_sha256,
         "git_sha": git_sha,
         "model_id": model_id,
+        "smoke_only": smoke_only,
         "config": doe_config,
         "parity_file": str(parity_path),
         "parity_passed": True,
+        "rust_golden_verified": bool(parity_report["rust_golden_verified"]),
         "gate": gate,
         "total_tokens": total_tokens,
         "total_wall_s": total_wall_s,
@@ -777,6 +1032,7 @@ def run_phase0(
             "valid_runs": gate["valid_runs"],
             "beat_trivial_runs": gate["beat_trivial_runs"],
             "qualified": 1 if gate["qualified"] else 0,
+            "is_qualifying_config": 1 if gate["is_qualifying_config"] else 0,
             "infra_error_count": gate["infra_error_count"],
             "total_tokens": total_tokens,
             "wall_s": total_wall_s,
@@ -785,6 +1041,7 @@ def run_phase0(
             {
                 "run_idx": r["run_idx"],
                 "seed": r["seed"],
+                "effective_config_sha256": r["effective_config_sha256"],
                 "wall_s": r["wall_s"],
                 "turns_completed": r["turns_completed"],
                 "best_turn": r["best_turn"],
@@ -795,6 +1052,7 @@ def run_phase0(
                 "best_code_sha256": r["best_code_sha256"],
                 "total_tokens": r["total_tokens"],
                 "truncations": r["truncations"],
+                "late_turns": r.get("late_turns", 0),
                 "infra_error_count": r["infra_error_count"],
             }
             for r in run_records
@@ -806,7 +1064,10 @@ def run_phase0(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run Test E Phase 0 Qualification Gate (5 x 10 min base solo) on an AHC task."
+        description=(
+            "Run Test E Phase 0 Qualification Gate (5 x 10 min base solo) on an AHC task. "
+            f"Phase 0 tasks: {', '.join(PHASE0_ALLOWED_TASKS)} (ahc073 is reserved for final confirmation)."
+        )
     )
     parser.add_argument("--task", required=True, choices=sorted(TASKS))
     parser.add_argument("--base-url", required=True, help="OpenAI-compatible /v1 endpoint URL")
@@ -827,7 +1088,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--request-timeout-s", type=float, default=300.0)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--parity-only", action="store_true")
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Mark run as non-qualifying smoke check (never sets gate.qualified=true).",
+    )
+    parser.add_argument(
+        "--allow-confirmation-task",
+        action="store_true",
+        help="Explicitly permit running on a reserved confirmation task (e.g. ahc073).",
+    )
+    parser.add_argument(
+        "--golden-rust-verdicts",
+        default="",
+        help="Optional path to official Rust-generated golden verdicts JSON for parity check.",
+    )
+    parser.add_argument(
+        "--sandbox-cmd",
+        default="",
+        help="Optional shell-quoted sandbox wrapper prefix for untrusted candidate execution.",
+    )
     args = parser.parse_args(argv)
+
+    sandbox_tuple = tuple(shlex.split(args.sandbox_cmd)) if args.sandbox_cmd.strip() else ()
+    golden = Path(args.golden_rust_verdicts) if args.golden_rust_verdicts else None
 
     result = run_phase0(
         task_id=args.task,
@@ -849,6 +1133,10 @@ def main(argv: list[str] | None = None) -> int:
         request_timeout_s=args.request_timeout_s,
         resume=args.resume,
         parity_only=args.parity_only,
+        smoke_only=args.smoke,
+        allow_confirmation_task=args.allow_confirmation_task,
+        golden_rust_verdicts_path=golden,
+        sandbox_cmd=sandbox_tuple,
     )
     print(json.dumps(result, indent=2))
     return 0

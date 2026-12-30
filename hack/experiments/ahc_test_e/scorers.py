@@ -3,16 +3,25 @@
 Covers:
 - ``ahc044`` (Cleaning Up, 2025-03-16, ALE-Bench — calibration only)
 - ``ahc071`` (Brick Cover, 2026-09-13, AHC-derived)
-- ``ahc073`` (Circles of Inversion, 2026-10-17, AHC-derived)
+- ``ahc073`` (Circles of Inversion, 2026-10-17, AHC-derived; reserved confirmation task)
 
-All scoring rules match each contest's official Rust ``tools/src/lib.rs`` from AtCoder's
-published tool archives. Official test inputs (``tools/in/0000.txt`` .. ``0099.txt``) are
-fetched from AtCoder, SHA-256-verified, and split into frozen ``public`` (0..9), ``held_out``
+All scoring rules are audited 1:1 against each contest's official Rust ``tools/src/lib.rs``
+from AtCoder's published tool archives, using strict Rust-compatible ASCII token parsing
+(rejecting Python-only numeric syntax such as ``0_0``, leading ``+``, non-ASCII digits, and
+integer overflows). Official test inputs (``tools/in/0000.txt`` .. ``0099.txt``) are fetched
+from AtCoder, SHA-256-verified, and split into frozen ``public`` (0..9), ``held_out``
 (10..39), and reserved ``confirmation`` (40..99) seed lists.
 
-Candidate programs and frozen reference implementations are always executed inside fresh
-isolated subprocesses (``python -I -B`` with a fresh temporary working directory and scrubbed
-environment) — never imported into the runner process.
+Isolation model:
+- Every seed case runs inside its own fresh temporary working directory (created and removed
+  per case) against a read-only ``solve.py`` directory, preventing cross-seed file leakage.
+- Each candidate runs in a new POSIX session (``start_new_session=True``) with resource limits
+  (``RLIMIT_CPU``, ``RLIMIT_AS``, ``RLIMIT_FSIZE``, ``RLIMIT_NOFILE``, ``RLIMIT_CORE=0``),
+  stripped environment, bounded stdout/stderr pipe caps (fail-closed on overflow), and full
+  process-group termination (``os.killpg(..., SIGKILL)``) on timeout, overflow, or error.
+- Subprocess guards alone do not create Linux mount/network namespaces. For untrusted live
+  candidate execution, layer an OS/container sandbox via ``sandbox_cmd`` (e.g. Docker or a
+  gVisor-isolated container with ``--network=none``).
 """
 
 from __future__ import annotations
@@ -20,10 +29,17 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
+import resource
+import selectors
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 import zipfile
@@ -34,6 +50,16 @@ from typing import Any
 PUBLIC_SEEDS: tuple[int, ...] = tuple(range(0, 10))
 HELD_OUT_SEEDS: tuple[int, ...] = tuple(range(10, 40))
 CONFIRMATION_SEEDS: tuple[int, ...] = tuple(range(40, 100))
+
+DEFAULT_MAX_STDOUT_BYTES = 4 * 1024 * 1024  # 4 MiB
+DEFAULT_MAX_STDERR_BYTES = 256 * 1024  # 256 KiB
+DEFAULT_RLIMIT_AS_BYTES = 1024 * 1024 * 1024  # 1 GiB
+DEFAULT_RLIMIT_FSIZE_BYTES = 16 * 1024 * 1024  # 16 MiB
+DEFAULT_RLIMIT_NOFILE = 64
+
+_ASCII_UINT_RE = re.compile(r"^[0-9]+$")
+_U64_MAX = (1 << 64) - 1
+_I32_MAX = (1 << 31) - 1
 
 
 @dataclass(frozen=True)
@@ -190,6 +216,11 @@ def get_task_spec(task_id: str) -> TaskSpec:
     return TASKS[task_id]
 
 
+def scorer_source_sha256() -> str:
+    """Return SHA-256 of this ``scorers.py`` module for fail-closed resume/provenance pinning."""
+    return hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+
+
 def compute_catalog_sha256(
     task_id: str,
     inputs_by_seed: dict[int, bytes],
@@ -287,7 +318,7 @@ def load_split_inputs(in_dir: Path, seeds: tuple[int, ...]) -> list[tuple[int, s
 
 
 # ---------------------------------------------------------------------------
-# Exact official scorers (ported 1:1 from each contest's Rust tools/src/lib.rs)
+# Strict Rust-compatible token parsing & official lib.rs-audited scorers
 # ---------------------------------------------------------------------------
 
 
@@ -298,16 +329,34 @@ class CaseScore:
     error: str = ""
 
 
-def _parse_int_in_range(token: str | None, lo: int, hi_inclusive: int) -> tuple[int | None, str]:
+def _abbreviate(token: str, limit: int = 40) -> str:
+    return token if len(token) <= limit else (token[:limit] + "...")
+
+
+def _parse_rust_uint_in_range(
+    token: str | None,
+    lo: int,
+    hi_inclusive: int,
+    *,
+    max_type_val: int = _U64_MAX,
+) -> tuple[int | None, str]:
+    """Parse a strict ASCII decimal integer matching Rust ``usize``/non-negative ``i32`` tokens.
+
+    Rejects Python-only extensions accepted by ``int()``:
+    - numeric underscores (e.g. ``0_0``)
+    - leading ``+`` or ``-`` signs
+    - non-ASCII Unicode digits (e.g. Arabic-Indic ``٠``, ``١``)
+    - overflows exceeding ``max_type_val`` (``u64::MAX`` / ``i32::MAX``)
+    """
     if token is None:
         return None, "Unexpected EOF"
-    try:
-        # Reject floats, bool-like, or signs if out of range; Rust parse::<usize/i32> rejects '+'
-        if token.startswith("+"):
-            return None, f"Parse error: {token[:40]}"
-        val = int(token, 10)
-    except ValueError:
-        return None, f"Parse error: {token[:40]}"
+    if not _ASCII_UINT_RE.fullmatch(token):
+        return None, f"Parse error: {_abbreviate(token)}"
+    if len(token.lstrip("0") or "0") > 20:
+        return None, f"Parse error (overflow): {_abbreviate(token)}"
+    val = int(token, 10)
+    if val > max_type_val:
+        return None, f"Parse error (overflow): {_abbreviate(token)}"
     if val < lo or val > hi_inclusive:
         return None, f"Out of range: {val}"
     return val, ""
@@ -326,11 +375,13 @@ def score_ahc044(input_text: str, output_text: str) -> CaseScore:
     idx = 0
     count_pairs = 0
     while idx < len(out_toks):
-        av, err = _parse_int_in_range(out_toks[idx], 0, n - 1)
+        av, err = _parse_rust_uint_in_range(out_toks[idx], 0, n - 1, max_type_val=_U64_MAX)
         if err:
             return CaseScore(False, 0, err)
         idx += 1
-        bv, err = _parse_int_in_range(out_toks[idx] if idx < len(out_toks) else None, 0, n - 1)
+        bv, err = _parse_rust_uint_in_range(
+            out_toks[idx] if idx < len(out_toks) else None, 0, n - 1, max_type_val=_U64_MAX
+        )
         if err:
             return CaseScore(False, 0, err)
         idx += 1
@@ -341,7 +392,9 @@ def score_ahc044(input_text: str, output_text: str) -> CaseScore:
         count_pairs += 1
 
     if count_pairs != n:
-        return CaseScore(False, 0, f"Number of lines in output is not N (got {count_pairs}, expected {n})")
+        return CaseScore(
+            False, 0, f"Number of lines in output is not N (got {count_pairs}, expected {n})"
+        )
 
     counts = [0] * n
     pos = 0
@@ -370,22 +423,28 @@ def score_ahc071(input_text: str, output_text: str) -> CaseScore:
     last_bricks: list[tuple[int, int, int]] | None = None
     max_bricks = w_wall * h_wall
     while pos < len(out_toks):
-        m, err = _parse_int_in_range(out_toks[pos], 0, max_bricks)
+        m, err = _parse_rust_uint_in_range(out_toks[pos], 0, max_bricks, max_type_val=_U64_MAX)
         if err:
             return CaseScore(False, 0, err)
         assert m is not None
         pos += 1
         bricks: list[tuple[int, int, int]] = []
         for _ in range(m):
-            bx, err = _parse_int_in_range(out_toks[pos] if pos < len(out_toks) else None, 0, w_wall - 1)
+            bx, err = _parse_rust_uint_in_range(
+                out_toks[pos] if pos < len(out_toks) else None, 0, w_wall - 1, max_type_val=_U64_MAX
+            )
             if err:
                 return CaseScore(False, 0, err)
             pos += 1
-            by, err = _parse_int_in_range(out_toks[pos] if pos < len(out_toks) else None, 0, h_wall - 1)
+            by, err = _parse_rust_uint_in_range(
+                out_toks[pos] if pos < len(out_toks) else None, 0, h_wall - 1, max_type_val=_U64_MAX
+            )
             if err:
                 return CaseScore(False, 0, err)
             pos += 1
-            bw, err = _parse_int_in_range(out_toks[pos] if pos < len(out_toks) else None, 1, 9)
+            bw, err = _parse_rust_uint_in_range(
+                out_toks[pos] if pos < len(out_toks) else None, 1, 9, max_type_val=_U64_MAX
+            )
             if err:
                 return CaseScore(False, 0, err)
             pos += 1
@@ -438,11 +497,15 @@ def score_ahc073(input_text: str, output_text: str) -> CaseScore:
     pos = 0
     circles: list[tuple[int, int]] = []
     for _ in range(k):
-        ai, err = _parse_int_in_range(out_toks[pos] if pos < len(out_toks) else None, 0, n - 1)
+        ai, err = _parse_rust_uint_in_range(
+            out_toks[pos] if pos < len(out_toks) else None, 0, n - 1, max_type_val=_I32_MAX
+        )
         if err:
             return CaseScore(False, 0, err)
         pos += 1
-        aj, err = _parse_int_in_range(out_toks[pos] if pos < len(out_toks) else None, 0, n - 1)
+        aj, err = _parse_rust_uint_in_range(
+            out_toks[pos] if pos < len(out_toks) else None, 0, n - 1, max_type_val=_I32_MAX
+        )
         if err:
             return CaseScore(False, 0, err)
         pos += 1
@@ -458,18 +521,22 @@ def score_ahc073(input_text: str, output_text: str) -> CaseScore:
         if tok in ("U", "D", "L", "R"):
             actions.append((tok, 0, 0))
         elif tok == "J":
-            ai, err = _parse_int_in_range(out_toks[pos] if pos < len(out_toks) else None, 0, n - 1)
+            ai, err = _parse_rust_uint_in_range(
+                out_toks[pos] if pos < len(out_toks) else None, 0, n - 1, max_type_val=_I32_MAX
+            )
             if err:
                 return CaseScore(False, 0, err)
             pos += 1
-            aj, err = _parse_int_in_range(out_toks[pos] if pos < len(out_toks) else None, 0, n - 1)
+            aj, err = _parse_rust_uint_in_range(
+                out_toks[pos] if pos < len(out_toks) else None, 0, n - 1, max_type_val=_I32_MAX
+            )
             if err:
                 return CaseScore(False, 0, err)
             pos += 1
             assert ai is not None and aj is not None
             actions.append(("J", ai, aj))
         else:
-            return CaseScore(False, 0, f"Unknown operation: {tok[:40]}")
+            return CaseScore(False, 0, f"Unknown operation: {_abbreviate(tok)}")
 
     ci, cj = si, sj
     visited = 0
@@ -482,7 +549,9 @@ def score_ahc073(input_text: str, output_text: str) -> CaseScore:
                     circle_idx = c_idx
                     break
             if circle_idx is None:
-                return CaseScore(False, 0, f"Operation {steps + 1}: no magic circle at ({ai}, {aj})")
+                return CaseScore(
+                    False, 0, f"Operation {steps + 1}: no magic circle at ({ai}, {aj})"
+                )
             ni, nj = 2 * ai - ci, 2 * aj - cj
         elif op == "U":
             ni, nj = ci - 1, cj
@@ -494,7 +563,9 @@ def score_ahc073(input_text: str, output_text: str) -> CaseScore:
             ni, nj = ci, cj + 1
 
         if ni < 0 or ni >= n or nj < 0 or nj >= n:
-            return CaseScore(False, 0, f"Operation {steps + 1}: landing outside board ({ni}, {nj})")
+            return CaseScore(
+                False, 0, f"Operation {steps + 1}: landing outside board ({ni}, {nj})"
+            )
         if circle_idx is not None:
             circles[circle_idx] = (ci, cj)
         ci, cj = ni, nj
@@ -684,7 +755,9 @@ def main() -> None:
 
     inf = 10**12
 
-    def solve_params(pillar_bonus: float, shift_weight: float, merge_bonus: float) -> tuple[int, list[tuple[int, int, int]]]:
+    def solve_params(
+        pillar_bonus: float, shift_weight: float, merge_bonus: float
+    ) -> tuple[int, list[tuple[int, int, int]]]:
         req_below: set[int] = set()
         all_bricks: list[tuple[int, int, int]] = []
         total_cost = 0
@@ -1055,7 +1128,7 @@ def reference_code_sha256(task_id: str) -> dict[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# Isolated candidate grading (`python -I -B` in fresh temporary directory)
+# Hardened isolated candidate grading (per-case cwd, rlimits, pgkill, capped pipes)
 # ---------------------------------------------------------------------------
 
 
@@ -1065,7 +1138,7 @@ class CaseEvalResult:
     valid: bool
     score: int
     elapsed_s: float
-    status: str  # "ok" | "invalid_output" | "runtime_error" | "timeout" | "infra_error"
+    status: str  # ok | invalid_output | runtime_error | timeout | output_limit_exceeded | infra_error
     error: str = ""
 
 
@@ -1099,15 +1172,183 @@ class ProgramEvalResult:
         }
 
 
-def _scrubbed_env(tmpdir: str) -> dict[str, str]:
+def _scrubbed_env(case_dir: str) -> dict[str, str]:
     return {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": tmpdir,
-        "TMPDIR": tmpdir,
+        "PATH": "/usr/bin:/bin",
+        "HOME": case_dir,
+        "TMPDIR": case_dir,
         "PYTHONNOUSERSITE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "LANG": "C.UTF-8",
     }
+
+
+def _make_rlimit_preexec(
+    *,
+    timeout_s: float,
+    rlimit_as_bytes: int = DEFAULT_RLIMIT_AS_BYTES,
+    rlimit_fsize_bytes: int = DEFAULT_RLIMIT_FSIZE_BYTES,
+    rlimit_nofile: int = DEFAULT_RLIMIT_NOFILE,
+):
+    cpu_limit = max(2, math.ceil(timeout_s) + 1)
+
+    def _apply() -> None:
+        def _clamp_set(rl: int, limit: int) -> None:
+            soft, hard = resource.getrlimit(rl)
+            if hard != resource.RLIM_INFINITY:
+                limit = min(limit, hard)
+            new_hard = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
+            try:
+                resource.setrlimit(rl, (limit, new_hard))
+            except (ValueError, OSError):
+                # Never raise past soft cap if host container enforces tighter policy.
+                if soft != resource.RLIM_INFINITY and limit > soft:
+                    resource.setrlimit(rl, (soft, hard))
+
+        _clamp_set(resource.RLIMIT_CPU, cpu_limit)
+        _clamp_set(resource.RLIMIT_FSIZE, rlimit_fsize_bytes)
+        _clamp_set(resource.RLIMIT_NOFILE, rlimit_nofile)
+        _clamp_set(resource.RLIMIT_CORE, 0)
+        if rlimit_as_bytes > 0:
+            _clamp_set(resource.RLIMIT_AS, rlimit_as_bytes)
+
+    return _apply
+
+
+def _kill_process_group(proc: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_isolated_subprocess(
+    cmd: list[str],
+    *,
+    input_bytes: bytes,
+    cwd: str,
+    env: dict[str, str],
+    timeout_s: float,
+    max_stdout_bytes: int,
+    max_stderr_bytes: int,
+    apply_rlimits: bool = True,
+) -> tuple[str, int | None, bytes, bytes, str]:
+    """Run ``cmd`` in a new process group with rlimits, bounded pipes, and strict timeout.
+
+    Returns ``(outcome, returncode, stdout_bytes, stderr_bytes, error_detail)`` where
+    ``outcome`` is one of ``"ok"``, ``"timeout"``, ``"output_limit_exceeded"``.
+    """
+    preexec = _make_rlimit_preexec(timeout_s=timeout_s) if apply_rlimits else None
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        preexec_fn=preexec,
+    )
+    assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+
+    def _feed_stdin() -> None:
+        try:
+            if input_bytes:
+                proc.stdin.write(input_bytes)
+                proc.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+
+    writer = threading.Thread(target=_feed_stdin, daemon=True)
+    writer.start()
+
+    os.set_blocking(proc.stdout.fileno(), False)
+    os.set_blocking(proc.stderr.fileno(), False)
+
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, data="stdout")
+    sel.register(proc.stderr, selectors.EVENT_READ, data="stderr")
+
+    out_buf = bytearray()
+    err_buf = bytearray()
+    deadline = time.monotonic() + timeout_s
+    outcome = "ok"
+    detail = ""
+
+    try:
+        while sel.get_map():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                outcome = "timeout"
+                detail = f"Exceeded per-case timeout ({timeout_s:.2f}s)"
+                _kill_process_group(proc)
+                break
+
+            events = sel.select(timeout=min(remaining, 0.05))
+            for key, _ in events:
+                stream_name = key.data
+                fd = key.fileobj.fileno()
+                try:
+                    chunk = os.read(fd, 65536)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                if stream_name == "stdout":
+                    out_buf.extend(chunk)
+                    if len(out_buf) > max_stdout_bytes:
+                        outcome = "output_limit_exceeded"
+                        detail = f"stdout exceeded limit ({max_stdout_bytes} bytes)"
+                        _kill_process_group(proc)
+                        break
+                else:
+                    err_buf.extend(chunk)
+                    if len(err_buf) > max_stderr_bytes:
+                        outcome = "output_limit_exceeded"
+                        detail = f"stderr exceeded limit ({max_stderr_bytes} bytes)"
+                        _kill_process_group(proc)
+                        break
+            if outcome != "ok":
+                break
+
+        if outcome == "ok":
+            remaining = max(0.01, deadline - time.monotonic())
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                outcome = "timeout"
+                detail = f"Exceeded per-case timeout ({timeout_s:.2f}s)"
+                _kill_process_group(proc)
+    finally:
+        sel.close()
+        try:
+            proc.stdout.close()
+        except OSError:
+            pass
+        try:
+            proc.stderr.close()
+        except OSError:
+            pass
+        if proc.poll() is None:
+            _kill_process_group(proc)
+        writer.join(timeout=1.0)
+
+    return outcome, proc.returncode, bytes(out_buf), bytes(err_buf), detail
 
 
 def evaluate_program_isolated(
@@ -1117,12 +1358,15 @@ def evaluate_program_isolated(
     *,
     timeout_s: float = 2.0,
     stop_on_first_invalid: bool = False,
+    max_stdout_bytes: int = DEFAULT_MAX_STDOUT_BYTES,
+    max_stderr_bytes: int = DEFAULT_MAX_STDERR_BYTES,
+    sandbox_cmd: tuple[str, ...] = (),
 ) -> ProgramEvalResult:
-    """Execute untrusted candidate Python code in a fresh isolated ``python -I -B`` subprocess.
+    """Execute candidate Python code with per-case temp dirs, rlimits, pgkill, and output caps.
 
     Follows AtCoder's strict scoring rule: if any test case fails (syntax error, runtime error,
-    timeout, or invalid output), the submission's overall ``valid`` flag is ``False`` and its
-    overall ``mean_score`` / ``total_score`` are ``0``.
+    timeout, output cap overflow, or invalid output), overall ``valid`` is ``False`` and overall
+    ``mean_score`` / ``total_score`` are ``0``.
     """
     get_task_spec(task_id)
     if not inputs:
@@ -1145,131 +1389,194 @@ def evaluate_program_isolated(
     infra_error = False
     first_error = ""
     first_status = "ok"
+    apply_rlimits = not bool(sandbox_cmd)
 
     try:
-        with tempfile.TemporaryDirectory(prefix=f"ahc_{task_id}_") as tmpdir:
-            solve_path = Path(tmpdir) / "solve.py"
+        with tempfile.TemporaryDirectory(prefix=f"ahc_{task_id}_src_") as script_dir:
+            solve_path = Path(script_dir) / "solve.py"
             solve_path.write_text(code, encoding="utf-8")
-            env = _scrubbed_env(tmpdir)
+            # Make script file and directory read-only so candidates cannot mutate solve.py
+            # or use script_dir as a cross-seed side-channel.
+            os.chmod(solve_path, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            os.chmod(
+                script_dir,
+                stat.S_IRUSR
+                | stat.S_IXUSR
+                | stat.S_IRGRP
+                | stat.S_IXGRP
+                | stat.S_IROTH
+                | stat.S_IXOTH,
+            )
 
-            # Fast syntax pre-check in isolated subprocess (never compile/import in-process).
             try:
-                compile_proc = subprocess.run(
-                    [sys.executable, "-I", "-B", "-m", "py_compile", str(solve_path)],
-                    cwd=tmpdir,
-                    env=env,
-                    capture_output=True,
-                    text=True,
-                    timeout=min(timeout_s, 5.0),
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                return ProgramEvalResult(
-                    task_id=task_id,
-                    valid=False,
-                    mean_score=0.0,
-                    total_score=0,
-                    valid_cases=0,
-                    total_cases=len(inputs),
-                    elapsed_s=time.monotonic() - t0,
-                    infra_error=False,
-                    status="timeout",
-                    error="Syntax check timed out",
-                    cases=[],
-                )
-            if compile_proc.returncode != 0:
-                err_msg = (compile_proc.stderr or compile_proc.stdout or "SyntaxError").strip()
-                return ProgramEvalResult(
-                    task_id=task_id,
-                    valid=False,
-                    mean_score=0.0,
-                    total_score=0,
-                    valid_cases=0,
-                    total_cases=len(inputs),
-                    elapsed_s=time.monotonic() - t0,
-                    infra_error=False,
-                    status="syntax_error",
-                    error=err_msg[:500],
-                    cases=[],
-                )
+                # Syntax pre-check in isolated subprocess (pure in-memory ast.parse; no __pycache__ write).
+                with tempfile.TemporaryDirectory(prefix=f"ahc_{task_id}_chk_") as chk_dir:
+                    chk_cmd = [
+                        *sandbox_cmd,
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        (
+                            "import ast, pathlib, sys; "
+                            "src = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'); "
+                            "compile(src, sys.argv[1], 'exec'); "
+                            "ast.parse(src, filename=sys.argv[1])"
+                        ),
+                        str(solve_path),
+                    ]
+                    chk_outcome, chk_rc, chk_out, chk_err, chk_detail = _run_isolated_subprocess(
+                        chk_cmd,
+                        input_bytes=b"",
+                        cwd=chk_dir,
+                        env=_scrubbed_env(chk_dir),
+                        timeout_s=min(max(timeout_s, 1.0), 5.0),
+                        max_stdout_bytes=max_stderr_bytes,
+                        max_stderr_bytes=max_stderr_bytes,
+                        apply_rlimits=apply_rlimits,
+                    )
+                if chk_outcome != "ok":
+                    return ProgramEvalResult(
+                        task_id=task_id,
+                        valid=False,
+                        mean_score=0.0,
+                        total_score=0,
+                        valid_cases=0,
+                        total_cases=len(inputs),
+                        elapsed_s=time.monotonic() - t0,
+                        infra_error=False,
+                        status=chk_outcome,
+                        error=f"Syntax check failed: {chk_detail}",
+                        cases=[],
+                    )
+                if chk_rc != 0:
+                    err_text = (chk_err or chk_out).decode("utf-8", errors="replace").strip()
+                    return ProgramEvalResult(
+                        task_id=task_id,
+                        valid=False,
+                        mean_score=0.0,
+                        total_score=0,
+                        valid_cases=0,
+                        total_cases=len(inputs),
+                        elapsed_s=time.monotonic() - t0,
+                        infra_error=False,
+                        status="syntax_error",
+                        error=(err_text or "SyntaxError")[:500],
+                        cases=[],
+                    )
 
-            for seed, input_text in inputs:
-                ct0 = time.monotonic()
+                # Execute each seed inside its OWN fresh temporary working directory.
+                for seed, input_text in inputs:
+                    ct0 = time.monotonic()
+                    with tempfile.TemporaryDirectory(
+                        prefix=f"ahc_{task_id}_s{seed}_"
+                    ) as case_dir:
+                        run_cmd = [*sandbox_cmd, sys.executable, "-I", "-B", str(solve_path)]
+                        outcome, rc, out_bytes, err_bytes, detail = _run_isolated_subprocess(
+                            run_cmd,
+                            input_bytes=input_text.encode("utf-8"),
+                            cwd=case_dir,
+                            env=_scrubbed_env(case_dir),
+                            timeout_s=timeout_s,
+                            max_stdout_bytes=max_stdout_bytes,
+                            max_stderr_bytes=max_stderr_bytes,
+                            apply_rlimits=apply_rlimits,
+                        )
+                    dt = round(time.monotonic() - ct0, 4)
+
+                    if outcome != "ok":
+                        res = CaseEvalResult(
+                            seed=seed,
+                            valid=False,
+                            score=0,
+                            elapsed_s=dt,
+                            status=outcome,
+                            error=detail,
+                        )
+                        cases.append(res)
+                        if not first_error:
+                            first_error = f"seed {seed}: {detail}"
+                            first_status = outcome
+                        if stop_on_first_invalid:
+                            break
+                        continue
+
+                    if rc != 0:
+                        err_tail = (
+                            (err_bytes or out_bytes)
+                            .decode("utf-8", errors="replace")
+                            .strip()
+                        )
+                        res = CaseEvalResult(
+                            seed=seed,
+                            valid=False,
+                            score=0,
+                            elapsed_s=dt,
+                            status="runtime_error",
+                            error=(err_tail or f"exit {rc}")[:400],
+                        )
+                        cases.append(res)
+                        if not first_error:
+                            first_error = f"seed {seed}: runtime_error: {res.error}"
+                            first_status = "runtime_error"
+                        if stop_on_first_invalid:
+                            break
+                        continue
+
+                    try:
+                        stdout_text = out_bytes.decode("utf-8")
+                    except UnicodeDecodeError as exc:
+                        res = CaseEvalResult(
+                            seed=seed,
+                            valid=False,
+                            score=0,
+                            elapsed_s=dt,
+                            status="invalid_output",
+                            error=f"Non-UTF-8 stdout: {exc}",
+                        )
+                        cases.append(res)
+                        if not first_error:
+                            first_error = f"seed {seed}: invalid_output: {res.error}"
+                            first_status = "invalid_output"
+                        if stop_on_first_invalid:
+                            break
+                        continue
+
+                    scored = score_output(task_id, input_text, stdout_text)
+                    if not scored.valid:
+                        res = CaseEvalResult(
+                            seed=seed,
+                            valid=False,
+                            score=0,
+                            elapsed_s=dt,
+                            status="invalid_output",
+                            error=scored.error,
+                        )
+                        cases.append(res)
+                        if not first_error:
+                            first_error = f"seed {seed}: invalid_output: {scored.error}"
+                            first_status = "invalid_output"
+                        if stop_on_first_invalid:
+                            break
+                        continue
+
+                    cases.append(
+                        CaseEvalResult(
+                            seed=seed,
+                            valid=True,
+                            score=scored.score,
+                            elapsed_s=dt,
+                            status="ok",
+                            error="",
+                        )
+                    )
+            finally:
+                # Restore write permission on script_dir so TemporaryDirectory cleanup succeeds.
                 try:
-                    proc = subprocess.run(
-                        [sys.executable, "-I", "-B", str(solve_path)],
-                        input=input_text,
-                        cwd=tmpdir,
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=timeout_s,
-                        check=False,
-                    )
-                except subprocess.TimeoutExpired:
-                    res = CaseEvalResult(
-                        seed=seed,
-                        valid=False,
-                        score=0,
-                        elapsed_s=round(time.monotonic() - ct0, 4),
-                        status="timeout",
-                        error=f"Exceeded per-case timeout ({timeout_s:.2f}s)",
-                    )
-                    cases.append(res)
-                    if not first_error:
-                        first_error = f"seed {seed}: {res.error}"
-                        first_status = "timeout"
-                    if stop_on_first_invalid:
-                        break
-                    continue
-
-                dt = round(time.monotonic() - ct0, 4)
-                if proc.returncode != 0:
-                    err_tail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip()
-                    res = CaseEvalResult(
-                        seed=seed,
-                        valid=False,
-                        score=0,
-                        elapsed_s=dt,
-                        status="runtime_error",
-                        error=err_tail[:400],
-                    )
-                    cases.append(res)
-                    if not first_error:
-                        first_error = f"seed {seed}: runtime_error: {res.error}"
-                        first_status = "runtime_error"
-                    if stop_on_first_invalid:
-                        break
-                    continue
-
-                scored = score_output(task_id, input_text, proc.stdout)
-                if not scored.valid:
-                    res = CaseEvalResult(
-                        seed=seed,
-                        valid=False,
-                        score=0,
-                        elapsed_s=dt,
-                        status="invalid_output",
-                        error=scored.error,
-                    )
-                    cases.append(res)
-                    if not first_error:
-                        first_error = f"seed {seed}: invalid_output: {scored.error}"
-                        first_status = "invalid_output"
-                    if stop_on_first_invalid:
-                        break
-                    continue
-
-                cases.append(
-                    CaseEvalResult(
-                        seed=seed,
-                        valid=True,
-                        score=scored.score,
-                        elapsed_s=dt,
-                        status="ok",
-                        error="",
-                    )
-                )
+                    os.chmod(script_dir, stat.S_IRWXU)
+                    os.chmod(solve_path, stat.S_IRUSR | stat.S_IWUSR)
+                except OSError:
+                    pass
     except OSError as exc:
         infra_error = True
         first_status = "infra_error"
@@ -1295,7 +1602,7 @@ def evaluate_program_isolated(
 
 
 # ---------------------------------------------------------------------------
-# Invalid fixture battery & parity verification (matches doe-experiment-ledger)
+# Invalid fixture battery, optional Rust golden verification & parity report
 # ---------------------------------------------------------------------------
 
 
@@ -1306,32 +1613,97 @@ def invalid_fixture_sources(task_id: str) -> dict[str, str]:
         "runtime_error": "raise RuntimeError('intentional failure')\n",
         "timeout": "import time\ntime.sleep(5)\n",
         "empty_output": "import sys\n_ = sys.stdin.read()\n",
+        "oversized_stdout": "import sys\nsys.stdout.write('0 ' * (3 * 1024 * 1024))\n",
     }
     if task_id == "ahc044":
-        common["out_of_range"] = "print('100 0\\n' * 100)\n"
-        common["wrong_line_count"] = "print('0 0\\n' * 50)\n"
-    elif task_id == "ahc071":
-        common["uncovered_holes"] = "print('0')\n"
-        common["even_brick_width"] = "print('1\\n0 0 2')\n"
-        common["unsupported_brick"] = "print('1\\n0 1 1')\n"
-        common["overlapping_bricks"] = "print('2\\n0 0 3\\n2 0 3')\n"
-        common["out_of_bounds_brick"] = "print('1\\n58 0 5')\n"
-    elif task_id == "ahc073":
-        common["missing_circle"] = "print('0 0\\n0 1\\n0 2\\nJ 5 5')\n"
-        common["out_of_bounds_walk"] = (
-            "import sys\ntoks = sys.stdin.read().split()\n"
-            "n = int(toks[0])\nprint('0 0\\n0 1\\n0 2')\n"
-            "print('\\n'.join(['U'] * (n + 5)))\n"
+        common.update(
+            {
+                "underscore_int": "print('0_0 0')\nprint('0 0\\n' * 99, end='')\n",
+                "plus_sign_int": "print('+0 0')\nprint('0 0\\n' * 99, end='')\n",
+                "non_ascii_digit": "print('٠ 0')\nprint('0 0\\n' * 99, end='')\n",
+                "negative_int": "print('-1 0')\nprint('0 0\\n' * 99, end='')\n",
+                "int_overflow": "print('99999999999999999999999999999 0')\nprint('0 0\\n' * 99, end='')\n",
+                "extra_tokens": "print('0 0\\n' * 101, end='')\n",
+                "trailing_junk": "print('0 0\\n' * 100 + 'junk')\n",
+                "out_of_range": "print('100 0\\n' * 100, end='')\n",
+                "wrong_line_count": "print('0 0\\n' * 50, end='')\n",
+            }
         )
-        common["unknown_op"] = "print('0 0\\n0 1\\n0 2\\nX')\n"
-        common["too_many_ops"] = (
-            "import sys\ntoks = sys.stdin.read().split()\n"
-            "t = int(toks[3])\nprint('0 0\\n0 1\\n0 2')\n"
-            "print('\\n'.join(['U', 'D'] * (t // 2 + 5)))\n"
+    elif task_id == "ahc071":
+        common.update(
+            {
+                "underscore_int": "print('1_0')\n",
+                "plus_sign_int": "print('+1\\n0 0 1')\n",
+                "non_ascii_digit": "print('١\\n0 0 1')\n",
+                "negative_int": "print('1\\n-1 0 1')\n",
+                "int_overflow": "print('99999999999999999999999999999')\n",
+                "trailing_junk": "print('0\\njunk')\n",
+                "uncovered_holes": "print('0')\n",
+                "even_brick_width": "print('1\\n0 0 2')\n",
+                "unsupported_brick": "print('1\\n0 1 1')\n",
+                "overlapping_bricks": "print('2\\n0 0 3\\n2 0 3')\n",
+                "out_of_bounds_brick": "print('1\\n58 0 5')\n",
+            }
+        )
+    elif task_id == "ahc073":
+        common.update(
+            {
+                "underscore_int": "print('0_0 0\\n0 1\\n0 2')\n",
+                "plus_sign_int": "print('+0 0\\n0 1\\n0 2')\n",
+                "non_ascii_digit": "print('٠ 0\\n0 1\\n0 2')\n",
+                "negative_int": "print('-1 0\\n0 1\\n0 2')\n",
+                "int_overflow": "print('99999999999999999999999999999 0\\n0 1\\n0 2')\n",
+                "trailing_junk": "print('0 0\\n0 1\\n0 2\\nJ 0 0 extra')\n",
+                "missing_circle": "print('0 0\\n0 1\\n0 2\\nJ 5 5')\n",
+                "out_of_bounds_walk": (
+                    "import sys\ntoks = sys.stdin.read().split()\n"
+                    "n = int(toks[0])\nprint('0 0\\n0 1\\n0 2')\n"
+                    "print('\\n'.join(['U'] * (n + 5)))\n"
+                ),
+                "unknown_op": "print('0 0\\n0 1\\n0 2\\nX')\n",
+                "too_many_ops": (
+                    "import sys\ntoks = sys.stdin.read().split()\n"
+                    "t = int(toks[3])\nprint('0 0\\n0 1\\n0 2')\n"
+                    "print('\\n'.join(['U', 'D'] * (t // 2 + 5)))\n"
+                ),
+            }
         )
     else:
         raise ValueError(f"Unsupported task_id: {task_id!r}")
     return common
+
+
+def verify_golden_rust_verdicts(
+    task_id: str,
+    golden_path: Path,
+    inputs_by_seed: dict[int, str],
+) -> tuple[bool, int, list[str]]:
+    """Verify exact verdict and score match against a golden JSON emitted by official Rust tools.
+
+    Expected JSON schema:
+    ``{"task_id": "ahc044", "cases": [{"seed": 0, "output": "...", "expected_valid": true, "expected_score": 12345}]}``
+    """
+    doc = json.loads(Path(golden_path).read_text(encoding="utf-8"))
+    if doc.get("task_id") != task_id:
+        return False, 0, [f"golden task_id {doc.get('task_id')!r} != {task_id!r}"]
+    cases = doc.get("cases")
+    if not isinstance(cases, list) or not cases:
+        return False, 0, ["golden JSON has no cases"]
+    mismatches: list[str] = []
+    for idx, rec in enumerate(cases):
+        seed = int(rec["seed"])
+        if seed not in inputs_by_seed:
+            mismatches.append(f"case {idx}: seed {seed} not in provided inputs")
+            continue
+        scored = score_output(task_id, inputs_by_seed[seed], str(rec["output"]))
+        exp_valid = bool(rec["expected_valid"])
+        exp_score = int(rec.get("expected_score", 0))
+        if scored.valid != exp_valid or (exp_valid and scored.score != exp_score):
+            mismatches.append(
+                f"case {idx} (seed={seed}): got (valid={scored.valid}, score={scored.score}, err={scored.error!r}) "
+                f"!= expected (valid={exp_valid}, score={exp_score})"
+            )
+    return len(mismatches) == 0, len(cases), mismatches
 
 
 def _detect_git_sha() -> str:
@@ -1357,39 +1729,55 @@ def run_parity_check(
     timeout_s: float = 2.0,
     invalid_timeout_s: float = 0.4,
     git_sha: str | None = None,
+    golden_rust_verdicts_path: Path | None = None,
+    sandbox_cmd: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Run full parity verification and return a ``doe-experiment-ledger``-compatible report.
 
-    Verifies:
-    1. Frozen trivial and strong references pass 100% of public and held-out seeds cleanly.
-    2. ``strong_ref > trivial_ref`` on both public and held-out splits.
-    3. Every invalid fixture (syntax error, runtime error, timeout, empty output, and all
-       task-specific rule violations) is rejected with ``valid=False`` and ``score=0``.
-    4. Zero evaluator infrastructure errors across all evaluations.
+    Honesty note:
+    - ``strict_parser_audit_passed`` confirms all Rust-token-format edge cases (``0_0``, ``+0``,
+      non-ASCII digits, overflows, extra tokens) and domain-invalid fixtures are rejected.
+    - ``rust_golden_verified`` is ``True`` ONLY when an external golden JSON generated by the
+      official Rust ``tools`` binary is supplied via ``golden_rust_verdicts_path`` and matches
+      100% of verdicts and scores; otherwise it is explicitly reported as ``False``.
     """
     spec = get_task_spec(task_id)
     sha = git_sha or _detect_git_sha()
     verifier_ref = f"hack/experiments/ahc_test_e/scorers.py@{sha}:{task_id}"
 
     triv_pub = evaluate_program_isolated(
-        task_id, TRIVIAL_SOLVER_SOURCES[task_id], public_inputs, timeout_s=timeout_s
+        task_id,
+        TRIVIAL_SOLVER_SOURCES[task_id],
+        public_inputs,
+        timeout_s=timeout_s,
+        sandbox_cmd=sandbox_cmd,
     )
     triv_ho = evaluate_program_isolated(
-        task_id, TRIVIAL_SOLVER_SOURCES[task_id], held_out_inputs, timeout_s=timeout_s
+        task_id,
+        TRIVIAL_SOLVER_SOURCES[task_id],
+        held_out_inputs,
+        timeout_s=timeout_s,
+        sandbox_cmd=sandbox_cmd,
     )
     str_pub = evaluate_program_isolated(
-        task_id, STRONG_SOLVER_SOURCES[task_id], public_inputs, timeout_s=timeout_s
+        task_id,
+        STRONG_SOLVER_SOURCES[task_id],
+        public_inputs,
+        timeout_s=timeout_s,
+        sandbox_cmd=sandbox_cmd,
     )
     str_ho = evaluate_program_isolated(
-        task_id, STRONG_SOLVER_SOURCES[task_id], held_out_inputs, timeout_s=timeout_s
+        task_id,
+        STRONG_SOLVER_SOURCES[task_id],
+        held_out_inputs,
+        timeout_s=timeout_s,
+        sandbox_cmd=sandbox_cmd,
     )
 
     sample_input = [public_inputs[0]]
     invalid_results: dict[str, dict[str, Any]] = {}
     all_invalid_rejected = True
-    infra_errors = sum(
-        int(r.infra_error) for r in (triv_pub, triv_ho, str_pub, str_ho)
-    )
+    infra_errors = sum(int(r.infra_error) for r in (triv_pub, triv_ho, str_pub, str_ho))
 
     for name, src in invalid_fixture_sources(task_id).items():
         res = evaluate_program_isolated(
@@ -1398,6 +1786,7 @@ def run_parity_check(
             sample_input,
             timeout_s=invalid_timeout_s if name == "timeout" else timeout_s,
             stop_on_first_invalid=True,
+            sandbox_cmd=sandbox_cmd,
         )
         rejected = (not res.valid) and (res.mean_score == 0.0) and (not res.infra_error)
         if not rejected:
@@ -1411,17 +1800,35 @@ def run_parity_check(
             "error": res.error,
         }
 
+    rust_golden_verified = False
+    rust_golden_checked_cases = 0
+    rust_golden_errors: list[str] = []
+    rust_golden_path_str = ""
+    if golden_rust_verdicts_path is not None:
+        rust_golden_path_str = str(golden_rust_verdicts_path)
+        all_inputs_map = {s: txt for s, txt in (*public_inputs, *held_out_inputs)}
+        rust_golden_verified, rust_golden_checked_cases, rust_golden_errors = (
+            verify_golden_rust_verdicts(task_id, golden_rust_verdicts_path, all_inputs_map)
+        )
+
     refs_valid = all(r.valid for r in (triv_pub, triv_ho, str_pub, str_ho))
     ordering_ok = (str_pub.mean_score > triv_pub.mean_score) and (
         str_ho.mean_score > triv_ho.mean_score
     )
-    passed = refs_valid and ordering_ok and all_invalid_rejected and (infra_errors == 0)
+    golden_ok = True if golden_rust_verdicts_path is None else rust_golden_verified
+    passed = refs_valid and ordering_ok and all_invalid_rejected and (infra_errors == 0) and golden_ok
 
     return {
-        "schema_version": "ahc-test-e-parity/v1",
+        "schema_version": "ahc-test-e-parity/v2",
         "passed": passed,
         "invalid_fixtures_rejected": all_invalid_rejected,
+        "strict_parser_audit_passed": all_invalid_rejected,
+        "rust_golden_verified": rust_golden_verified,
+        "rust_golden_path": rust_golden_path_str,
+        "rust_golden_checked_cases": rust_golden_checked_cases,
+        "rust_golden_errors": rust_golden_errors,
         "verifier_ref": verifier_ref,
+        "scorer_sha256": scorer_source_sha256(),
         "catalog_sha256": catalog_sha256,
         "task_id": task_id,
         "title": spec.title,
@@ -1459,6 +1866,7 @@ def main(argv: list[str] | None = None) -> int:
     p_par.add_argument("--task", required=True, choices=sorted(TASKS))
     p_par.add_argument("--cache-dir", default="scratch/ahc_test_e/cache")
     p_par.add_argument("--timeout-s", type=float, default=2.0)
+    p_par.add_argument("--golden-rust-verdicts", default="")
     p_par.add_argument("--out", default="")
 
     args = parser.parse_args(argv)
@@ -1466,12 +1874,14 @@ def main(argv: list[str] | None = None) -> int:
         in_dir, cat_sha = ensure_task_cache(args.task, Path(args.cache_dir))
         pub = load_split_inputs(in_dir, PUBLIC_SEEDS)
         ho = load_split_inputs(in_dir, HELD_OUT_SEEDS)
+        golden = Path(args.golden_rust_verdicts) if args.golden_rust_verdicts else None
         report = run_parity_check(
             args.task,
             public_inputs=pub,
             held_out_inputs=ho,
             catalog_sha256=cat_sha,
             timeout_s=args.timeout_s,
+            golden_rust_verdicts_path=golden,
         )
         if args.out:
             _atomic_write_json(Path(args.out), report)
