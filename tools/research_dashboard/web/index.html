@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Research Observability &amp; Experiment Dashboard</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./dag.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-block">
+        <div class="brand-title-row">
+          <h1>Research Observability</h1>
+          <span class="schema-tag" id="schema-badge">wsp-research-snapshot/v1</span>
+        </div>
+        <div class="freshness-row">
+          <span class="freshness-pill" id="snapshot-freshness">Snapshot: loading...</span>
+          <span class="freshness-pill" id="telemetry-freshness">Telemetry: loading...</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <label class="control-group" for="window-select">
+          <span class="control-label">Window</span>
+          <select id="window-select" aria-label="Change time window">
+            <option value="since_last_visit">Since last visit</option>
+            <option value="24h">Last 24h</option>
+            <option value="7d">Last 7d</option>
+            <option value="all">All history</option>
+          </select>
+        </label>
+        <button type="button" class="btn btn-primary" id="mark-caught-up-btn">Mark caught up</button>
+      </div>
+    </div>
+
+    <nav class="section-nav" aria-label="Dashboard sections">
+      <a href="#section-changes">What's Changed</a>
+      <a href="#section-active">Active Experiments</a>
+      <a href="#section-questions">Research Overview</a>
+      <a href="#section-lineage">Research Lineage DAG</a>
+      <a href="#section-compute">Compute Overview</a>
+    </nav>
+  </header>
+
+  <main class="page-shell" id="app-main">
+    <div class="load-banner hidden" id="load-error" role="alert"></div>
+
+    <!-- Management by Exception Strip -->
+    <section class="exception-strip" id="exception-strip" aria-label="Management by exception"></section>
+
+    <!-- Primary View: What's changed since my last visit -->
+    <section class="panel" id="section-changes" aria-labelledby="heading-changes">
+      <div class="panel-header">
+        <div>
+          <h2 id="heading-changes">What's Changed Since My Last Visit</h2>
+          <p class="panel-subtitle" id="changes-subtitle">Evaluating knowledge changes and experiment activity.</p>
+        </div>
+        <div class="summary-chips" id="changes-kpis"></div>
+      </div>
+      <div class="honesty-callout hidden" id="zero-material-callout" role="status"></div>
+      <div class="changes-grid" id="changes-grid"></div>
+    </section>
+
+    <!-- Active Experiments -->
+    <section class="panel" id="section-active" aria-labelledby="heading-active">
+      <div class="panel-header">
+        <div>
+          <h2 id="heading-active">Active Experiments</h2>
+          <p class="panel-subtitle">In-flight proposals, elapsed time, decision criteria, and progressive disclosure of run metadata.</p>
+        </div>
+        <span class="count-pill" id="active-count-pill">0 active</span>
+      </div>
+      <div class="active-grid" id="active-experiments-container"></div>
+    </section>
+
+    <!-- Research Overview -->
+    <section class="panel" id="section-questions" aria-labelledby="heading-questions">
+      <div class="panel-header">
+        <div>
+          <h2 id="heading-questions">Research Overview</h2>
+          <p class="panel-subtitle">
+            Evidence state is tracked separately from run completion count &mdash; completing more runs never automatically implies confirmation.
+          </p>
+        </div>
+      </div>
+      <div class="questions-grid" id="questions-container"></div>
+    </section>
+
+    <!-- Interactive Research Lineage DAG -->
+    <section class="panel" id="section-lineage" aria-labelledby="heading-lineage">
+      <div class="panel-header">
+        <div>
+          <h2 id="heading-lineage">Interactive Research Lineage DAG</h2>
+          <p class="panel-subtitle">
+            Click any <strong>edge</strong> to inspect why we took that branch, or click any <strong>node</strong> for hypotheses, decision criteria, results, and provenance.
+          </p>
+        </div>
+      </div>
+
+      <div class="dag-toolbar" role="toolbar" aria-label="Lineage graph controls">
+        <div class="dag-filter-row">
+          <label class="control-group" for="dag-question-filter">
+            <span class="control-label">Question</span>
+            <select id="dag-question-filter">
+              <option value="all">All Questions</option>
+            </select>
+          </label>
+          <label class="control-group" for="dag-status-filter">
+            <span class="control-label">Status</span>
+            <select id="dag-status-filter">
+              <option value="all">All Statuses</option>
+              <option value="running">Running</option>
+              <option value="completed">Completed</option>
+              <option value="proposed">Proposed</option>
+              <option value="queued">Queued</option>
+              <option value="inconclusive">Inconclusive</option>
+              <option value="falsified">Falsified</option>
+              <option value="blocked">Blocked</option>
+              <option value="parked">Parked</option>
+            </select>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="dag-highlight-changed" checked>
+            <span>Highlight since last visit</span>
+          </label>
+          <label class="toggle-chip">
+            <input type="checkbox" id="dag-show-unexplored" checked>
+            <span>Show unexplored branches</span>
+          </label>
+        </div>
+
+        <div class="dag-action-row">
+          <button type="button" class="btn btn-subtle" id="dag-collapse-btn">Collapse by question</button>
+          <button type="button" class="btn btn-subtle" id="dag-zoom-in-btn" aria-label="Zoom in">+</button>
+          <button type="button" class="btn btn-subtle" id="dag-zoom-out-btn" aria-label="Zoom out">&minus;</button>
+          <button type="button" class="btn btn-subtle" id="dag-zoom-reset-btn">Reset view</button>
+        </div>
+      </div>
+
+      <div class="dag-legend" aria-label="Graph legend">
+        <span class="legend-item"><span class="legend-swatch swatch-hypothesis"></span>Hypothesis</span>
+        <span class="legend-item"><span class="legend-swatch swatch-experiment"></span>Experiment</span>
+        <span class="legend-item"><span class="legend-swatch swatch-finding"></span>Finding</span>
+        <span class="legend-item"><span class="legend-swatch swatch-open"></span>Open / Unexplored</span>
+        <span class="legend-item"><span class="legend-swatch swatch-changed"></span>Changed since last visit</span>
+      </div>
+
+      <div class="dag-workspace">
+        <div class="dag-canvas-wrap" id="dag-canvas-wrap">
+          <svg id="dag-svg" class="dag-svg" role="img" aria-label="Research lineage directed acyclic graph"></svg>
+          <div class="dag-mobile-list" id="dag-mobile-list" aria-label="Lineage list view"></div>
+        </div>
+
+        <aside class="inspector-panel" id="inspector-panel" aria-live="polite">
+          <div class="inspector-placeholder" id="inspector-placeholder">
+            <h3>Inspector</h3>
+            <p>Select any <strong>edge</strong> to answer <em>&ldquo;Why did we take this branch?&rdquo;</em> or select any <strong>node</strong> to view its hypothesis, decision criteria, results, and provenance.</p>
+          </div>
+          <div class="inspector-body hidden" id="inspector-body"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Compute Overview -->
+    <section class="panel" id="section-compute" aria-labelledby="heading-compute">
+      <div class="panel-header">
+        <div>
+          <h2 id="heading-compute">Compute Overview</h2>
+          <p class="panel-subtitle">
+            GPU/MIG slice state distinguishes <strong>Available</strong>, <strong>Reserved (Idle)</strong>, and <strong>Active</strong> capacity alongside host CPU/RAM, workloads, and queued jobs.
+          </p>
+        </div>
+        <span class="freshness-pill" id="compute-freshness-badge">Telemetry unavailable</span>
+      </div>
+      <div id="compute-container"></div>
+    </section>
+  </main>
+
+  <footer class="page-footer">
+    <p>Static zero-dependency research observability view &mdash; compiled from versioned repository artifacts and read-only experiment ledgers.</p>
+  </footer>
+</body>
+</html>
