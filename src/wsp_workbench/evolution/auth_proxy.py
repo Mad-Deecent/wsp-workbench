@@ -505,7 +505,11 @@ class HostLLMProxy:
                                 chunk_fr = proxy._parse_sse_finish_reason(line)
                                 if chunk_fr:
                                     finish_reason = chunk_fr
-                                if line.strip() == "data: [DONE]":
+                                stripped_line = line.strip()
+                                if (
+                                    stripped_line.startswith("data:")
+                                    and stripped_line[5:].strip() == "[DONE]"
+                                ):
                                     _finalize_usage()
                                 self.wfile.write((line + "\n").encode("utf-8"))
                                 self.wfile.flush()
@@ -530,6 +534,7 @@ class HostLLMProxy:
                     error_message = "upstream timeout"
                     if not headers_sent:
                         resp_status = 502
+                        _finalize_usage()
                         self._write_json(
                             502,
                             {"error": {"message": error_message, "type": "proxy_error"}},
@@ -539,6 +544,7 @@ class HostLLMProxy:
                     error_message = f"upstream proxy error ({type(exc).__name__})"
                     if not headers_sent:
                         resp_status = 502
+                        _finalize_usage()
                         self._write_json(
                             502,
                             {"error": {"message": error_message, "type": "proxy_error"}},

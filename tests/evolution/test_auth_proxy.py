@@ -702,3 +702,144 @@ def test_host_llm_proxy_redacts_secrets_in_errors_otlp_jsonl_and_502(
         collector.shutdown()
         collector.server_close()
         c_thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("done_line", ["data: [DONE]", "data:[DONE]"])
+def test_host_llm_proxy_records_sse_usage_before_done_exactly_once(
+    monkeypatch: pytest.MonkeyPatch, done_line: str
+) -> None:
+    record_calls: list[dict[str, int] | None] = []
+    stats_seen_at_done: list[dict[str, int]] = []
+
+    class _SSEHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            chunks = [
+                'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n',
+                'data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":8,"total_tokens":20}}\n\n',
+                f"{done_line}\n\n",
+            ]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for ch in chunks:
+                self.wfile.write(ch.encode("utf-8"))
+                self.wfile.flush()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _SSEHandler)
+    t = threading.Thread(target=upstream.serve_forever, daemon=True)
+    t.start()
+    try:
+        with HostLLMProxy(
+            upstream_base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+            max_tokens_budget=100,
+        ) as proxy:
+            orig_release = proxy._release_and_record
+
+            def _spy_release(reserved: int, usage: dict[str, int] | None, *, usage_estimated: bool = False) -> None:
+                record_calls.append(usage)
+                orig_release(reserved, usage, usage_estimated=usage_estimated)
+
+            monkeypatch.setattr(proxy, "_release_and_record", _spy_release)
+            with httpx.stream(
+                "POST",
+                f"{proxy.url}/chat/completions",
+                json={"model": "test", "stream": True, "messages": []},
+                timeout=10,
+            ) as resp:
+                assert resp.status_code == 200
+                for line in resp.iter_lines():
+                    if line.strip() == done_line:
+                        stats_seen_at_done.append(proxy.stats())
+            assert len(stats_seen_at_done) == 1
+            assert stats_seen_at_done[0]["total_tokens"] == 20
+            assert len(record_calls) == 1
+    finally:
+        upstream.shutdown()
+        upstream.server_close()
+        t.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    "exc_factory",
+    [
+        lambda: httpx.ReadTimeout("timed out"),
+        lambda: httpx.ConnectError("refused"),
+    ],
+)
+def test_host_llm_proxy_releases_reservation_before_502_write_exactly_once(
+    monkeypatch: pytest.MonkeyPatch, exc_factory: object
+) -> None:
+    record_calls: list[int] = []
+    attempt = 0
+
+    class _OkHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            body = json.dumps(
+                {
+                    "choices": [{"message": {"content": "ok"}}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 5, "total_tokens": 10},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), _OkHandler)
+    t = threading.Thread(target=upstream.serve_forever, daemon=True)
+    t.start()
+    real_stream = httpx.Client.stream
+
+    def _fail_once(self: httpx.Client, method: str, url: str, **kwargs: object) -> object:
+        nonlocal attempt
+        attempt += 1
+        if attempt == 1:
+            raise exc_factory()  # type: ignore[operator]
+        return real_stream(self, method, url, **kwargs)
+
+    monkeypatch.setattr(httpx.Client, "stream", _fail_once)
+    try:
+        with HostLLMProxy(
+            upstream_base_url=f"http://127.0.0.1:{upstream.server_address[1]}/v1",
+            max_tokens_budget=100,
+        ) as proxy:
+            orig_release = proxy._release_and_record
+
+            def _spy_release(reserved: int, usage: dict[str, int] | None, *, usage_estimated: bool = False) -> None:
+                record_calls.append(reserved)
+                orig_release(reserved, usage, usage_estimated=usage_estimated)
+
+            monkeypatch.setattr(proxy, "_release_and_record", _spy_release)
+            # First request takes almost the entire budget as reservation, then fails -> 502.
+            r1 = httpx.post(
+                f"{proxy.url}/chat/completions",
+                json={"model": "test", "max_tokens": 90, "messages": []},
+                timeout=10,
+            )
+            assert r1.status_code == 502
+            assert proxy._reserved_tokens == 0
+            assert len(record_calls) == 1
+            # Immediate retry with max_tokens=90 MUST succeed (no spurious 429 from stale reservation).
+            r2 = httpx.post(
+                f"{proxy.url}/chat/completions",
+                json={"model": "test", "max_tokens": 90, "messages": []},
+                timeout=10,
+            )
+            assert r2.status_code == 200
+            assert len(record_calls) == 2
+            assert proxy.stats()["total_tokens"] == 10
+    finally:
+        upstream.shutdown()
+        upstream.server_close()
+        t.join(timeout=5)
