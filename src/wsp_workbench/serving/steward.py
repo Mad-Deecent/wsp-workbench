@@ -27,10 +27,13 @@ from wsp_workbench.serving.admin_client import (
     validate_swap_response,
 )
 from wsp_workbench.serving.cartridge_id import derive_cartridge_identity
+from wsp_workbench.serving.proxy import RouteFrozenError
 from wsp_workbench.weights.schema import LayerProfileSpec, RecipeSpec
 
 if TYPE_CHECKING:
     import numpy as np
+
+    from wsp_workbench.serving.ensemble import CanaryGateSpec, EnsembleSpec
 
 
 def _require_numpy() -> Any:
@@ -839,6 +842,7 @@ class LiveRecipeSteward:
         admin_token: str = "",
         board_client: BoardAlertClient | None = None,
         mutation_bounds: MutationBounds | None = None,
+        canary_gate: CanaryGateSpec | None = None,
         initial_step_seq: int | None = None,
     ) -> None:
         if initial_step_seq is not None and (
@@ -874,6 +878,20 @@ class LiveRecipeSteward:
             self.admin_client = None
         self.board_client = board_client
         self.bounds = mutation_bounds or MutationBounds()
+        self.canary_gate = canary_gate
+        # Fail closed if incumbent recipe parameters already sit outside declared bounds,
+        # otherwise clamping could jump more than max_*_step in a single update.
+        if not (self.bounds.alpha_min <= float(base_recipe.global_alpha) <= self.bounds.alpha_max):
+            raise ValueError(
+                f"Incumbent global_alpha ({base_recipe.global_alpha}) is outside "
+                f"mutation bounds [{self.bounds.alpha_min}, {self.bounds.alpha_max}]."
+            )
+        for donor in base_recipe.donors:
+            if not (self.bounds.weight_min <= float(donor.weight) <= self.bounds.weight_max):
+                raise ValueError(
+                    f"Incumbent donor {donor.name!r} weight ({donor.weight}) is outside "
+                    f"mutation bounds [{self.bounds.weight_min}, {self.bounds.weight_max}]."
+                )
         self.version = 1
         self.suspended = False
         self.suspension_reason = ""
@@ -883,6 +901,110 @@ class LiveRecipeSteward:
         )
         self._step_seq = max(_scan_max_step_seq(self.report_dir), int(initial_step_seq or 0))
         self._lock = threading.Lock()
+
+    @classmethod
+    def from_ensemble(
+        cls,
+        ensemble: EnsembleSpec,
+        role_name: str,
+        *,
+        proxy_admin_url: str,
+        report_dir: Path | str,
+        canary_fn: Callable[[RecipeSpec, RecipeSpec, Path], CanaryResult | dict[str, Any]],
+        base_recipe: RecipeSpec | None = None,
+        catalog: str = "",
+        **kwargs: Any,
+    ) -> LiveRecipeSteward:
+        """Compile a mutable Level-A Role from a `wsp-ensemble/v1` manifest into a steward."""
+        if role_name not in ensemble.roles:
+            raise ValueError(
+                f"Role {role_name!r} is not declared in ensemble {ensemble.name!r}; "
+                f"declared roles={sorted(ensemble.roles)}."
+            )
+        role = ensemble.roles[role_name]
+        adapt = role.adaptation
+        if adapt.mode != "mutable":
+            raise RouteFrozenError(
+                f"Role {role_name!r} in ensemble {ensemble.name!r} is frozen and cannot bind to LiveRecipeSteward."
+            )
+        if not (adapt.level_a and adapt.level_a.enabled):
+            raise ValueError(
+                f"Role {role_name!r} in ensemble {ensemble.name!r} does not enable level_a adaptation "
+                "(Level-B-only roles are rejected by Level A LiveRecipeSteward)."
+            )
+        if adapt.canary is None:
+            raise ValueError(
+                f"Mutable role {role_name!r} in ensemble {ensemble.name!r} must declare a canary gate."
+            )
+        la = adapt.level_a
+        bounds = MutationBounds(
+            weight_min=la.weight_min,
+            weight_max=la.weight_max,
+            max_weight_step=la.max_weight_step,
+            alpha_min=la.alpha_min,
+            alpha_max=la.alpha_max,
+            max_alpha_step=la.max_alpha_step,
+        )
+        if base_recipe is None:
+            if role.adapter_kind == "uri" or role.adapter_id.startswith(("hf://", "huggingface://")):
+                raise ValueError(
+                    f"Mutable role {role_name!r} uses URI adapter_id {role.adapter_id!r}; "
+                    "pass explicit base_recipe to LiveRecipeSteward.from_ensemble()."
+                )
+            from wsp_workbench.weights.catalog import resolve_recipe_ref
+
+            base_recipe = resolve_recipe_ref(role.adapter_id, catalog=catalog).recipe
+        return cls(
+            base_recipe=base_recipe,
+            proxy_admin_url=proxy_admin_url,
+            route_name=f"role/{role_name}",
+            report_dir=report_dir,
+            canary_fn=canary_fn,
+            mutation_bounds=bounds,
+            canary_gate=adapt.canary,
+            **kwargs,
+        )
+
+    def _evaluate_canary_gate(self, canary: CanaryResult) -> tuple[bool, str]:
+        """Enforce both `CanaryResult` checks and any compiled `CanaryGateSpec` fields."""
+        if not isinstance(canary.guardrails_passed, bool) or canary.guardrails_passed is not True:
+            return False, "guardrails_failed"
+        if canary.passed is not None and (not isinstance(canary.passed, bool) or canary.passed is not True):
+            return False, "canary_did_not_beat_baseline"
+        if not (_is_finite_real(canary.baseline_score) and _is_finite_real(canary.candidate_score)):
+            return False, "canary_non_finite_score"
+        gate = self.canary_gate
+        details = canary.details if isinstance(canary.details, dict) else {}
+        if gate is not None:
+            has_trunc = "truncations" in details or "candidate_truncations" in details
+            if not has_trunc:
+                return False, "canary_truncation_evidence_missing"
+            trunc = (
+                details["truncations"]
+                if "truncations" in details
+                else details["candidate_truncations"]
+            )
+            if isinstance(trunc, bool) or not isinstance(trunc, int) or trunc < 0:
+                return False, "canary_truncation_evidence_invalid"
+            if trunc > gate.max_truncations:
+                return False, "canary_truncation_limit_exceeded"
+            if gate.min_pass_rate > 0.0:
+                pr = details.get("pass_rate", details.get("candidate_pass_rate"))
+                if not _is_finite_real(pr) or float(pr) < gate.min_pass_rate:
+                    return False, "canary_pass_rate_below_minimum"
+            if gate.min_abstention_rate > 0.0:
+                ar = details.get("abstention_rate", details.get("candidate_abstention_rate"))
+                if not _is_finite_real(ar) or float(ar) < gate.min_abstention_rate:
+                    return False, "canary_abstention_rate_below_minimum"
+            if gate.require_strict_win:
+                if float(canary.candidate_score) <= float(canary.baseline_score):
+                    return False, "canary_did_not_beat_baseline"
+            elif float(canary.candidate_score) < float(canary.baseline_score):
+                return False, "canary_did_not_beat_baseline"
+            return True, "canary_passed"
+        if float(canary.candidate_score) <= float(canary.baseline_score):
+            return False, "canary_did_not_beat_baseline"
+        return True, "canary_passed"
 
     def reconcile(
         self,
@@ -1157,19 +1279,24 @@ class LiveRecipeSteward:
                     trigger=trigger,
                 )
 
+            gate_ok, gate_reason = self._evaluate_canary_gate(canary)
             canary_dict = {
-                "accepted": canary.accepted,
+                "accepted": gate_ok,
                 "baseline_score": canary.baseline_score,
                 "candidate_score": canary.candidate_score,
                 "guardrails_passed": canary.guardrails_passed,
                 "details": canary.details,
+                **(
+                    {"suite_ref": self.canary_gate.suite_ref}
+                    if self.canary_gate is not None
+                    else {}
+                ),
             }
 
-            if not canary.accepted:
-                reason = "guardrails_failed" if not canary.guardrails_passed else "canary_did_not_beat_baseline"
+            if not gate_ok:
                 return self._finalize_decision(
                     decision="rejected",
-                    reason=reason,
+                    reason=gate_reason,
                     seq=seq,
                     baseline_sha=baseline_sha,
                     candidate_sha=candidate_sha,
@@ -1283,11 +1410,16 @@ class TelemetryWatcher:
         route_name: str | None = None,
         drift_detector: DriftDetector | None = None,
         gmm_detector: GMMOutlierDetector | None = None,
+        enable_gmm: bool = False,
         board_client: BoardAlertClient | None = None,
         steward: LiveRecipeSteward | None = None,
     ) -> None:
         self.drift = drift_detector or DriftDetector()
-        self.gmm = gmm_detector or GMMOutlierDetector()
+        self.gmm: GMMOutlierDetector | None = (
+            gmm_detector
+            if gmm_detector is not None
+            else (GMMOutlierDetector() if enable_gmm else None)
+        )
         self.board_client = board_client
         self.steward = steward
         explicit_route = route_name.strip() if route_name is not None else ""
@@ -1309,7 +1441,17 @@ class TelemetryWatcher:
                 return None
         obs = TurnObservation.from_event(event)
         drift_ev = self.drift.update(obs)
-        gmm_res = self.gmm.observe(obs)
+        gmm_res = (
+            self.gmm.observe(obs)
+            if self.gmm is not None
+            else GMMResult(
+                ready=False,
+                is_outlier=False,
+                log_likelihood=None,
+                threshold=None,
+                n_observations=0,
+            )
+        )
         triggered = drift_ev.triggered or gmm_res.is_outlier
         decision: StewardDecision | None = None
         if triggered:

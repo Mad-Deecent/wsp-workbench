@@ -1954,3 +1954,78 @@ def test_proxy_telemetry_role_fallback_and_header_precedence(tmp_path: Path) -> 
     recs = [json.loads(line) for line in events_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     roles = [r.get("wsp.role") for r in recs]
     assert roles == ["coding", "custom-header-role", ""]
+
+
+def test_immutable_startup_route_policy_blocks_frozen_and_undeclared_swaps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wsp_workbench.serving.proxy import RouteFrozenError, RouteNotManagedError
+
+    resolver = CartridgeResolver(tmp_path / "cache")
+    resolve_calls: list[str] = []
+    real_resolve = CartridgeProxyServer._resolve_for_backends
+
+    def _tracking_resolve(self: CartridgeProxyServer, spec: RouteSpec, **kw: Any) -> Any:
+        resolve_calls.append(f"{spec.name}:{spec.uri or spec.path or spec.recipe}")
+        return real_resolve(self, spec, **kw)
+
+    monkeypatch.setattr(CartridgeProxyServer, "_resolve_for_backends", _tracking_resolve)
+
+    with _MockVLLM() as bk:
+        cfg = ProxyConfig(
+            base_model="mock-base-1.5b",
+            backends=(BackendConfig(url=bk.url, max_loras=3, remote_hf_passthrough=True),),
+            routes={
+                "role/frozen": RouteSpec(name="role/frozen", uri="hf://acme-org/frozen-v1", mutable=False),
+                "role/mutable": RouteSpec(name="role/mutable", uri="hf://acme-org/mut-v1", mutable=True),
+            },
+            enforce_declared_routes=True,
+        )
+        with CartridgeProxyServer(cfg, resolver, port=0, admin_port=0) as proxy:
+            init_ver = proxy._swap_version()
+
+            # 1. Direct swap_route() on frozen role raises BEFORE resolution, even if challenger sets mutable=True!
+            with pytest.raises(RouteFrozenError):
+                proxy.swap_route(
+                    "role/frozen",
+                    RouteSpec(name="role/frozen", uri="hf://acme-org/evil-v2", mutable=True),
+                )
+            assert resolve_calls == []
+            assert bk.load_calls == []
+            assert proxy._swap_version() == init_ver
+
+            # 2. HTTP /admin/swap on frozen role returns 403 route_frozen
+            code_f, body_f, _ = _http_post_json(
+                f"{proxy.admin_url}/admin/swap",
+                {"route": "role/frozen", "uri": "hf://acme-org/evil-v2"},
+            )
+            assert code_f == 403
+            assert body_f["error"]["type"] == "route_frozen"
+            assert resolve_calls == []
+            assert bk.load_calls == []
+            assert proxy._swap_version() == init_ver
+
+            # 3. Undeclared route under enforce_declared_routes=True raises / returns 404
+            with pytest.raises(RouteNotManagedError):
+                proxy.swap_route(
+                    "role/undeclared",
+                    RouteSpec(name="role/undeclared", uri="hf://acme-org/new-v1", mutable=True),
+                )
+            code_u, body_u, _ = _http_post_json(
+                f"{proxy.admin_url}/admin/swap",
+                {"route": "role/undeclared", "uri": "hf://acme-org/new-v1"},
+            )
+            assert code_u == 404
+            assert body_u["error"]["type"] == "unknown_route"
+            assert resolve_calls == []
+            assert bk.load_calls == []
+            assert proxy._swap_version() == init_ver
+
+            # 4. Mutable role swaps cleanly (200)
+            code_m, body_m, _ = _http_post_json(
+                f"{proxy.admin_url}/admin/swap",
+                {"route": "role/mutable", "uri": "hf://acme-org/mut-v2"},
+            )
+            assert code_m == 200
+            assert body_m["swapped"] is True
+            assert proxy._swap_version() == init_ver + 1

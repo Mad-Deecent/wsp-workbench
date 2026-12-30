@@ -1361,3 +1361,228 @@ def test_live_steward_initial_step_seq_and_validation(tmp_path: Path, monkeypatc
     for bad in (-1, True, False, 1.5, "10"):
         with pytest.raises(ValueError, match="initial_step_seq"):
             _make_steward(tmp_path / "reports_invalid", initial_step_seq=bad)
+
+
+def test_telemetry_watcher_defaults_without_gmm_and_supports_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+
+    # Default watcher must not construct GMM or import numpy.
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    watcher = TelemetryWatcher(route_name="role/coding")
+    assert watcher.gmm is None
+    drift_ev, gmm_res, decision = watcher.ingest_event(
+        {"gen_ai.request.model": "role/coding", "gen_ai.usage.output_tokens": 120}
+    )
+    assert drift_ev.triggered is False
+    assert gmm_res.ready is False
+    assert gmm_res.is_outlier is False
+    assert decision is None
+
+    # Opt-in enable_gmm=True constructs GMMOutlierDetector (requires numpy).
+    with pytest.raises(ImportError, match="drift"):
+        TelemetryWatcher(route_name="role/coding", enable_gmm=True)
+
+    monkeypatch.undo()
+    watcher_gmm = TelemetryWatcher(route_name="role/coding", enable_gmm=True)
+    assert isinstance(watcher_gmm.gmm, GMMOutlierDetector)
+
+
+def test_live_steward_from_ensemble_policies_and_canary_gate_fields(tmp_path: Path) -> None:
+    from wsp_workbench.serving.ensemble import (
+        CanaryGateSpec,
+        EnsembleRoleSpec,
+        EnsembleSpec,
+        LevelABoundsSpec,
+        LevelBConfigSpec,
+        RoleAdaptationSpec,
+    )
+    from wsp_workbench.serving.proxy import RouteFrozenError
+
+    base_recipe = _make_sample_recipe("test/base-r4")
+    base_dir = _make_dummy_cartridge(tmp_path / "base_cart", marker="v1")
+    ens = EnsembleSpec(
+        name="steward-squad",
+        base_model=BaseModelSpec(model_id="mock/base", arch="qwen3", num_layers=4),
+        roles={
+            "frozen_role": EnsembleRoleSpec(
+                adapter_id="hf://org/frozen",
+                summary="f",
+                use_for=["plan"],
+                avoid_for=["code"],
+                budget_share=0.3,
+                adaptation=RoleAdaptationSpec(mode="frozen"),
+            ),
+            "level_b_only": EnsembleRoleSpec(
+                adapter_id="hf://org/lb",
+                summary="lb",
+                use_for=["tune"],
+                avoid_for=["plan"],
+                budget_share=0.3,
+                adaptation=RoleAdaptationSpec(
+                    mode="mutable",
+                    level_b=LevelBConfigSpec(enabled=True),
+                    canary=CanaryGateSpec(suite_ref="suite-v1"),
+                ),
+            ),
+            "coding": EnsembleRoleSpec(
+                adapter_id="hf://org/coding",
+                summary="c",
+                use_for=["code"],
+                avoid_for=["plan"],
+                budget_share=0.4,
+                adaptation=RoleAdaptationSpec(
+                    mode="mutable",
+                    level_a=LevelABoundsSpec(
+                        enabled=True,
+                        weight_min=0.2,
+                        weight_max=1.5,
+                        max_weight_step=0.1,
+                        alpha_min=0.5,
+                        alpha_max=1.5,
+                        max_alpha_step=0.1,
+                    ),
+                    canary=CanaryGateSpec(
+                        suite_ref="suite-coding-v1",
+                        max_truncations=1,
+                        min_pass_rate=0.75,
+                        min_abstention_rate=0.5,
+                        require_strict_win=True,
+                    ),
+                ),
+            ),
+        },
+    )
+
+    dummy_canary = lambda b, c, d: CanaryResult(0.5, 0.7, True)  # noqa: E731
+
+    # Unknown role, frozen role, and Level-B-only role must all fail closed.
+    with pytest.raises(ValueError, match="not declared"):
+        LiveRecipeSteward.from_ensemble(
+            ens, "missing", proxy_admin_url="http://127.0.0.1:9", report_dir=tmp_path / "r1",
+            canary_fn=dummy_canary, base_recipe=base_recipe,
+        )
+    with pytest.raises(RouteFrozenError, match="frozen"):
+        LiveRecipeSteward.from_ensemble(
+            ens, "frozen_role", proxy_admin_url="http://127.0.0.1:9", report_dir=tmp_path / "r2",
+            canary_fn=dummy_canary, base_recipe=base_recipe,
+        )
+    with pytest.raises(ValueError, match="Level-B-only"):
+        LiveRecipeSteward.from_ensemble(
+            ens, "level_b_only", proxy_admin_url="http://127.0.0.1:9", report_dir=tmp_path / "r3",
+            canary_fn=dummy_canary, base_recipe=base_recipe,
+        )
+
+    # URI role without explicit base_recipe fails closed.
+    with pytest.raises(ValueError, match="explicit base_recipe"):
+        LiveRecipeSteward.from_ensemble(
+            ens, "coding", proxy_admin_url="http://127.0.0.1:9", report_dir=tmp_path / "r4",
+            canary_fn=dummy_canary,
+        )
+
+    # Incompatible incumbent weight or global_alpha outside declared bounds MUST fail closed.
+    bad_weight_ens = ens.model_copy(
+        update={
+            "roles": {
+                **ens.roles,
+                "coding": ens.roles["coding"].model_copy(
+                    update={
+                        "adaptation": RoleAdaptationSpec(
+                            mode="mutable",
+                            level_a=LevelABoundsSpec(
+                                enabled=True, weight_min=0.0, weight_max=0.5, max_weight_step=0.1
+                            ),
+                            canary=CanaryGateSpec(suite_ref="s-bad-w"),
+                        )
+                    }
+                ),
+            }
+        }
+    )
+    with pytest.raises(ValueError, match="outside mutation bounds"):
+        LiveRecipeSteward.from_ensemble(
+            bad_weight_ens, "coding", proxy_admin_url="http://127.0.0.1:9",
+            report_dir=tmp_path / "r_bad_w", canary_fn=dummy_canary, base_recipe=base_recipe,
+        )
+    bad_alpha_ens = ens.model_copy(
+        update={
+            "roles": {
+                **ens.roles,
+                "coding": ens.roles["coding"].model_copy(
+                    update={
+                        "adaptation": RoleAdaptationSpec(
+                            mode="mutable",
+                            level_a=LevelABoundsSpec(
+                                enabled=True, alpha_min=0.1, alpha_max=0.5, max_alpha_step=0.1
+                            ),
+                            canary=CanaryGateSpec(suite_ref="s-bad-a"),
+                        )
+                    }
+                ),
+            }
+        }
+    )
+    with pytest.raises(ValueError, match="global_alpha"):
+        LiveRecipeSteward.from_ensemble(
+            bad_alpha_ens, "coding", proxy_admin_url="http://127.0.0.1:9",
+            report_dir=tmp_path / "r_bad_a", canary_fn=dummy_canary, base_recipe=base_recipe,
+        )
+
+    # Verify every CanaryGateSpec field actually gates promotion (incl. missing/malformed truncation) + suite_ref recorded.
+    cand_dir = _make_dummy_cartridge(tmp_path / "cand_cart", marker="v2")
+    outcomes: list[CanaryResult] = [
+        CanaryResult(0.5, 0.8, True, details={"pass_rate": 0.9, "abstention_rate": 0.8}),  # missing truncations
+        CanaryResult(0.5, 0.8, True, details={"truncations": 0.9, "pass_rate": 0.9, "abstention_rate": 0.8}),  # float
+        CanaryResult(0.5, 0.8, True, details={"truncations": float("nan"), "pass_rate": 0.9, "abstention_rate": 0.8}),  # NaN
+        CanaryResult(0.5, 0.8, True, details={"truncations": 2, "pass_rate": 0.9, "abstention_rate": 0.8}),
+        CanaryResult(0.5, 0.8, True, details={"truncations": 0, "pass_rate": 0.6, "abstention_rate": 0.8}),
+        CanaryResult(0.5, 0.8, True, details={"truncations": 0, "pass_rate": 0.9, "abstention_rate": 0.2}),
+        CanaryResult(0.5, 0.5, True, details={"truncations": 0, "pass_rate": 0.9, "abstention_rate": 0.8}),
+        CanaryResult(0.5, 0.8, True, details={"truncations": 0, "pass_rate": 0.9, "abstention_rate": 0.8}),
+    ]
+    idx = {"i": 0}
+    swaps: list[tuple[str, Path]] = []
+
+    def _seq_canary(b: RecipeSpec, c: RecipeSpec, d: Path) -> CanaryResult:
+        del b, c, d
+        res = outcomes[idx["i"]]
+        idx["i"] += 1
+        return res
+
+    def _fake_swap(route: str, path: Path) -> dict[str, Any]:
+        swaps.append((route, path))
+        return {"swapped": True, "route": route, "new_lora": _expected_lora(route, path)}
+
+    steward = LiveRecipeSteward.from_ensemble(
+        ens,
+        "coding",
+        proxy_admin_url="http://127.0.0.1:9",
+        report_dir=tmp_path / "r_ok",
+        canary_fn=_seq_canary,
+        base_recipe=base_recipe,
+        current_cartridge_path=base_dir,
+        compile_fn=lambda r, out: cand_dir,
+        swap_fn=_fake_swap,
+        propose_fn=lambda r, t: r.model_copy(
+            update={"donors": [r.donors[0].model_copy(update={"weight": 1.9})]}
+        ),
+    )
+    assert steward.bounds.max_weight_step == 0.1
+    assert steward.bounds.weight_max == 1.5
+
+    ds = [steward.step({"metrics": ["score_delta"]}) for _ in range(8)]
+    assert [(d.decision, d.reason) for d in ds] == [
+        ("rejected", "canary_truncation_evidence_missing"),
+        ("rejected", "canary_truncation_evidence_invalid"),
+        ("rejected", "canary_truncation_evidence_invalid"),
+        ("rejected", "canary_truncation_limit_exceeded"),
+        ("rejected", "canary_pass_rate_below_minimum"),
+        ("rejected", "canary_abstention_rate_below_minimum"),
+        ("rejected", "canary_did_not_beat_baseline"),
+        ("accepted", "canary_passed"),
+    ]
+    assert ds[-1].canary["suite_ref"] == "suite-coding-v1"
+    assert len(swaps) == 1
+    assert swaps[0][0] == "role/coding"
+    assert steward.current_recipe.donors[0].weight == pytest.approx(0.9)  # clamped from 1.9 -> 0.8 + 0.1

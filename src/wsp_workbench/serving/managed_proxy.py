@@ -45,17 +45,22 @@ def _serialize_proxy_config(cfg: ProxyConfig) -> dict[str, Any]:
         }
         for b in cfg.backends
     ]
-    routes: dict[str, dict[str, str]] = {}
+    routes: dict[str, dict[str, Any]] = {}
     for name, spec in cfg.routes.items():
+        entry: dict[str, Any]
         if spec.uri:
-            routes[name] = {"uri": spec.uri}
+            entry = {"uri": spec.uri}
         elif spec.path:
-            routes[name] = {"path": spec.path}
+            entry = {"path": spec.path}
         else:
-            routes[name] = {"recipe": spec.recipe}
+            entry = {"recipe": spec.recipe}
+        if spec.mutable is not None:
+            entry["mutable"] = bool(spec.mutable)
+        routes[name] = entry
     return {
         "base_model": cfg.base_model,
         "max_loras_per_backend": cfg.max_loras_per_backend,
+        "enforce_declared_routes": bool(cfg.enforce_declared_routes),
         "backends": backends,
         "routes": routes,
     }

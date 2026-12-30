@@ -147,6 +147,7 @@ class EnsembleRoleSpec(BaseModel):
     def to_route_spec(self, role_name: str) -> RouteSpec:
         """Compile this role's cartridge reference into a `CartridgeProxyServer` `RouteSpec`."""
         route_name = f"role/{role_name}"
+        is_mutable = self.adaptation.mode == "mutable"
         ref = self.adapter_id
         kind = self.adapter_kind
         if kind is None:
@@ -157,10 +158,10 @@ class EnsembleRoleSpec(BaseModel):
             else:
                 kind = "recipe"
         if kind == "uri":
-            return RouteSpec(name=route_name, uri=ref)
+            return RouteSpec(name=route_name, uri=ref, mutable=is_mutable)
         if kind == "path":
-            return RouteSpec(name=route_name, path=ref)
-        return RouteSpec(name=route_name, recipe=ref)
+            return RouteSpec(name=route_name, path=ref, mutable=is_mutable)
+        return RouteSpec(name=route_name, recipe=ref, mutable=is_mutable)
 
 
 class EnsembleSpec(BaseModel):
@@ -262,6 +263,7 @@ class EnsembleSpec(BaseModel):
             backends=tuple(backends),
             routes=routes,
             max_loras_per_backend=int(max_loras_per_backend),
+            enforce_declared_routes=True,
         )
 
 
