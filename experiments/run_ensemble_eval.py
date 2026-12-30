@@ -66,17 +66,24 @@ def verify_parity_fixtures(
 
 
 def _sanitize_backend_endpoint(url: str) -> str:
-    """Normalize backend endpoint identity without persisting credentials, queries, or fragments."""
+    """Validate and normalize an http(s) backend endpoint without credentials, queries, or fragments.
+
+    Fails closed on malformed or non-HTTP(S) URLs without echoing raw input.
+    """
     raw = (url or "").strip()
     if not raw:
-        return ""
+        raise ValueError("Invalid backend URL: empty endpoint (expected an http(s):// URL).")
     parts = urlsplit(raw)
-    if not parts.scheme or not parts.hostname:
-        return raw.split("?", 1)[0].split("#", 1)[0]
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError("Invalid backend URL: expected an http(s):// URL with a hostname.")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("Invalid backend URL: malformed port.") from exc
     host = parts.hostname.lower()
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
-    netloc = f"{host}:{parts.port}" if parts.port is not None else host
+    netloc = f"{host}:{port}" if port is not None else host
     path = parts.path.rstrip("/")
     return urlunsplit((parts.scheme.lower(), netloc, path, "", ""))
 
