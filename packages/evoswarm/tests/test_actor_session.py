@@ -818,6 +818,7 @@ def test_actor_session_continuous_stderr_noise_times_out_in_drain_loop(
 
 
 def test_actor_session_supports_high_fd_above_fd_setsize() -> None:
+    import fcntl
     import resource
 
     _soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -829,13 +830,21 @@ def test_actor_session_supports_high_fd_above_fd_setsize() -> None:
         pytest.skip("RLIMIT_NOFILE too low for FD >= 1024 regression test")
 
     r_fd, w_fd = os.pipe()
-    high_fd = target_fd
     try:
-        os.dup2(r_fd, high_fd)
+        high_fd = fcntl.fcntl(r_fd, fcntl.F_DUPFD_CLOEXEC, target_fd)
     finally:
         os.close(r_fd)
-    os.write(w_fd, b"Proxying 127.0.0.1:41234 -> actor\n")
-    os.close(w_fd)
+    assert high_fd >= 1024
+
+    def _delayed_writer() -> None:
+        time.sleep(0.1)
+        with contextlib.suppress(OSError):
+            os.write(w_fd, b"Proxying 127.0.0.1:41234 -> actor\n")
+        with contextlib.suppress(OSError):
+            os.close(w_fd)
+
+    writer = threading.Thread(target=_delayed_writer, daemon=True)
+    writer.start()
 
     class _HighFdHandle:
         def __init__(self, fd: int) -> None:
@@ -873,3 +882,4 @@ def test_actor_session_supports_high_fd_above_fd_setsize() -> None:
         assert session.port == 41234
     finally:
         session.stop(allow_not_found=True)
+        writer.join(timeout=2.0)
