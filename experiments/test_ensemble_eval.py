@@ -417,15 +417,21 @@ def test_mutually_exclusive_arms_and_base_model_binding(
     assert gen.ensemble_path == ens_path
 
 
-def test_verify_trace_model_ids_fails_closed(tmp_path: Path) -> None:
+def test_verify_trace_model_ids_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import json
+
+    from wsp_workbench.serving.ensemble import EnsembleRoleSpec, EnsembleSpec, save_ensemble
+    from wsp_workbench.weights.schema import BaseModelSpec
 
     ev_path = tmp_path / "events.jsonl"
     cp_path = tmp_path / "cartridge_proxy_events.jsonl"
 
-    # Base model happy path
+    # Base model happy path (with exact request count reconciliation)
     ev_path.write_text(
-        json.dumps({"name": "wsp.auth_proxy.request", "model": "org/base-8b"}) + "\n",
+        json.dumps({"name": "wsp.auth_proxy.request", "model": "org/base-8b", "wsp.run_id": "r1"})
+        + "\n",
         encoding="utf-8",
     )
     ok_base = ree.verify_trace_model_ids(
@@ -433,12 +439,15 @@ def test_verify_trace_model_ids_fails_closed(tmp_path: Path) -> None:
         events_path=ev_path,
         cartridge_events_path=cp_path,
         expected_base_model="org/base-8b",
+        proxy_requests=1,
+        run_id="r1",
     )
     assert ok_base["passed"] is True
 
     # Base model with leaked role/* route fails
     ev_path.write_text(
-        json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding"}) + "\n",
+        json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding", "wsp.run_id": "r1"})
+        + "\n",
         encoding="utf-8",
     )
     bad_base = ree.verify_trace_model_ids(
@@ -446,6 +455,8 @@ def test_verify_trace_model_ids_fails_closed(tmp_path: Path) -> None:
         events_path=ev_path,
         cartridge_events_path=cp_path,
         expected_base_model="org/base-8b",
+        proxy_requests=1,
+        run_id="r1",
     )
     assert bad_base["passed"] is False
 
@@ -455,13 +466,58 @@ def test_verify_trace_model_ids_fails_closed(tmp_path: Path) -> None:
         events_path=tmp_path / "missing.jsonl",
         cartridge_events_path=cp_path,
         expected_base_model="org/base-8b",
+        proxy_requests=1,
+        run_id="r1",
         require=True,
     )
     assert missing_base["passed"] is False
 
-    # Ensemble happy path with managed proxy
+    # Partial trace count mismatch fails closed
     ev_path.write_text(
-        json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding"}) + "\n",
+        json.dumps({"name": "wsp.auth_proxy.request", "model": "org/base-8b", "wsp.run_id": "r1"})
+        + "\n",
+        encoding="utf-8",
+    )
+    partial_base = ree.verify_trace_model_ids(
+        arm_kind="base_model",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_base_model="org/base-8b",
+        proxy_requests=2,
+        run_id="r1",
+    )
+    assert partial_base["passed"] is False
+    assert any("count mismatch" in f for f in partial_base["failures"])
+
+    # Ensemble exact cartridge identity + swapped adapter regression
+    ens = EnsembleSpec(
+        name="squad",
+        base_model=BaseModelSpec(model_id="org/base-8b", arch="qwen3", num_layers=2),
+        roles={
+            "coding": EnsembleRoleSpec(
+                adapter_id="hf://org/coding",
+                summary="c",
+                use_for=["code"],
+                avoid_for=["chat"],
+                budget_share=0.6,
+            ),
+            "orch": EnsembleRoleSpec(
+                adapter_id="hf://org/orch",
+                summary="o",
+                use_for=["plan"],
+                avoid_for=["code"],
+                budget_share=0.4,
+            ),
+        },
+    )
+    exact, prefixes = ree.expected_cartridge_names(ens, remote_hf_passthrough=True)
+    coding_lora = exact["role/coding"]
+    orch_lora = exact["role/orch"]
+    assert coding_lora != orch_lora
+
+    ev_path.write_text(
+        json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding", "wsp.run_id": "r2"})
+        + "\n",
         encoding="utf-8",
     )
     cp_path.write_text(
@@ -469,7 +525,7 @@ def test_verify_trace_model_ids_fails_closed(tmp_path: Path) -> None:
             {
                 "name": "wsp.chat.completions",
                 "gen_ai.request.model": "role/coding",
-                "wsp.cartridge": "role-coding-abc123",
+                "wsp.cartridge": coding_lora,
             }
         )
         + "\n",
@@ -480,9 +536,39 @@ def test_verify_trace_model_ids_fails_closed(tmp_path: Path) -> None:
         events_path=ev_path,
         cartridge_events_path=cp_path,
         expected_routes={"role/coding", "role/orch"},
+        expected_exact_cartridges=exact,
+        expected_cartridge_prefixes=prefixes,
         manage_proxy=True,
+        proxy_requests=1,
+        run_id="r2",
     )
     assert ok_ens["passed"] is True
+
+    # Swapped cartridge identity (orch adapter served under role/coding) MUST fail closed
+    cp_path.write_text(
+        json.dumps(
+            {
+                "name": "wsp.chat.completions",
+                "gen_ai.request.model": "role/coding",
+                "wsp.cartridge": orch_lora,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    swapped_ens = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/coding", "role/orch"},
+        expected_exact_cartridges=exact,
+        expected_cartridge_prefixes=prefixes,
+        manage_proxy=True,
+        proxy_requests=1,
+        run_id="r2",
+    )
+    assert swapped_ens["passed"] is False
+    assert any("instead of expected" in f for f in swapped_ens["failures"])
 
     # Ensemble routing to base cartridge fails
     cp_path.write_text(
@@ -501,6 +587,120 @@ def test_verify_trace_model_ids_fails_closed(tmp_path: Path) -> None:
         events_path=ev_path,
         cartridge_events_path=cp_path,
         expected_routes={"role/coding", "role/orch"},
+        expected_exact_cartridges=exact,
+        expected_cartridge_prefixes=prefixes,
         manage_proxy=True,
+        proxy_requests=1,
+        run_id="r2",
     )
     assert bad_ens["passed"] is False
+
+    # Stale prepopulated traces on matching-manifest resume MUST NOT satisfy zero fresh requests
+    out_dir = tmp_path / "stale_resume"
+    ens_path = tmp_path / "ens.yaml"
+    save_ensemble(ens, ens_path)
+    prog = tmp_path / "p.py"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+
+    # Invocation 1 creates a valid manifest and emits valid spans with matching run_id.
+    def _valid_run(spec: Any) -> dict[str, Any]:
+        ev_file = Path(spec.telemetry.events_jsonl)
+        cp_file = ev_file.with_name("cartridge_proxy_events.jsonl")
+        ev_file.write_text(
+            json.dumps(
+                {
+                    "name": "wsp.auth_proxy.request",
+                    "model": "role/coding",
+                    "wsp.run_id": spec.telemetry.run_id,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        cp_file.write_text(
+            json.dumps(
+                {
+                    "name": "wsp.chat.completions",
+                    "gen_ai.request.model": "role/coding",
+                    "wsp.cartridge": coding_lora,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return {"best_score": 1.0, "proxy_stats": {"requests": 1}}
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolve", _valid_run)
+    first = ree.run_ensemble_eval(
+        ensemble_path=ens_path,
+        initial_program=prog,
+        evaluator=ev,
+        out_dir=out_dir,
+        model_revision="main",
+        image_digest="sha256:x",
+        sandbox="local",
+        eval_sandbox="none",
+        manage_proxy=True,
+        proxy_remote_hf_passthrough=True,
+        require_trace_verification=True,
+        run_id="same-run-id",
+        allow_dirty=True,
+    )
+    assert first["trace_model_assertion"]["passed"] is True
+
+    # Also prepopulate legacy top-level events.jsonl & cartridge_proxy_events.jsonl with valid records.
+    (out_dir / "events.jsonl").write_text(
+        json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding", "wsp.run_id": "same-run-id"})
+        + "\n",
+        encoding="utf-8",
+    )
+    (out_dir / "cartridge_proxy_events.jsonl").write_text(
+        json.dumps(
+            {
+                "name": "wsp.chat.completions",
+                "gen_ai.request.model": "role/coding",
+                "wsp.cartridge": coding_lora,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    # Invocation 2 resumes with the exact same manifest and run_id but emits zero fresh requests -> FAIL.
+    def _no_traffic_run(spec: Any) -> dict[str, Any]:
+        del spec
+        return {"best_score": 1.0, "proxy_stats": {"requests": 0}}
+
+    monkeypatch.setattr("wsp_workbench.evolution.runner.run_evolve", _no_traffic_run)
+    with pytest.raises(RuntimeError, match="Trace model-ID assertion failed"):
+        ree.run_ensemble_eval(
+            ensemble_path=ens_path,
+            initial_program=prog,
+            evaluator=ev,
+            out_dir=out_dir,
+            model_revision="main",
+            image_digest="sha256:x",
+            sandbox="local",
+            eval_sandbox="none",
+            manage_proxy=True,
+            proxy_remote_hf_passthrough=True,
+            require_trace_verification=True,
+            run_id="same-run-id",
+            allow_dirty=True,
+        )
+
+    # CLI flags: both --enable-thinking and --no-thinking parse cleanly
+    cli = ree.build_cli()
+    base_args = [
+        "--base-model", "org/base-8b",
+        "--initial-program", str(prog),
+        "--evaluator", str(ev),
+        "--out-dir", str(tmp_path / "cli"),
+        "--model-revision", "main",
+        "--image-digest", "sha256:x",
+    ]
+    assert cli.parse_args(base_args).enable_thinking is None
+    assert cli.parse_args([*base_args, "--enable-thinking"]).enable_thinking is True
+    assert cli.parse_args([*base_args, "--no-thinking"]).enable_thinking is False

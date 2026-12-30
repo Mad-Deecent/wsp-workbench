@@ -16,7 +16,9 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -71,6 +73,42 @@ def verify_parity_fixtures(
     return out
 
 
+_LORA_HEX_SUFFIX_RE = re.compile(r"-[0-9a-f]{8}$")
+
+
+def expected_cartridge_names(
+    ens: Any,
+    *,
+    remote_hf_passthrough: bool = False,
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Compute exact expected `lora_name` (when deterministic offline) and slug prefix per route.
+
+    Returns `(exact_lora_by_route, slug_prefix_by_route)`.
+    """
+    from wsp_workbench.serving.cartridge_id import (
+        derive_cartridge_identity,
+        format_lora_name,
+        safe_slug,
+    )
+    from wsp_workbench.serving.proxy import _parse_hf_passthrough_repo_id
+
+    exact: dict[str, str] = {}
+    prefixes: dict[str, str] = {}
+    for name in sorted(ens.roles):
+        route = f"role/{name}"
+        spec = ens.roles[name].to_route_spec(name)
+        prefixes[route] = f"{safe_slug(route)}-"
+        if remote_hf_passthrough and spec.uri:
+            repo_id = _parse_hf_passthrough_repo_id(spec.uri)
+            digest = hashlib.sha256(f"hf-passthrough:{repo_id}".encode("utf-8")).hexdigest()
+            exact[route] = format_lora_name(route, digest)
+        elif spec.path:
+            p = Path(spec.path)
+            if p.is_dir():
+                exact[route] = derive_cartridge_identity(route, p).lora_name
+    return exact, prefixes
+
+
 def verify_trace_model_ids(
     *,
     arm_kind: str,
@@ -78,37 +116,59 @@ def verify_trace_model_ids(
     cartridge_events_path: Path | None,
     expected_base_model: str | None = None,
     expected_routes: set[str] | None = None,
+    expected_exact_cartridges: dict[str, str] | None = None,
+    expected_cartridge_prefixes: dict[str, str] | None = None,
     manage_proxy: bool = False,
     proxy_requests: int = 0,
+    run_id: str = "",
     require: bool = True,
 ) -> dict[str, Any]:
-    """Assert observed LLM trace model IDs match the declared arm (fail closed)."""
+    """Assert observed LLM trace model IDs, cartridge identities, and counts match the declared arm."""
     auth_models: list[str] = []
+    auth_run_ids: set[str] = set()
     if events_path.is_file():
         for line in events_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             rec = json.loads(line)
             if rec.get("name") == "wsp.auth_proxy.request":
+                rec_run = str(rec.get("wsp.run_id") or rec.get("evoswarm.run_id") or "")
+                if run_id and rec_run and rec_run != run_id:
+                    continue
                 auth_models.append(str(rec.get("model") or ""))
+                if rec_run:
+                    auth_run_ids.add(rec_run)
 
-    cp_models: list[str] = []
-    cp_cartridges: list[str] = []
+    cp_pairs: list[tuple[str, str]] = []
     if cartridge_events_path is not None and cartridge_events_path.is_file():
         for line in cartridge_events_path.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             rec = json.loads(line)
             if rec.get("name") in ("wsp.chat.completions", "wsp.completions"):
-                cp_models.append(str(rec.get("gen_ai.request.model") or ""))
-                cp_cartridges.append(str(rec.get("wsp.cartridge") or ""))
+                cp_pairs.append(
+                    (
+                        str(rec.get("gen_ai.request.model") or ""),
+                        str(rec.get("wsp.cartridge") or ""),
+                    )
+                )
+
+    cp_models = [m for m, _ in cp_pairs]
+    cp_cartridges = [c for _, c in cp_pairs]
+    exact_map = dict(expected_exact_cartridges or {})
+    prefix_map = dict(expected_cartridge_prefixes or {})
 
     failures: list[str] = []
+    if run_id and auth_run_ids and auth_run_ids != {run_id}:
+        failures.append(
+            f"Observed unexpected run_ids in auth_proxy traces: {sorted(auth_run_ids)} (expected {run_id!r})."
+        )
+
     if arm_kind == "base_model":
         assert expected_base_model is not None
-        if cp_models:
+        if cp_pairs:
             failures.append(
-                f"Base-model arm unexpectedly routed {len(cp_models)} calls through CartridgeProxy."
+                f"Base-model arm unexpectedly routed {len(cp_pairs)} calls through CartridgeProxy."
             )
         bad_models = sorted({m for m in auth_models if m != expected_base_model})
         if bad_models:
@@ -120,6 +180,11 @@ def verify_trace_model_ids(
             failures.append(
                 f"Base-model arm missing auth_proxy request spans in {events_path} "
                 f"(proxy_requests={proxy_requests})."
+            )
+        if require and len(auth_models) != int(proxy_requests):
+            failures.append(
+                f"Base-model arm trace count mismatch: auth_proxy_spans={len(auth_models)} "
+                f"vs proxy_stats.requests={int(proxy_requests)}."
             )
     else:
         allowed = set(expected_routes or ())
@@ -136,30 +201,70 @@ def verify_trace_model_ids(
                     f"Ensemble arm observed unexpected routes in CartridgeProxy traces: {bad_cp_models} "
                     f"(allowed={sorted(allowed)})."
                 )
-            bad_carts = sorted({c for c in cp_cartridges if not c or c == "base"})
-            if bad_carts:
-                failures.append(
-                    f"Ensemble arm observed missing/base cartridge names in CartridgeProxy traces: {bad_carts}."
-                )
-            if require and not cp_models:
+            for route, cart in cp_pairs:
+                if not cart or cart == "base":
+                    failures.append(
+                        f"Ensemble route {route!r} served missing/base cartridge {cart!r}."
+                    )
+                    continue
+                if route in exact_map:
+                    if cart != exact_map[route]:
+                        failures.append(
+                            f"Ensemble route {route!r} served cartridge {cart!r} "
+                            f"instead of expected {exact_map[route]!r}."
+                        )
+                elif route in prefix_map:
+                    if not (cart.startswith(prefix_map[route]) and _LORA_HEX_SUFFIX_RE.search(cart)):
+                        failures.append(
+                            f"Ensemble route {route!r} served unexpected cartridge identity {cart!r} "
+                            f"(expected prefix {prefix_map[route]!r} + 8-hex digest)."
+                        )
+            # Reject identical cartridge served across two distinct routes (swapped/collapsed adapter).
+            carts_by_route: dict[str, set[str]] = {}
+            for route, cart in cp_pairs:
+                if route in allowed and cart and cart != "base":
+                    carts_by_route.setdefault(route, set()).add(cart)
+            seen_cart_owner: dict[str, str] = {}
+            for route in sorted(carts_by_route):
+                for cart in sorted(carts_by_route[route]):
+                    if cart in seen_cart_owner and seen_cart_owner[cart] != route:
+                        failures.append(
+                            f"Cartridge {cart!r} shared across distinct routes "
+                            f"{seen_cart_owner[cart]!r} and {route!r}."
+                        )
+                    seen_cart_owner[cart] = route
+            if require and not cp_pairs:
                 failures.append(
                     f"Ensemble arm with manage_proxy=True missing CartridgeProxy spans in {cartridge_events_path}."
+                )
+            if require and len(cp_pairs) != int(proxy_requests):
+                failures.append(
+                    f"Ensemble arm CartridgeProxy count mismatch: cartridge_spans={len(cp_pairs)} "
+                    f"vs proxy_stats.requests={int(proxy_requests)}."
                 )
         if require and not auth_models:
             failures.append(
                 f"Ensemble arm missing auth_proxy request spans in {events_path} "
                 f"(proxy_requests={proxy_requests})."
             )
+        if require and len(auth_models) != int(proxy_requests):
+            failures.append(
+                f"Ensemble arm auth_proxy count mismatch: auth_proxy_spans={len(auth_models)} "
+                f"vs proxy_stats.requests={int(proxy_requests)}."
+            )
 
     return {
         "passed": not failures,
         "required": bool(require),
+        "run_id": run_id,
         "arm_kind": arm_kind,
+        "proxy_stats_requests": int(proxy_requests),
         "auth_proxy_requests_seen": len(auth_models),
         "observed_auth_models": sorted(set(auth_models)),
-        "cartridge_proxy_requests_seen": len(cp_models),
+        "cartridge_proxy_requests_seen": len(cp_pairs),
         "observed_cartridge_routes": sorted(set(cp_models)),
         "observed_cartridges": sorted(set(cp_cartridges)),
+        "expected_exact_cartridges": exact_map,
         "failures": failures,
     }
 
@@ -418,8 +523,20 @@ def run_ensemble_eval(
         if not parity_result["passed"]:
             raise RuntimeError(f"Remote evaluator parity check failed: {parity_result}")
 
-    events_path = out_p / "events.jsonl"
-    cartridge_events_path = out_p / "cartridge_proxy_events.jsonl"
+    # Isolate trace JSONL files per invocation so stale files from a previous
+    # matching-manifest resume can never satisfy current-run trace verification.
+    effective_run_id = run_id.strip() or uuid.uuid4().hex[:8]
+    inv_trace_dir = out_p / "traces" / f"{effective_run_id}-{uuid.uuid4().hex[:8]}"
+    inv_trace_dir.mkdir(parents=True, exist_ok=True)
+    events_path = inv_trace_dir / "events.jsonl"
+    cartridge_events_path = inv_trace_dir / "cartridge_proxy_events.jsonl"
+
+    exact_carts: dict[str, str] = {}
+    prefix_carts: dict[str, str] = {}
+    if ens is not None and manage_proxy:
+        exact_carts, prefix_carts = expected_cartridge_names(
+            ens, remote_hf_passthrough=bool(proxy_remote_hf_passthrough)
+        )
 
     run_summary = run_evolve(
         RunSpec(
@@ -454,7 +571,7 @@ def run_ensemble_eval(
                 msgboard=msgboard,
                 preflight_evaluator=True,
             ),
-            telemetry=TelemetrySpec(run_id=run_id, events_jsonl=events_path),
+            telemetry=TelemetrySpec(run_id=effective_run_id, events_jsonl=events_path),
         )
     )
     proxy_stats = run_summary.get("proxy_stats") or {}
@@ -464,8 +581,11 @@ def run_ensemble_eval(
         cartridge_events_path=cartridge_events_path,
         expected_base_model=clean_base_model if arm_kind == "base_model" else None,
         expected_routes=expected_routes,
+        expected_exact_cartridges=exact_carts,
+        expected_cartridge_prefixes=prefix_carts,
         manage_proxy=manage_proxy,
         proxy_requests=int(proxy_stats.get("requests", 0) or 0),
+        run_id=effective_run_id,
         require=bool(require_trace_verification),
     )
     session.write_json("trace_model_assertion.json", trace_assertion)
@@ -515,11 +635,19 @@ def build_cli() -> argparse.ArgumentParser:
     p.add_argument("--swarm-agents", type=int, default=None)
     p.add_argument("--role-count", action="append", default=None, help="Repeatable role=count.")
     p.add_argument("--synthesizer-role", default="")
-    p.add_argument(
+    thinking_group = p.add_mutually_exclusive_group()
+    thinking_group.add_argument(
         "--enable-thinking",
-        action=argparse.BooleanOptionalAction,
+        dest="enable_thinking",
+        action="store_true",
         default=None,
-        help="Explicitly toggle thinking mode (forwarded to GeneratorSpec.enable_thinking).",
+        help="Explicitly enable thinking mode (forwarded to GeneratorSpec.enable_thinking).",
+    )
+    thinking_group.add_argument(
+        "--no-thinking",
+        dest="enable_thinking",
+        action="store_false",
+        help="Explicitly disable thinking mode (forwarded to GeneratorSpec.enable_thinking).",
     )
     p.add_argument("--manage-proxy", action="store_true")
     p.add_argument("--proxy-remote-hf-passthrough", action="store_true")
