@@ -1,14 +1,17 @@
 """OpenEvolve `LLMInterface` generators (vllm, pi, swarm)."""
 
-from evoswarm.generators.pi_agent import PiAgentFactory, PiAgentLLM
-from evoswarm.generators.swarm import SwarmFactory, SwarmLLM
-from evoswarm.generators.vllm_openai import VLLMOpenAIFactory, VLLMOpenAILLM
+from evoswarm.generators.pi_agent import (
+    PiAgentLLM,
+    PreparedSandboxSession,
+    prepare_sandbox_session,
+)
+from evoswarm.generators.swarm import SwarmLLM
+from evoswarm.generators.vllm_openai import VLLMOpenAILLM
 
 __all__ = [
-    "PiAgentFactory",
     "PiAgentLLM",
-    "SwarmFactory",
+    "PreparedSandboxSession",
     "SwarmLLM",
-    "VLLMOpenAIFactory",
     "VLLMOpenAILLM",
+    "prepare_sandbox_session",
 ]

@@ -9,7 +9,15 @@ from typing import Annotated, Literal
 import typer
 
 from evoswarm.evaluators.sandboxed import EvalSandboxKind, check_evaluator_parity
-from evoswarm.evolve_bridge import EvalSandboxMode, EvolveMode, run_evolve
+from evoswarm.evolve_bridge import (
+    EvalSandboxMode,
+    EvolveMode,
+    GeneratorSpec,
+    RunSpec,
+    SandboxSpec,
+    TelemetrySpec,
+    run_evolve,
+)
 from evoswarm.legion_bridge import (
     LegionBackend,
     Tier,
@@ -301,42 +309,47 @@ def evolve_cmd(
     out_dir: Annotated[Path, typer.Option()] = Path("runs/evolve"),
 ) -> None:
     """Run upstream OpenEvolve on any `initial_program` + `evaluator.py`."""
-    summary = run_evolve(
-        initial_program,
-        evaluator,
+    spec = RunSpec(
+        initial_program=initial_program,
+        evaluator=evaluator,
         config_path=config,
-        mode=mode,
-        sandbox=sandbox,
-        eval_sandbox=eval_sandbox,
-        docker_image=docker_image,
-        eval_image=eval_image,
-        atespace=atespace,
-        sandbox_template=sandbox_template,
-        actor_router_host=actor_router_host,
-        model=model,
-        base_url=base_url,
-        api_key=api_key,
-        enable_thinking=enable_thinking,
         iterations=iterations,
         parallel_evaluations=parallel_evaluations,
-        pi_max_turns=pi_max_turns,
-        pi_slot_timeout=pi_slot_timeout,
-        swarm_agents=swarm_agents,
-        synthesizer_model=synthesizer_model,
-        synthesizer_base_url=synthesizer_base_url,
-        synthesizer_api_key=synthesizer_api_key,
-        role_models=_parse_role_models(role_model),
-        select_best=select_best,
-        verify_cmd=verify_cmd,
-        msgboard=msgboard,
-        board_advertise_host=board_advertise_host,
-        board_port=board_port,
-        proxy_advertise_host=proxy_advertise_host,
-        proxy_port=proxy_port,
-        max_token_budget=max_token_budget,
-        run_id=run_id,
         out_dir=out_dir,
+        sandbox=SandboxSpec(
+            backend=sandbox,
+            eval_sandbox=eval_sandbox,
+            docker_image=docker_image,
+            eval_image=eval_image,
+            atespace=atespace,
+            template=sandbox_template,
+            actor_router_host=actor_router_host,
+            board_advertise_host=board_advertise_host,
+            board_port=board_port,
+            proxy_advertise_host=proxy_advertise_host,
+            proxy_port=proxy_port,
+        ),
+        generator=GeneratorSpec(
+            mode=mode,
+            model=model,
+            base_url=base_url,
+            api_key=api_key,
+            enable_thinking=enable_thinking,
+            pi_max_turns=pi_max_turns,
+            pi_slot_timeout=pi_slot_timeout,
+            swarm_agents=swarm_agents,
+            synthesizer_model=synthesizer_model,
+            synthesizer_base_url=synthesizer_base_url,
+            synthesizer_api_key=synthesizer_api_key,
+            role_models=_parse_role_models(role_model),
+            select_best=select_best,
+            verify_cmd=verify_cmd,
+            msgboard=msgboard,
+            max_token_budget=max_token_budget,
+        ),
+        telemetry=TelemetrySpec(run_id=run_id),
     )
+    summary = run_evolve(spec)
     typer.echo(json.dumps(summary, indent=2, sort_keys=True))
 
 

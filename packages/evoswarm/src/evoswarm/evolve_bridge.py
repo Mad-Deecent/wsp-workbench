@@ -8,9 +8,10 @@ import logging
 import os
 import re
 import socket
+import tempfile
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -21,9 +22,9 @@ from openevolve.config import LLMModelConfig
 
 from evoswarm.board import BoardEndpoint, EvoSwarmBoard
 from evoswarm.evaluators.sandboxed import EvalSandboxKind, SandboxedEvaluator, run_evaluator_local
-from evoswarm.generators.pi_agent import PiAgentFactory
-from evoswarm.generators.swarm import SwarmFactory
-from evoswarm.generators.vllm_openai import VLLMOpenAIFactory
+from evoswarm.generators.pi_agent import PiAgentLLM
+from evoswarm.generators.swarm import SwarmLLM
+from evoswarm.generators.vllm_openai import VLLMOpenAILLM
 from evoswarm.proxy import HostLLMProxy
 from evoswarm.sandboxes import (
     DEFAULT_ACTOR_ROUTER_HOST,
@@ -38,6 +39,83 @@ from evoswarm.telemetry import TelemetryEmitter
 
 logger = logging.getLogger(__name__)
 
+EvolveMode = Literal["vllm", "pi", "swarm"]
+EvalSandboxMode = Literal["auto", "none", "docker", "substrate"]
+
+
+def _normalize_role_models(
+    role_models: tuple[tuple[str, str], ...] | dict[str, str] | None,
+) -> dict[str, str]:
+    if not role_models:
+        return {}
+    if isinstance(role_models, dict):
+        return {str(k): str(v) for k, v in role_models.items()}
+    return {str(k): str(v) for k, v in role_models}
+
+
+@dataclass(frozen=True)
+class SandboxSpec:
+    """Sandbox and network-advertisement configuration for an evolution run."""
+
+    backend: SandboxKind = "local"
+    eval_sandbox: EvalSandboxMode = "auto"
+    docker_image: str = DEFAULT_DOCKER_IMAGE
+    eval_image: str = "python:3.12-slim"
+    atespace: str = DEFAULT_ATESPACE
+    template: str = DEFAULT_TEMPLATE
+    actor_router_host: str = DEFAULT_ACTOR_ROUTER_HOST
+    board_advertise_host: str = ""
+    board_port: int = 0
+    proxy_advertise_host: str = ""
+    proxy_port: int = 0
+
+
+@dataclass(frozen=True)
+class GeneratorSpec:
+    """Generator mode, endpoint, agent-budget, and swarm-routing configuration."""
+
+    mode: EvolveMode = "vllm"
+    model: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+    enable_thinking: bool | None = None
+    pi_max_turns: int = 8
+    pi_slot_timeout: float = 150.0
+    swarm_agents: int = 3
+    synthesizer_model: str = ""
+    synthesizer_base_url: str = ""
+    synthesizer_api_key: str = ""
+    role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = None
+    select_best: bool = True
+    verify_cmd: str = ""
+    msgboard: bool = False
+    max_token_budget: int | None = None
+
+
+@dataclass(frozen=True)
+class TelemetrySpec:
+    """Run identity and telemetry export configuration."""
+
+    run_id: str = ""
+    events_jsonl: str | Path | None = None
+    otlp_endpoint: str | None = None
+    service_name: str | None = None
+
+
+@dataclass(frozen=True)
+class RunSpec:
+    """Complete specification for `build_openevolve_config` and `run_evolve`."""
+
+    initial_program: Path | str
+    evaluator: Path | str
+    config_path: Path | str | None = None
+    iterations: int | None = None
+    parallel_evaluations: int | None = None
+    out_dir: Path | str = "runs/evolve"
+    sandbox: SandboxSpec = field(default_factory=SandboxSpec)
+    generator: GeneratorSpec = field(default_factory=GeneratorSpec)
+    telemetry: TelemetrySpec = field(default_factory=TelemetrySpec)
+
 
 @dataclass(frozen=True)
 class _LocalTelemetryEvaluator:
@@ -49,6 +127,13 @@ class _LocalTelemetryEvaluator:
     events_jsonl: str
     otlp_endpoint: str
     service_name: str
+    program_filename: str = "solution.py"
+
+    def evaluate_source(self, program_source: str) -> Any:
+        with tempfile.TemporaryDirectory(prefix="evoswarm-local-eval-") as tmp:
+            prog_path = Path(tmp) / self.program_filename
+            prog_path.write_text(program_source, encoding="utf-8")
+            return self(str(prog_path))
 
     def __call__(self, program_path: str) -> Any:
         return run_evaluator_local(
@@ -60,9 +145,6 @@ class _LocalTelemetryEvaluator:
             otlp_endpoint=self.otlp_endpoint or None,
             service_name=self.service_name or None,
         )
-
-EvolveMode = Literal["vllm", "pi", "swarm"]
-EvalSandboxMode = Literal["auto", "none", "docker", "substrate"]
 
 
 def resolve_eval_sandbox(
@@ -76,6 +158,7 @@ def resolve_eval_sandbox(
             return "substrate"
         return "none"
     return eval_sandbox
+
 
 _LOG_TOKEN_RE = re.compile(
     r"Total LLM Token Usage \((\d+) calls\): "
@@ -98,6 +181,8 @@ def _pick_free_port(
             except OSError:
                 continue
     raise RuntimeError(f"No free TCP port found in range {start}-{end}")
+
+
 def _checkpoint_sort_key(path: Path) -> tuple[int, str]:
     suffix = path.name.rsplit("_", 1)[-1]
     return (int(suffix), path.name) if suffix.isdigit() else (-1, path.name)
@@ -157,135 +242,207 @@ def extract_usage_totals(output_dir: Path) -> dict[str, int]:
     return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": t, "programs": programs}
 
 
-def _make_factory(
-    mode: EvolveMode,
-    *,
-    program_path: Path,
-    evaluator_source: str,
-    sandbox: SandboxKind,
-    sandbox_kwargs: dict[str, Any],
-    enable_thinking: bool | None,
-    max_tokens: int,
-    temperature: float,
-    pi_max_turns: int,
-    pi_slot_timeout: float,
-    swarm_agents: int,
-    synthesizer_model: str,
-    synthesizer_base_url: str,
-    synthesizer_api_key: str,
-    role_models: dict[str, str] | None,
-    select_best: bool,
-    resolved_eval_sandbox: str,
-    eval_image: str,
-    atespace: str,
-    verify_cmd: str,
-    board: BoardEndpoint | None,
-    sandbox_llm_base_url: str = "",
-) -> Any:
-    seed_code = program_path.read_text(encoding="utf-8")
-    if mode == "vllm":
-        return VLLMOpenAIFactory(
-            enable_thinking=enable_thinking,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            timeout=120.0,
-            board=board,
+class OpenEvolveClientFactory:
+    """Picklable factory for OpenEvolve `LLMModelConfig.init_client`.
+
+    Intentionally a plain class (not a dataclass) so `dataclasses.asdict()`
+    inside OpenEvolve's `ProcessParallelController` keeps it callable.
+    """
+
+    def __init__(
+        self,
+        *,
+        mode: EvolveMode = "vllm",
+        program_filename: str = "solution.py",
+        seed_code: str = "",
+        evaluator_source: str = "",
+        sandbox_backend: SandboxKind = "local",
+        sandbox_kwargs: dict[str, Any] | None = None,
+        enable_thinking: bool | None = None,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+        timeout: float = 120.0,
+        max_turns: int = 8,
+        output_budget: int | None = None,
+        command_timeout_s: float = 15.0,
+        slot_timeout_s: float = 150.0,
+        swarm_agents: int = 3,
+        synthesizer_model: str = "",
+        synthesizer_base_url: str = "",
+        synthesizer_api_key: str = "",
+        role_models: tuple[tuple[str, str], ...] | dict[str, str] | None = None,
+        select_best: bool = True,
+        roles: list[tuple[str, str]] | None = None,
+        resolved_eval_sandbox: str = "none",
+        eval_image: str = "python:3.12-slim",
+        atespace: str = DEFAULT_ATESPACE,
+        eval_timeout_s: float = 60.0,
+        verify_cmd: str = "",
+        board: BoardEndpoint | None = None,
+        sandbox_llm_base_url: str = "",
+        eff_synth_base_url: str = "",
+        eff_synth_api_key: str = "",
+        candidate_evaluator: Any = None,
+    ) -> None:
+        if mode not in ("vllm", "pi", "swarm"):
+            raise ValueError(f"Unsupported evolve mode: {mode!r} (choose vllm, pi, or swarm)")
+        self.mode: EvolveMode = mode
+        self.program_filename = program_filename
+        self.seed_code = seed_code
+        self.evaluator_source = evaluator_source
+        self.sandbox_backend: SandboxKind = sandbox_backend
+        self.sandbox_kwargs = dict(sandbox_kwargs or {})
+        self.enable_thinking = enable_thinking
+        self.max_tokens = int(max_tokens)
+        self.temperature = float(temperature)
+        self.timeout = float(timeout)
+        self.max_turns = int(max_turns)
+        self.output_budget = (
+            int(output_budget) if output_budget is not None else (4500 if mode == "swarm" else 5000)
         )
-    if mode == "pi":
-        return PiAgentFactory(
-            program_filename=program_path.name,
-            seed_code=seed_code,
-            sandbox_backend=sandbox,
-            sandbox_kwargs=sandbox_kwargs,
-            verify_cmd=verify_cmd,
-            evaluator_source=evaluator_source,
-            max_tokens=max_tokens,
-            max_turns=pi_max_turns,
-            slot_timeout_s=pi_slot_timeout,
-            enable_thinking=enable_thinking,
-            board=board,
-            sandbox_llm_base_url=sandbox_llm_base_url,
+        self.command_timeout_s = float(command_timeout_s)
+        self.slot_timeout_s = float(slot_timeout_s)
+        self.swarm_agents = int(swarm_agents)
+        self.synthesizer_model = synthesizer_model
+        self.synthesizer_base_url = synthesizer_base_url
+        self.synthesizer_api_key = synthesizer_api_key
+        self.role_models = _normalize_role_models(role_models)
+        self.select_best = bool(select_best)
+        self.roles = roles
+        self.resolved_eval_sandbox = resolved_eval_sandbox
+        self.eval_image = eval_image
+        self.atespace = atespace
+        self.eval_timeout_s = float(eval_timeout_s)
+        self.verify_cmd = verify_cmd
+        self.board = board
+        self.sandbox_llm_base_url = sandbox_llm_base_url
+        self.eff_synth_base_url = eff_synth_base_url or synthesizer_base_url
+        self.eff_synth_api_key = (
+            eff_synth_api_key if eff_synth_base_url else synthesizer_api_key
         )
-    if mode == "swarm":
-        return SwarmFactory(
-            program_filename=program_path.name,
-            seed_code=seed_code,
-            sandbox_backend=sandbox,
-            sandbox_kwargs=sandbox_kwargs,
-            verify_cmd=verify_cmd,
-            evaluator_source=evaluator_source,
-            eval_sandbox=resolved_eval_sandbox,
-            eval_image=eval_image,
-            atespace=atespace,
-            select_best=select_best,
-            synthesizer_model=synthesizer_model,
-            synthesizer_base_url=synthesizer_base_url,
-            synthesizer_api_key=synthesizer_api_key,
-            role_models=role_models,
-            swarm_agents=swarm_agents,
-            max_tokens=max_tokens,
-            max_turns=min(pi_max_turns, 8),
-            slot_timeout_s=pi_slot_timeout,
-            enable_thinking=enable_thinking,
-            board=board,
-            sandbox_llm_base_url=sandbox_llm_base_url,
+        self.candidate_evaluator = candidate_evaluator
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, OpenEvolveClientFactory) and self.__dict__ == other.__dict__
+
+    def __call__(self, model_cfg: Any) -> Any:
+        if self.mode == "vllm":
+            return VLLMOpenAILLM(
+                model=model_cfg.name,
+                api_base=model_cfg.api_base,
+                api_key=getattr(model_cfg, "api_key", None) or "EMPTY",
+                temperature=(
+                    model_cfg.temperature
+                    if getattr(model_cfg, "temperature", None) is not None
+                    else self.temperature
+                ),
+                max_tokens=getattr(model_cfg, "max_tokens", None) or self.max_tokens,
+                timeout=float(getattr(model_cfg, "timeout", None) or self.timeout),
+                retries=int(getattr(model_cfg, "retries", None) or 2),
+                retry_delay=float(getattr(model_cfg, "retry_delay", None) or 2.0),
+                enable_thinking=self.enable_thinking,
+                board=self.board,
+            )
+        if self.mode == "pi":
+            return PiAgentLLM(
+                model=model_cfg.name,
+                program_filename=self.program_filename,
+                seed_code=self.seed_code,
+                sandbox_backend=self.sandbox_backend,
+                sandbox_kwargs=self.sandbox_kwargs,
+                api_base=getattr(model_cfg, "api_base", None) or "",
+                api_key=getattr(model_cfg, "api_key", None) or "EMPTY",
+                sandbox_llm_base_url=self.sandbox_llm_base_url,
+                verify_cmd=self.verify_cmd,
+                evaluator_source=self.evaluator_source,
+                max_tokens=self.max_tokens,
+                max_turns=self.max_turns,
+                output_budget=self.output_budget,
+                command_timeout_s=self.command_timeout_s,
+                slot_timeout_s=self.slot_timeout_s,
+                enable_thinking=self.enable_thinking,
+                board=self.board,
+            )
+        return SwarmLLM(
+            model=model_cfg.name,
+            api_base=model_cfg.api_base,
+            api_key=getattr(model_cfg, "api_key", None) or "EMPTY",
+            sandbox_llm_base_url=self.sandbox_llm_base_url,
+            synthesizer_model=self.synthesizer_model,
+            synthesizer_base_url=self.eff_synth_base_url,
+            synthesizer_api_key=self.eff_synth_api_key,
+            role_models=self.role_models,
+            program_filename=self.program_filename,
+            seed_code=self.seed_code,
+            sandbox_backend=self.sandbox_backend,
+            sandbox_kwargs=self.sandbox_kwargs,
+            verify_cmd=self.verify_cmd,
+            evaluator_source=self.evaluator_source,
+            eval_sandbox=self.resolved_eval_sandbox,
+            eval_image=self.eval_image,
+            atespace=self.atespace,
+            select_best=self.select_best,
+            swarm_agents=self.swarm_agents,
+            roles=self.roles,
+            max_tokens=self.max_tokens,
+            max_turns=self.max_turns,
+            output_budget=self.output_budget,
+            command_timeout_s=self.command_timeout_s,
+            slot_timeout_s=self.slot_timeout_s,
+            enable_thinking=self.enable_thinking,
+            board=self.board,
+            candidate_evaluator=self.candidate_evaluator,
+            timeout_s=self.eval_timeout_s,
         )
-    raise ValueError(f"Unsupported evolve mode: {mode!r} (choose vllm, pi, or swarm)")
 
 
 def build_openevolve_config(
-    initial_program: Path,
-    evaluator: Path,
+    spec: RunSpec,
     *,
-    config_path: Path | None = None,
-    mode: EvolveMode = "vllm",
-    sandbox: SandboxKind = "local",
-    sandbox_kwargs: dict[str, Any] | None = None,
-    model: str | None = None,
-    base_url: str | None = None,
-    api_key: str | None = None,
-    enable_thinking: bool | None = None,
-    iterations: int | None = None,
-    parallel_evaluations: int | None = None,
-    pi_max_turns: int = 8,
-    pi_slot_timeout: float = 150.0,
-    swarm_agents: int = 3,
-    synthesizer_model: str = "",
-    synthesizer_base_url: str = "",
-    synthesizer_api_key: str = "",
-    role_models: dict[str, str] | None = None,
-    select_best: bool = True,
-    resolved_eval_sandbox: str = "none",
-    eval_image: str = "python:3.12-slim",
-    atespace: str = DEFAULT_ATESPACE,
-    verify_cmd: str = "",
     board: BoardEndpoint | None = None,
+    sandbox_kwargs: dict[str, Any] | None = None,
     sandbox_llm_base_url: str = "",
+    eff_synth_base_url: str = "",
+    eff_synth_api_key: str = "",
+    resolved_eval_sandbox: str | None = None,
+    candidate_evaluator: Any = None,
 ) -> OpenEvolveConfig:
     """Load an upstream OpenEvolve `config.yaml` (or defaults) and attach our generator."""
+    prog_path = Path(spec.initial_program)
+    eval_path = Path(spec.evaluator)
+    cfg_path = Path(spec.config_path) if spec.config_path is not None else None
+    gen = spec.generator
+    sb = spec.sandbox
+
+    eff_eval_sandbox = (
+        resolved_eval_sandbox
+        if resolved_eval_sandbox is not None
+        else resolve_eval_sandbox(sb.backend, sb.eval_sandbox)
+    )
+
     oe = (
-        OpenEvolveConfig.from_yaml(config_path)
-        if config_path is not None
+        OpenEvolveConfig.from_yaml(cfg_path)
+        if cfg_path is not None
         else OpenEvolveConfig()
     )
-    if iterations is not None:
-        oe.max_iterations = int(iterations)
-    if parallel_evaluations is not None:
-        oe.evaluator.parallel_evaluations = int(parallel_evaluations)
+    if spec.iterations is not None:
+        oe.max_iterations = int(spec.iterations)
+    if spec.parallel_evaluations is not None:
+        oe.evaluator.parallel_evaluations = int(spec.parallel_evaluations)
 
     resolved_base = (
-        base_url
+        gen.base_url
         or oe.llm.api_base
         or os.environ.get("OPENAI_BASE_URL", "http://localhost:8000/v1")
     )
-    resolved_key = api_key or oe.llm.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
+    resolved_key = gen.api_key or oe.llm.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
     oe.llm.api_base = resolved_base
     oe.llm.api_key = resolved_key
 
     if not oe.llm.models:
         oe.llm.models = [
             LLMModelConfig(
-                name=model or os.environ.get("EVOSWARM_MODEL", "gpt-4o-mini"),
+                name=gen.model or os.environ.get("EVOSWARM_MODEL", "gpt-4o-mini"),
                 api_base=resolved_base,
                 api_key=resolved_key,
                 weight=1.0,
@@ -294,110 +451,104 @@ def build_openevolve_config(
             )
         ]
 
-    eval_src = evaluator.read_text(encoding="utf-8") if evaluator.exists() else ""
+    if gen.mode in ("pi", "swarm"):
+        oe.evaluator.timeout = max(int(oe.evaluator.timeout or 0), 120)
+
+    seed_code = prog_path.read_text(encoding="utf-8")
+    eval_src = eval_path.read_text(encoding="utf-8") if eval_path.exists() else ""
+    max_turns = min(gen.pi_max_turns, 8) if gen.mode == "swarm" else gen.pi_max_turns
+    eval_timeout_s = float(oe.evaluator.timeout or 60)
+
     for m_cfg in oe.llm.models:
-        if model:
-            m_cfg.name = model
-        if base_url or not m_cfg.api_base:
+        if gen.model:
+            m_cfg.name = gen.model
+        if gen.base_url or not m_cfg.api_base:
             m_cfg.api_base = resolved_base
-        if api_key or not m_cfg.api_key:
+        if gen.api_key or not m_cfg.api_key:
             m_cfg.api_key = resolved_key
-        if sandbox_llm_base_url and mode == "vllm":
+        if sandbox_llm_base_url and gen.mode == "vllm":
             m_cfg.api_base = sandbox_llm_base_url
             m_cfg.api_key = "EMPTY"
-        m_cfg.init_client = _make_factory(  # type: ignore[assignment]
-            mode,
-            program_path=initial_program,
+        m_cfg.init_client = OpenEvolveClientFactory(  # type: ignore[assignment]
+            mode=gen.mode,
+            program_filename=prog_path.name,
+            seed_code=seed_code,
             evaluator_source=eval_src,
-            sandbox=sandbox,
+            sandbox_backend=sb.backend,
             sandbox_kwargs=dict(sandbox_kwargs or {}),
-            enable_thinking=enable_thinking,
+            enable_thinking=gen.enable_thinking,
             max_tokens=int(m_cfg.max_tokens or oe.llm.max_tokens or 4096),
-            temperature=float(m_cfg.temperature if m_cfg.temperature is not None else oe.llm.temperature),
-            pi_max_turns=pi_max_turns,
-            pi_slot_timeout=pi_slot_timeout,
-            swarm_agents=swarm_agents,
-            synthesizer_model=synthesizer_model,
-            synthesizer_base_url=synthesizer_base_url,
-            synthesizer_api_key=synthesizer_api_key,
-            role_models=role_models,
-            select_best=select_best,
-            resolved_eval_sandbox=resolved_eval_sandbox,
-            eval_image=eval_image,
-            atespace=atespace,
-            verify_cmd=verify_cmd,
+            temperature=float(
+                m_cfg.temperature if m_cfg.temperature is not None else oe.llm.temperature
+            ),
+            timeout=120.0,
+            max_turns=max_turns,
+            slot_timeout_s=gen.pi_slot_timeout,
+            swarm_agents=gen.swarm_agents,
+            synthesizer_model=gen.synthesizer_model,
+            synthesizer_base_url=gen.synthesizer_base_url,
+            synthesizer_api_key=gen.synthesizer_api_key,
+            role_models=gen.role_models,
+            select_best=gen.select_best,
+            resolved_eval_sandbox=eff_eval_sandbox,
+            eval_image=sb.eval_image,
+            atespace=sb.atespace,
+            eval_timeout_s=eval_timeout_s,
+            verify_cmd=gen.verify_cmd,
             board=board,
             sandbox_llm_base_url=sandbox_llm_base_url,
+            eff_synth_base_url=eff_synth_base_url,
+            eff_synth_api_key=eff_synth_api_key,
+            candidate_evaluator=candidate_evaluator,
         )
-        if mode in ("pi", "swarm"):
-            m_cfg.timeout = max(int(m_cfg.timeout or 0), int(pi_slot_timeout) + 90)
-            oe.evaluator.timeout = max(int(oe.evaluator.timeout or 0), 120)
+        if gen.mode in ("pi", "swarm"):
+            m_cfg.timeout = max(int(m_cfg.timeout or 0), int(gen.pi_slot_timeout) + 90)
 
     return oe
 
 
-def run_evolve(
-    initial_program: Path | str,
-    evaluator: Path | str,
-    *,
-    config_path: Path | str | None = None,
-    mode: EvolveMode = "vllm",
-    sandbox: SandboxKind = "local",
-    eval_sandbox: EvalSandboxMode = "auto",
-    docker_image: str = DEFAULT_DOCKER_IMAGE,
-    eval_image: str = "python:3.12-slim",
-    atespace: str = DEFAULT_ATESPACE,
-    sandbox_template: str = DEFAULT_TEMPLATE,
-    actor_router_host: str = DEFAULT_ACTOR_ROUTER_HOST,
-    model: str | None = None,
-    base_url: str | None = None,
-    api_key: str | None = None,
-    enable_thinking: bool | None = None,
-    iterations: int | None = None,
-    parallel_evaluations: int | None = None,
-    pi_max_turns: int = 8,
-    pi_slot_timeout: float = 150.0,
-    swarm_agents: int = 3,
-    synthesizer_model: str = "",
-    synthesizer_base_url: str = "",
-    synthesizer_api_key: str = "",
-    role_models: dict[str, str] | None = None,
-    select_best: bool = True,
-    verify_cmd: str = "",
-    msgboard: bool = False,
-    board_advertise_host: str = "",
-    board_port: int = 0,
-    proxy_advertise_host: str = "",
-    proxy_port: int = 0,
-    max_token_budget: int | None = None,
-    run_id: str = "",
-    events_jsonl: str | Path | None = None,
-    otlp_endpoint: str | None = None,
-    service_name: str | None = None,
-    out_dir: Path | str = "runs/evolve",
-) -> dict[str, Any]:
+def run_evolve(spec: RunSpec) -> dict[str, Any]:
     """Run upstream OpenEvolve on any user `initial_program` + `evaluator.py`."""
-    prog_path = Path(initial_program).resolve()
-    eval_path = Path(evaluator).resolve()
-    cfg_path = Path(config_path).resolve() if config_path else None
-    out_path = Path(out_dir)
+    prog_path = Path(spec.initial_program).resolve()
+    eval_path = Path(spec.evaluator).resolve()
+    cfg_path = Path(spec.config_path).resolve() if spec.config_path else None
+    out_path = Path(spec.out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
-    effective_eval_sandbox = resolve_eval_sandbox(sandbox, eval_sandbox)
-    resolved_run_id = run_id.strip() or uuid.uuid4().hex[:8]
-    resolved_events = str(events_jsonl) if events_jsonl else os.environ.get("EVOSWARM_EVENTS_JSONL", "").strip()
-    resolved_otlp = (otlp_endpoint or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")).strip()
-    resolved_service = (service_name or os.environ.get("OTEL_SERVICE_NAME", "evoswarm")).strip() or "evoswarm"
+    gen = spec.generator
+    sb = spec.sandbox
+    tel = spec.telemetry
+
+    effective_eval_sandbox = resolve_eval_sandbox(sb.backend, sb.eval_sandbox)
+    resolved_run_id = tel.run_id.strip() or uuid.uuid4().hex[:8]
+    resolved_events = (
+        str(tel.events_jsonl)
+        if tel.events_jsonl
+        else os.environ.get("EVOSWARM_EVENTS_JSONL", "").strip()
+    )
+    resolved_otlp = (
+        tel.otlp_endpoint or os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+    ).strip()
+    resolved_service = (
+        tel.service_name or os.environ.get("OTEL_SERVICE_NAME", "evoswarm")
+    ).strip() or "evoswarm"
 
     sandbox_kwargs: dict[str, Any] = {}
-    if sandbox == "docker":
-        sandbox_kwargs = {"image": docker_image}
-    elif sandbox == "substrate":
+    if sb.backend == "docker":
+        sandbox_kwargs = {"image": sb.docker_image}
+    elif sb.backend == "substrate":
         sandbox_kwargs = {
-            "atespace": atespace,
-            "template": sandbox_template,
-            "actor_router_host": actor_router_host,
+            "atespace": sb.atespace,
+            "template": sb.template,
+            "actor_router_host": sb.actor_router_host,
             "run_id": resolved_run_id,
         }
+
+    probe_cfg = (
+        OpenEvolveConfig.from_yaml(cfg_path) if cfg_path is not None else OpenEvolveConfig()
+    )
+    eval_timeout_s = float(probe_cfg.evaluator.timeout or 60)
+    if gen.mode in ("pi", "swarm"):
+        eval_timeout_s = float(max(int(eval_timeout_s), 120))
 
     def _run_with_services(
         board: BoardEndpoint | None,
@@ -405,34 +556,6 @@ def run_evolve(
         eff_synth_base_url: str = "",
         eff_synth_api_key: str = "",
     ) -> Any:
-        oe_cfg = build_openevolve_config(
-            prog_path,
-            eval_path,
-            config_path=cfg_path,
-            mode=mode,
-            sandbox=sandbox,
-            sandbox_kwargs=sandbox_kwargs,
-            model=model,
-            base_url=base_url,
-            api_key=api_key,
-            enable_thinking=enable_thinking,
-            iterations=iterations,
-            parallel_evaluations=parallel_evaluations,
-            pi_max_turns=pi_max_turns,
-            pi_slot_timeout=pi_slot_timeout,
-            swarm_agents=swarm_agents,
-            synthesizer_model=synthesizer_model,
-            synthesizer_base_url=eff_synth_base_url,
-            synthesizer_api_key=eff_synth_api_key,
-            role_models=role_models,
-            select_best=select_best,
-            resolved_eval_sandbox=effective_eval_sandbox,
-            eval_image=eval_image,
-            atespace=atespace,
-            verify_cmd=verify_cmd,
-            board=board,
-            sandbox_llm_base_url=sandbox_llm_base_url,
-        )
         oe_eval: Any = str(eval_path)
         if effective_eval_sandbox in ("docker", "substrate"):
             kind: EvalSandboxKind = effective_eval_sandbox
@@ -440,10 +563,10 @@ def run_evolve(
                 evaluator_path=str(eval_path),
                 backend=kind,
                 program_filename=prog_path.name,
-                image=eval_image,
-                atespace=atespace,
-                timeout_s=float(oe_cfg.evaluator.timeout or 60),
-                feature_dimensions=tuple(oe_cfg.database.feature_dimensions or ()),
+                image=sb.eval_image,
+                atespace=sb.atespace,
+                timeout_s=eval_timeout_s,
+                feature_dimensions=tuple(probe_cfg.database.feature_dimensions or ()),
                 run_id=resolved_run_id,
                 events_jsonl=resolved_events,
                 otlp_endpoint=resolved_otlp,
@@ -452,12 +575,24 @@ def run_evolve(
         elif resolved_events or resolved_otlp:
             oe_eval = _LocalTelemetryEvaluator(
                 evaluator_path=str(eval_path),
-                timeout_s=float(oe_cfg.evaluator.timeout or 60),
+                timeout_s=eval_timeout_s,
                 run_id=resolved_run_id,
                 events_jsonl=resolved_events,
                 otlp_endpoint=resolved_otlp,
                 service_name=resolved_service,
+                program_filename=prog_path.name,
             )
+        candidate_evaluator = oe_eval if not isinstance(oe_eval, str) else None
+        oe_cfg = build_openevolve_config(
+            spec,
+            board=board,
+            sandbox_kwargs=sandbox_kwargs,
+            sandbox_llm_base_url=sandbox_llm_base_url,
+            eff_synth_base_url=eff_synth_base_url,
+            eff_synth_api_key=eff_synth_api_key,
+            resolved_eval_sandbox=effective_eval_sandbox,
+            candidate_evaluator=candidate_evaluator,
+        )
         return oe_cfg, run_evolution(
             initial_program=str(prog_path),
             evaluator=oe_eval,
@@ -467,54 +602,54 @@ def run_evolve(
             cleanup=False,
         )
 
-    clean_board_host = board_advertise_host.strip().lower().rstrip(".")
-    clean_proxy_host = proxy_advertise_host.strip().lower().rstrip(".")
+    clean_board_host = sb.board_advertise_host.strip().lower().rstrip(".")
+    clean_proxy_host = sb.proxy_advertise_host.strip().lower().rstrip(".")
     use_proxy = (
-        (mode in ("pi", "swarm") and sandbox in ("local", "docker"))
-        or (sandbox == "substrate" and bool(clean_proxy_host))
-        or (max_token_budget is not None)
+        (gen.mode in ("pi", "swarm") and sb.backend in ("local", "docker"))
+        or (sb.backend == "substrate" and bool(clean_proxy_host))
+        or (gen.max_token_budget is not None)
     )
     board_bind_host = (
-        "0.0.0.0" if (sandbox == "docker" or (msgboard and clean_board_host)) else "127.0.0.1"
+        "0.0.0.0" if (sb.backend == "docker" or (gen.msgboard and clean_board_host)) else "127.0.0.1"
     )
     proxy_bind_host = (
         "0.0.0.0"
-        if (sandbox == "docker" or (sandbox == "substrate" and bool(clean_proxy_host)))
+        if (sb.backend == "docker" or (sb.backend == "substrate" and bool(clean_proxy_host)))
         else "127.0.0.1"
     )
     used_ports: set[int] = set()
-    desired_board_port = int(board_port or 0)
-    if msgboard and sandbox == "substrate" and clean_board_host and desired_board_port == 0:
+    desired_board_port = int(sb.board_port or 0)
+    if gen.msgboard and sb.backend == "substrate" and clean_board_host and desired_board_port == 0:
         desired_board_port = _pick_free_port(exclude=used_ports)
         used_ports.add(desired_board_port)
-    probe_cfg = OpenEvolveConfig.from_yaml(cfg_path) if cfg_path is not None else OpenEvolveConfig()
     proxy_upstream = (
-        base_url
+        gen.base_url
         or probe_cfg.llm.api_base
         or os.environ.get("OPENAI_BASE_URL", "http://localhost:8000/v1")
     )
-    proxy_key = api_key or probe_cfg.llm.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
-    clean_synth_url = synthesizer_base_url.strip()
+    proxy_key = gen.api_key or probe_cfg.llm.api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
+    clean_synth_url = gen.synthesizer_base_url.strip()
     effective_synth_key = (
-        synthesizer_api_key or os.environ.get("EVOSWARM_SYNTHESIZER_API_KEY", "") or proxy_key
+        gen.synthesizer_api_key or os.environ.get("EVOSWARM_SYNTHESIZER_API_KEY", "") or proxy_key
     )
 
     board_stats: dict[str, int] | None = None
     proxy_stats: dict[str, int] | None = None
     t0 = time.monotonic()
     with contextlib.ExitStack() as stack:
-        if sandbox == "substrate":
+        if sb.backend == "substrate":
+
             def _sweep_run() -> None:
                 try:
                     sweep_substrate_actors(
-                        atespace=atespace, prefix=run_prefix(resolved_run_id)
+                        atespace=sb.atespace, prefix=run_prefix(resolved_run_id)
                     )
                 except Exception as exc:  # noqa: BLE001 - best-effort cleanup
                     logger.debug("substrate cleanup sweep failed: %s", exc)
 
             stack.callback(_sweep_run)
         endpoint: BoardEndpoint | None = None
-        if msgboard:
+        if gen.msgboard:
             endpoint = stack.enter_context(
                 EvoSwarmBoard(
                     out_path / "msgboard",
@@ -522,7 +657,7 @@ def run_evolve(
                     port=desired_board_port,
                 )
             )
-            if sandbox == "substrate" and clean_board_host:
+            if sb.backend == "substrate" and clean_board_host:
                 actual_port = int(urlsplit(endpoint.url).port or desired_board_port)
                 used_ports.add(actual_port)
                 sandbox_kwargs["board_advertise_host"] = clean_board_host
@@ -540,8 +675,8 @@ def run_evolve(
         if run_telemetry is not None:
             stack.enter_context(run_telemetry)
         if use_proxy:
-            desired_proxy_port = int(proxy_port or 0)
-            if sandbox == "substrate" and clean_proxy_host and desired_proxy_port == 0:
+            desired_proxy_port = int(sb.proxy_port or 0)
+            if sb.backend == "substrate" and clean_proxy_host and desired_proxy_port == 0:
                 desired_proxy_port = _pick_free_port(exclude=used_ports)
             route_upstreams = (
                 {"synthesizer": (clean_synth_url, effective_synth_key)} if clean_synth_url else None
@@ -552,14 +687,14 @@ def run_evolve(
                     api_key=proxy_key,
                     host=proxy_bind_host,
                     port=desired_proxy_port,
-                    max_tokens_budget=max_token_budget,
+                    max_tokens_budget=gen.max_token_budget,
                     route_upstreams=route_upstreams,
                     telemetry=run_telemetry,
                     run_id=resolved_run_id,
                 )
             )
             proxy_url = proxy_obj.url
-            if sandbox == "substrate" and clean_proxy_host:
+            if sb.backend == "substrate" and clean_proxy_host:
                 actual_proxy_port = int(urlsplit(proxy_obj.url).port or desired_proxy_port)
                 sandbox_kwargs["proxy_advertise_host"] = clean_proxy_host
                 sandbox_kwargs["proxy_port"] = actual_proxy_port
@@ -576,15 +711,27 @@ def run_evolve(
     wall_s = round(time.monotonic() - t0, 2)
 
     totals = extract_usage_totals(out_path)
+    if proxy_stats is not None and int(proxy_stats.get("total_tokens", 0) or 0) > 0:
+        p_tok = int(proxy_stats.get("prompt_tokens", 0) or 0)
+        c_tok = int(proxy_stats.get("completion_tokens", 0) or 0)
+        t_tok = int(proxy_stats.get("total_tokens", p_tok + c_tok) or (p_tok + c_tok))
+        totals = {
+            **totals,
+            "prompt_tokens": p_tok,
+            "completion_tokens": c_tok,
+            "total_tokens": t_tok,
+        }
+
+    norm_role_models = _normalize_role_models(gen.role_models)
     summary: dict[str, Any] = {
         "program": str(prog_path),
         "evaluator": str(eval_path),
-        "mode": mode,
-        "sandbox": sandbox,
+        "mode": gen.mode,
+        "sandbox": sb.backend,
         "eval_sandbox": effective_eval_sandbox,
         "model": oe_cfg.llm.models[0].name if oe_cfg.llm.models else "",
         "iterations": oe_cfg.max_iterations,
-        "msgboard": bool(msgboard),
+        "msgboard": bool(gen.msgboard),
         "best_score": float(result.best_score),
         "best_metrics": dict(result.metrics or {}),
         "best_artifacts": _decode_artifacts(result.best_program),
@@ -596,11 +743,26 @@ def run_evolve(
         summary["msgboard_stats"] = board_stats
     if proxy_stats is not None:
         summary["proxy_stats"] = proxy_stats
-    if role_models:
-        summary["role_models"] = dict(role_models)
-    if synthesizer_model:
-        summary["synthesizer_model"] = synthesizer_model
+    if norm_role_models:
+        summary["role_models"] = norm_role_models
+    if gen.synthesizer_model:
+        summary["synthesizer_model"] = gen.synthesizer_model
     (out_path / "summary.json").write_text(
         json.dumps(summary, indent=2, sort_keys=True), encoding="utf-8"
     )
     return summary
+
+
+__all__ = [
+    "EvalSandboxMode",
+    "EvolveMode",
+    "GeneratorSpec",
+    "OpenEvolveClientFactory",
+    "RunSpec",
+    "SandboxSpec",
+    "TelemetrySpec",
+    "build_openevolve_config",
+    "extract_usage_totals",
+    "resolve_eval_sandbox",
+    "run_evolve",
+]

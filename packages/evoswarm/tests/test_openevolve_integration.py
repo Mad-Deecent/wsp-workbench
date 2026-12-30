@@ -7,7 +7,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from evoswarm.evolve_bridge import run_evolve
+from evoswarm.evolve_bridge import GeneratorSpec, RunSpec, run_evolve
 
 _IMPROVED = """\
 # EVOLVE-BLOCK-START
@@ -57,16 +57,20 @@ def test_run_evolve_against_quickstart_improves_score(tmp_path: Path) -> None:
     thread.start()
     try:
         summary = run_evolve(
-            qs / "initial_program.py",
-            qs / "evaluator.py",
-            config_path=qs / "config.yaml",
-            mode="vllm",
-            model="stub-model",
-            base_url=f"http://127.0.0.1:{port}/v1",
-            api_key="EMPTY",
-            iterations=2,
-            parallel_evaluations=1,
-            out_dir=out_dir,
+            RunSpec(
+                initial_program=qs / "initial_program.py",
+                evaluator=qs / "evaluator.py",
+                config_path=qs / "config.yaml",
+                iterations=2,
+                parallel_evaluations=1,
+                out_dir=out_dir,
+                generator=GeneratorSpec(
+                    mode="vllm",
+                    model="stub-model",
+                    base_url=f"http://127.0.0.1:{port}/v1",
+                    api_key="EMPTY",
+                ),
+            )
         )
     finally:
         server.shutdown()
@@ -78,3 +82,50 @@ def test_run_evolve_against_quickstart_improves_score(tmp_path: Path) -> None:
     assert persisted["mode"] == "vllm"
     assert summary["best_score"] > 1.35
     assert summary["total_tokens"] >= 90
+
+
+def test_run_evolve_prefers_proxy_stats_over_log_regex(tmp_path: Path) -> None:
+    qs = Path(__file__).resolve().parents[1] / "examples" / "quickstart"
+    out_dir = tmp_path / "run-proxy"
+    logs_dir = out_dir / "logs"
+    logs_dir.mkdir(parents=True)
+    # Seed a misleading log line; HostLLMProxy's exact counters must win.
+    (logs_dir / "openevolve_zzzzzz_stale.log").write_text(
+        "INFO - Total LLM Token Usage (99 calls): "
+        "total_tokens=999999 (prompt_tokens=888888, completion_tokens=111111)\n",
+        encoding="utf-8",
+    )
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _StubOpenAIHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        summary = run_evolve(
+            RunSpec(
+                initial_program=qs / "initial_program.py",
+                evaluator=qs / "evaluator.py",
+                config_path=qs / "config.yaml",
+                iterations=2,
+                parallel_evaluations=1,
+                out_dir=out_dir,
+                generator=GeneratorSpec(
+                    mode="vllm",
+                    model="stub-model",
+                    base_url=f"http://127.0.0.1:{port}/v1",
+                    api_key="EMPTY",
+                    max_token_budget=10000,
+                ),
+            )
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    pstats = summary["proxy_stats"]
+    assert pstats["total_tokens"] > 0
+    assert summary["prompt_tokens"] == pstats["prompt_tokens"]
+    assert summary["completion_tokens"] == pstats["completion_tokens"]
+    assert summary["total_tokens"] == pstats["total_tokens"]
+    assert summary["total_tokens"] != 999999

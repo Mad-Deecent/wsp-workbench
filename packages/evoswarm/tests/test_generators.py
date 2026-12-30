@@ -14,17 +14,19 @@ import respx
 from openevolve.llm.base import LLMInterface
 
 from evoswarm.board import BoardEndpoint
+from evoswarm.evaluators.sandboxed import SandboxedEvaluator
+from evoswarm.evolve_bridge import OpenEvolveClientFactory, _LocalTelemetryEvaluator
 from evoswarm.generators.pi_agent import (
-    PiAgentFactory,
     PiAgentLLM,
     build_models_json,
     extract_parent_code,
     language_for_filename,
     parse_pi_jsonl_usage,
     parse_terse_note,
+    prepare_sandbox_session,
 )
-from evoswarm.generators.swarm import SwarmFactory, SwarmLLM
-from evoswarm.generators.vllm_openai import VLLMOpenAIFactory, VLLMOpenAILLM
+from evoswarm.generators.swarm import SwarmLLM
+from evoswarm.generators.vllm_openai import VLLMOpenAILLM
 from evoswarm.sandboxes import SandboxExecResult
 
 
@@ -120,13 +122,147 @@ def test_factories_are_picklable_and_survive_asdict() -> None:
         f: object
 
     ep = BoardEndpoint("http://127.0.0.1:9000", "tok", 1)
+    bound_eval = SandboxedEvaluator(
+        evaluator_path="ev.py",
+        backend="docker",
+        program_filename="sort.rs",
+        timeout_s=120.0,
+        run_id="r-pkl",
+        events_jsonl="events.jsonl",
+    )
+    local_eval = _LocalTelemetryEvaluator(
+        evaluator_path="ev.py",
+        timeout_s=90.0,
+        run_id="r-local",
+        events_jsonl="events.jsonl",
+        otlp_endpoint="",
+        service_name="evoswarm",
+        program_filename="sort.rs",
+    )
     for fac in (
-        VLLMOpenAIFactory(enable_thinking=False, board=ep),
-        PiAgentFactory(program_filename="sort.rs", sandbox_backend="local", board=ep),
-        SwarmFactory(program_filename="sort.rs", sandbox_backend="docker", board=ep),
+        OpenEvolveClientFactory(mode="vllm", enable_thinking=False, board=ep),
+        OpenEvolveClientFactory(
+            mode="pi", program_filename="sort.rs", sandbox_backend="local", board=ep
+        ),
+        OpenEvolveClientFactory(
+            mode="swarm",
+            program_filename="sort.rs",
+            sandbox_backend="docker",
+            board=ep,
+            role_models=(("planner", "m-plan"), ("solver", "m-solve")),
+            candidate_evaluator=bound_eval,
+        ),
+        OpenEvolveClientFactory(
+            mode="swarm",
+            program_filename="sort.rs",
+            sandbox_backend="local",
+            candidate_evaluator=local_eval,
+        ),
     ):
         assert callable(dataclasses.asdict(_Holder(f=fac))["f"])
         assert pickle.loads(pickle.dumps(fac)) == fac
+
+    with pytest.raises(ValueError, match="Unsupported evolve mode"):
+        OpenEvolveClientFactory(mode="bogus")  # type: ignore[arg-type]
+
+
+def test_prepare_sandbox_session_strips_key_and_resolves_board_and_verify() -> None:
+    board = _FakeBoard()
+    board.post_finding("critic", "watch edge cases")
+
+    prep_proxy = prepare_sandbox_session(
+        user_text="```python\ndef f():\n    return 9\n```",
+        seed_code="def f():\n    return 1\n",
+        program_filename="sol.py",
+        verify_cmd="",
+        evaluator_source="def evaluate(p): return {'combined_score': 1.0}",
+        sandbox_backend="docker",
+        sandbox_kwargs={},
+        api_base="http://real.upstream/v1",
+        api_key="sk-secret",
+        sandbox_llm_base_url="http://127.0.0.1:4321/v1",
+        board=board,  # type: ignore[arg-type]
+    )
+    assert "return 9" in prep_proxy.start_code
+    assert prep_proxy.effective_verify == "python3 .evoswarm/run_eval.py sol.py"
+    assert prep_proxy.has_live_board is True
+    assert prep_proxy.llm_base_url == "http://127.0.0.1:4321/v1"
+    assert prep_proxy.llm_api_key == "EMPTY"
+    assert "watch edge cases" in prep_proxy.board_digest
+
+    prep_sub_no_adv = prepare_sandbox_session(
+        user_text="no code fence here",
+        seed_code="def f():\n    return 1\n",
+        program_filename="sol.py",
+        verify_cmd="pytest -q",
+        evaluator_source="def evaluate(p): return {'combined_score': 1.0}",
+        sandbox_backend="substrate",
+        sandbox_kwargs={"actor_router_host": "router.internal"},
+        api_base="http://real.upstream/v1",
+        api_key="sk-direct",
+        sandbox_llm_base_url="",
+        board=board,  # type: ignore[arg-type]
+    )
+    assert prep_sub_no_adv.start_code == "def f():\n    return 1\n"
+    assert prep_sub_no_adv.effective_verify == "pytest -q"
+    assert prep_sub_no_adv.has_live_board is False
+    assert prep_sub_no_adv.llm_base_url == "http://real.upstream/v1"
+    assert prep_sub_no_adv.llm_api_key == "sk-direct"
+
+    prep_sub_adv = prepare_sandbox_session(
+        user_text="",
+        seed_code="x = 1\n",
+        program_filename="sol.py",
+        verify_cmd="",
+        evaluator_source="",
+        sandbox_backend="substrate",
+        sandbox_kwargs={"board_advertise_host": "board.internal"},
+        api_base="http://real.upstream/v1",
+        api_key="sk-direct",
+        sandbox_llm_base_url="",
+        board=board,  # type: ignore[arg-type]
+    )
+    assert prep_sub_adv.effective_verify == ""
+    assert prep_sub_adv.has_live_board is True
+
+
+def test_swarm_evaluate_candidate_uses_evaluate_source_and_emits_telemetry(
+    tmp_path: Path,
+) -> None:
+    ev_path = tmp_path / "evaluator.py"
+    ev_path.write_text(
+        "def evaluate(p):\n    return {'combined_score': 7.25}\n",
+        encoding="utf-8",
+    )
+    events_path = tmp_path / "events.jsonl"
+    bound = _LocalTelemetryEvaluator(
+        evaluator_path=str(ev_path),
+        timeout_s=30.0,
+        run_id="run-swarm-tel",
+        events_jsonl=str(events_path),
+        otlp_endpoint="",
+        service_name="evoswarm-test",
+        program_filename="sol.py",
+    )
+    swarm = SwarmLLM(
+        model="m",
+        api_base="http://router.local/v1",
+        program_filename="sol.py",
+        candidate_evaluator=bound,
+    )
+    res = swarm._evaluate_candidate_sync("def f():\n    return 1\n")
+    assert res.metrics["combined_score"] == 7.25
+    assert events_path.exists()
+    records = [
+        json.loads(line)
+        for line in events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert any(
+        r.get("name") == "evoswarm.eval.candidate"
+        and r.get("evoswarm.run_id") == "run-swarm-tel"
+        for r in records
+    )
 
 
 @pytest.mark.asyncio

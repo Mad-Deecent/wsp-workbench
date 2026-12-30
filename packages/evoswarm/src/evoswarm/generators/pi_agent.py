@@ -275,6 +275,52 @@ def extension_files(
 
 
 @dataclass(frozen=True)
+class PreparedSandboxSession:
+    """Resolved per-call sandbox prompt inputs shared by Pi and Swarm generators."""
+
+    start_code: str
+    effective_verify: str
+    has_live_board: bool
+    llm_base_url: str
+    llm_api_key: str
+    board_digest: str
+
+
+def prepare_sandbox_session(
+    *,
+    user_text: str,
+    seed_code: str,
+    program_filename: str,
+    verify_cmd: str,
+    evaluator_source: str,
+    sandbox_backend: SandboxKind,
+    sandbox_kwargs: dict[str, Any],
+    api_base: str,
+    api_key: str,
+    sandbox_llm_base_url: str,
+    board: BoardEndpoint | None,
+) -> PreparedSandboxSession:
+    """Resolve parent code, verify command, live-board flag, and proxy credentials."""
+    board_digest = board.read_findings() if board is not None else ""
+    start_code = extract_parent_code(user_text, seed_code)
+    effective_verify = verify_cmd
+    if not effective_verify and evaluator_source:
+        effective_verify = f"python3 .evoswarm/run_eval.py {program_filename}"
+    has_live_board = board is not None and (
+        sandbox_backend in ("local", "docker")
+        or bool(sandbox_kwargs.get("board_advertise_host"))
+    )
+    return PreparedSandboxSession(
+        start_code=start_code,
+        effective_verify=effective_verify,
+        has_live_board=has_live_board,
+        llm_base_url=sandbox_llm_base_url or api_base,
+        llm_api_key="EMPTY" if sandbox_llm_base_url else api_key,
+        board_digest=board_digest,
+    )
+
+
+@dataclass(frozen=True)
 class SandboxRunResult:
     """Output returned by one multi-turn Pi sandbox execution."""
 
@@ -553,38 +599,40 @@ class PiAgentLLM(LLMInterface):
         del kwargs
         user_text = "\n\n".join(m.get("content", "") for m in messages if m.get("role") == "user")
         combined = f"{system_message}\n\n{user_text}".strip()
-        board_digest = self.board.read_findings() if self.board is not None else ""
-
-        start_code = extract_parent_code(user_text, self.seed_code)
-        effective_verify = self.verify_cmd
-        if not effective_verify and self.evaluator_source:
-            effective_verify = f"python3 .evoswarm/run_eval.py {self.program_filename}"
-
-        has_live_board = self.board is not None and (
-            self.sandbox_backend in ("local", "docker")
-            or bool(self.sandbox_kwargs.get("board_advertise_host"))
+        prep = prepare_sandbox_session(
+            user_text=user_text,
+            seed_code=self.seed_code,
+            program_filename=self.program_filename,
+            verify_cmd=self.verify_cmd,
+            evaluator_source=self.evaluator_source,
+            sandbox_backend=self.sandbox_backend,
+            sandbox_kwargs=self.sandbox_kwargs,
+            api_base=self.api_base,
+            api_key=self.api_key,
+            sandbox_llm_base_url=self.sandbox_llm_base_url,
+            board=self.board,
         )
         prompt = build_agent_task_prompt(
             role_instruction=f"You are an autonomous coding agent evolving `{self.program_filename}`.",
             program_path=self.program_filename,
             oe_context=combined,
             max_turns=self.max_turns,
-            verify_cmd=effective_verify,
-            has_live_board=has_live_board,
-            board_digest=board_digest,
+            verify_cmd=prep.effective_verify,
+            has_live_board=prep.has_live_board,
+            board_digest=prep.board_digest,
         )
         session_id = f"pi-{uuid.uuid4().hex[:10]}"
         res = await run_pi_sandbox_once(
             session_id=session_id,
-            start_code=start_code,
+            start_code=prep.start_code,
             task_prompt=prompt,
             model=self.model,
             program_filename=self.program_filename,
             sandbox_backend=self.sandbox_backend,
             sandbox_kwargs=self.sandbox_kwargs,
-            llm_base_url=self.sandbox_llm_base_url or self.api_base,
-            llm_api_key="EMPTY" if self.sandbox_llm_base_url else self.api_key,
-            verify_cmd=effective_verify,
+            llm_base_url=prep.llm_base_url,
+            llm_api_key=prep.llm_api_key,
+            verify_cmd=prep.effective_verify,
             evaluator_source=self.evaluator_source,
             board=self.board,
             agent_name=session_id,
@@ -599,9 +647,9 @@ class PiAgentLLM(LLMInterface):
         )
         lang = language_for_filename(self.program_filename)
         p_tok, c_tok = res.prompt_tokens, res.completion_tokens
-        if res.code.strip() != start_code.strip():
+        if res.code.strip() != prep.start_code.strip():
             self.last_used_fallback = False
-            if self.board is not None and res.note and not has_live_board:
+            if self.board is not None and res.note and not prep.has_live_board:
                 self.board.post_finding("pi", res.note)
             self.last_usage = {
                 "prompt_tokens": p_tok,
@@ -611,11 +659,11 @@ class PiAgentLLM(LLMInterface):
             return f"```{lang}\n{res.code}\n```"
 
         fallback = self._fallback_llm
-        if fallback is None and (self.sandbox_llm_base_url or self.api_base):
+        if fallback is None and prep.llm_base_url:
             fallback = VLLMOpenAILLM(
                 model=self.model,
-                api_base=self.sandbox_llm_base_url or self.api_base,
-                api_key="EMPTY" if self.sandbox_llm_base_url else self.api_key,
+                api_base=prep.llm_base_url,
+                api_key=prep.llm_api_key,
                 max_tokens=self.max_tokens,
                 enable_thinking=self.enable_thinking,
             )
@@ -661,67 +709,3 @@ class PiAgentLLM(LLMInterface):
             "total_tokens": p_tok + c_tok,
         }
         return f"```{lang}\n{res.code}\n```"
-
-
-class PiAgentFactory:
-    """Picklable factory for OpenEvolve `LLMModelConfig.init_client`.
-
-    Plain class (not a dataclass) so `dataclasses.asdict()` keeps it callable.
-    """
-
-    def __init__(
-        self,
-        *,
-        program_filename: str = "solution.py",
-        seed_code: str = "",
-        sandbox_backend: SandboxKind = "local",
-        sandbox_kwargs: dict[str, Any] | None = None,
-        verify_cmd: str = "",
-        evaluator_source: str = "",
-        max_tokens: int = 4096,
-        max_turns: int = 8,
-        output_budget: int = 5000,
-        command_timeout_s: float = 15.0,
-        slot_timeout_s: float = 150.0,
-        enable_thinking: bool | None = False,
-        board: BoardEndpoint | None = None,
-        sandbox_llm_base_url: str = "",
-    ) -> None:
-        self.program_filename = program_filename
-        self.seed_code = seed_code
-        self.sandbox_backend: SandboxKind = sandbox_backend
-        self.sandbox_kwargs = dict(sandbox_kwargs or {})
-        self.verify_cmd = verify_cmd
-        self.evaluator_source = evaluator_source
-        self.max_tokens = max_tokens
-        self.max_turns = max_turns
-        self.output_budget = output_budget
-        self.command_timeout_s = command_timeout_s
-        self.slot_timeout_s = slot_timeout_s
-        self.enable_thinking = enable_thinking
-        self.board = board
-        self.sandbox_llm_base_url = sandbox_llm_base_url
-
-    def __eq__(self, other: object) -> bool:
-        return isinstance(other, PiAgentFactory) and self.__dict__ == other.__dict__
-
-    def __call__(self, model_cfg: Any) -> PiAgentLLM:
-        return PiAgentLLM(
-            model=model_cfg.name,
-            program_filename=self.program_filename,
-            seed_code=self.seed_code,
-            sandbox_backend=self.sandbox_backend,
-            sandbox_kwargs=self.sandbox_kwargs,
-            api_base=getattr(model_cfg, "api_base", None) or "",
-            api_key=getattr(model_cfg, "api_key", None) or "EMPTY",
-            sandbox_llm_base_url=self.sandbox_llm_base_url,
-            verify_cmd=self.verify_cmd,
-            evaluator_source=self.evaluator_source,
-            max_tokens=self.max_tokens,
-            max_turns=self.max_turns,
-            output_budget=self.output_budget,
-            command_timeout_s=self.command_timeout_s,
-            slot_timeout_s=self.slot_timeout_s,
-            enable_thinking=self.enable_thinking,
-            board=self.board,
-        )

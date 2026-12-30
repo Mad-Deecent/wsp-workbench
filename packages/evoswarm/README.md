@@ -120,10 +120,11 @@ You can also import the factories directly into existing OpenEvolve Python code:
 ```python
 from openevolve.api import run_evolution
 from openevolve.config import Config
-from evoswarm import PiAgentFactory
+from evoswarm import OpenEvolveClientFactory
 
 cfg = Config.from_yaml("config.yaml")
-cfg.llm.models[0].init_client = PiAgentFactory(
+cfg.llm.models[0].init_client = OpenEvolveClientFactory(
+    mode="pi",
     program_filename="initial_program.py",
     sandbox_backend="local",
 )
