@@ -71,6 +71,7 @@ from wsp_workbench.telemetry import (
     parse_traceparent,
 )
 from wsp_workbench.weights.catalog import resolve_recipe_ref
+from wsp_workbench.wire_usage import ResponseUsageTracker, join_v1_path
 
 
 def _require_compile() -> tuple[Any, Any, Any]:
@@ -169,69 +170,6 @@ def _format_host_for_url(host: str) -> str:
     if ":" in clean:
         return f"[{clean}]"
     return clean
-
-
-class _ResponseUsageTracker:
-    """Best-effort usage and finish_reason extractor that never alters response bytes."""
-
-    def __init__(self) -> None:
-        self.input_tokens: int | None = None
-        self.output_tokens: int | None = None
-        self.finish_reasons: list[str] = []
-
-    def _record_payload(self, obj: Any) -> None:
-        if not isinstance(obj, dict):
-            return
-        usage = obj.get("usage")
-        if isinstance(usage, dict):
-            inp = usage.get("prompt_tokens", usage.get("input_tokens"))
-            out = usage.get("completion_tokens", usage.get("output_tokens"))
-            if isinstance(inp, (int, float)) and not isinstance(inp, bool):
-                self.input_tokens = int(inp)
-            if isinstance(out, (int, float)) and not isinstance(out, bool):
-                self.output_tokens = int(out)
-        choices = obj.get("choices")
-        if isinstance(choices, list):
-            for ch in choices:
-                if not isinstance(ch, dict):
-                    continue
-                fr = ch.get("finish_reason")
-                if fr is not None and str(fr):
-                    fr_s = str(fr)
-                    if fr_s not in self.finish_reasons:
-                        self.finish_reasons.append(fr_s)
-
-    def ingest_json(self, raw: bytes) -> None:
-        if not raw:
-            return
-        try:
-            obj = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return
-        self._record_payload(obj)
-
-    def ingest_sse_line(self, raw_line: bytes) -> None:
-        line = raw_line.strip()
-        if not line or not line.startswith(b"data:"):
-            return
-        data = line[5:].strip()
-        if not data or data == b"[DONE]":
-            return
-        try:
-            obj = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return
-        self._record_payload(obj)
-
-    def to_attrs(self) -> dict[str, Any]:
-        attrs: dict[str, Any] = {}
-        if self.input_tokens is not None:
-            attrs["gen_ai.usage.input_tokens"] = self.input_tokens
-        if self.output_tokens is not None:
-            attrs["gen_ai.usage.output_tokens"] = self.output_tokens
-        if self.finish_reasons:
-            attrs["gen_ai.response.finish_reasons"] = list(self.finish_reasons)
-        return attrs
 
 
 def _resolve_remote_hf_route(spec: RouteSpec) -> ResolvedCartridge:
@@ -1288,12 +1226,8 @@ def _open_backend_conn(
     parsed = urllib.parse.urlsplit(base_url)
     host = parsed.hostname or "127.0.0.1"
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    prefix = parsed.path.rstrip("/")
     req_path = urllib.parse.urlsplit(path).path
-    if prefix.endswith("/v1") and req_path.startswith("/v1/"):
-        target_path = f"{prefix}{req_path[3:]}"
-    else:
-        target_path = f"{prefix}{req_path}"
+    target_path = join_v1_path(parsed.path, req_path)
     conn: http.client.HTTPConnection = (
         http.client.HTTPSConnection(host, port, timeout=timeout_s)
         if parsed.scheme == "https"
@@ -1670,7 +1604,7 @@ class CartridgeProxyServer:
                 cartridge_name = ""
                 status_code = 500
                 error_class = ""
-                tracker = _ResponseUsageTracker()
+                tracker = ResponseUsageTracker()
 
                 try:
                     raw_body, err = _read_request_body(self)
@@ -1842,7 +1776,7 @@ class CartridgeProxyServer:
                         "trace_id": trace_id,
                         "span_id": span_id,
                     }
-                    attrs.update(tracker.to_attrs())
+                    attrs.update(tracker.to_gen_ai_attrs())
                     is_err = bool(error_class) or status_code >= 400
                     if error_class:
                         attrs["wsp.error_class"] = error_class

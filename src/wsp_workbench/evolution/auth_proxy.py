@@ -23,6 +23,13 @@ from wsp_workbench.telemetry import (
     TelemetryExporter,
     child_trace_context,
 )
+from wsp_workbench.wire_usage import (
+    ResponseUsageTracker,
+    estimate_completion_tokens_json,
+    estimate_completion_tokens_sse,
+    estimate_prompt_tokens,
+    join_v1_path,
+)
 
 
 class HostLLMProxy:
@@ -122,27 +129,11 @@ class HostLLMProxy:
                 base, key = self._route_upstreams[route_name]
                 rest = parts[3] if len(parts) == 4 else ""
                 effective_path = f"/{rest}" if rest else "/"
-        if base.endswith("/v1") and effective_path.startswith("/v1/"):
-            return f"{base}{effective_path[3:]}", key, route_name
-        return f"{base}{effective_path}", key, route_name
+        return join_v1_path(base, effective_path), key, route_name
 
     def _target_url(self, request_path: str) -> str:
         url, _key, _route = self._resolve_upstream(request_path)
         return url
-
-    @staticmethod
-    def _estimate_prompt_tokens(parsed: dict[str, Any] | None, raw_body: bytes | None) -> int:
-        """Conservative prompt token estimate (~3 chars/token) before admitting a request."""
-        if isinstance(parsed, dict):
-            if "messages" in parsed:
-                text = json.dumps(parsed["messages"], ensure_ascii=False)
-                return max(1, len(text) // 3)
-            if "prompt" in parsed:
-                text = json.dumps(parsed["prompt"], ensure_ascii=False)
-                return max(1, len(text) // 3)
-        if raw_body:
-            return max(1, len(raw_body) // 3)
-        return 1
 
     def _reserve_tokens(
         self, *, est_prompt: int, requested_max: int | None
@@ -186,42 +177,6 @@ class HostLLMProxy:
                 self._total_tokens += t
 
     @staticmethod
-    def _extract_finish_reason_json(data: bytes) -> str:
-        try:
-            parsed = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return ""
-        if not isinstance(parsed, dict):
-            return ""
-        for choice in parsed.get("choices") or []:
-            if isinstance(choice, dict):
-                fr = choice.get("finish_reason")
-                if isinstance(fr, str) and fr:
-                    return fr
-        return ""
-
-    @staticmethod
-    def _parse_sse_finish_reason(line: str) -> str:
-        stripped = line.strip()
-        if not stripped.startswith("data:"):
-            return ""
-        payload = stripped[5:].strip()
-        if not payload or payload == "[DONE]":
-            return ""
-        try:
-            parsed = json.loads(payload)
-        except json.JSONDecodeError:
-            return ""
-        if not isinstance(parsed, dict):
-            return ""
-        for choice in parsed.get("choices") or []:
-            if isinstance(choice, dict):
-                fr = choice.get("finish_reason")
-                if isinstance(fr, str) and fr:
-                    return fr
-        return ""
-
-    @staticmethod
     def _classify_http_error(status_code: int) -> str:
         if status_code == 429:
             return "rate_limited"
@@ -230,111 +185,6 @@ class HostLLMProxy:
         if status_code >= 400:
             return "client_error"
         return ""
-
-    @staticmethod
-    def _is_non_neg_int(value: Any) -> bool:
-        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
-
-    @classmethod
-    def _extract_complete_usage(cls, usage_obj: Any) -> dict[str, int] | None:
-        """Return normalized token usage only when prompt, completion, and total are complete and valid."""
-        if not isinstance(usage_obj, dict):
-            return None
-        prompt = usage_obj.get("prompt_tokens")
-        completion = usage_obj.get("completion_tokens")
-        if not (cls._is_non_neg_int(prompt) and cls._is_non_neg_int(completion)):
-            return None
-        expected_total = prompt + completion
-        total = usage_obj.get("total_tokens")
-        if total is not None and (not cls._is_non_neg_int(total) or total != expected_total):
-            return None
-        return {
-            "prompt_tokens": prompt,
-            "completion_tokens": completion,
-            "total_tokens": expected_total,
-        }
-
-    @classmethod
-    def _extract_usage_json(cls, data: bytes) -> dict[str, int] | None:
-        try:
-            parsed = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return None
-        usage = parsed.get("usage") if isinstance(parsed, dict) else None
-        return cls._extract_complete_usage(usage)
-
-    @classmethod
-    def _parse_sse_usage(cls, line: str) -> dict[str, int] | None:
-        stripped = line.strip()
-        if not stripped.startswith("data:"):
-            return None
-        payload = stripped[5:].strip()
-        if not payload or payload == "[DONE]":
-            return None
-        try:
-            parsed = json.loads(payload)
-        except json.JSONDecodeError:
-            return None
-        usage = parsed.get("usage") if isinstance(parsed, dict) else None
-        return cls._extract_complete_usage(usage)
-
-    @staticmethod
-    def _extract_sse_delta_chars(line: str) -> int:
-        stripped = line.strip()
-        if not stripped.startswith("data:"):
-            return 0
-        payload = stripped[5:].strip()
-        if not payload or payload == "[DONE]":
-            return 0
-        try:
-            parsed = json.loads(payload)
-        except json.JSONDecodeError:
-            return 0
-        if not isinstance(parsed, dict):
-            return 0
-        total = 0
-        for choice in parsed.get("choices") or []:
-            if not isinstance(choice, dict):
-                continue
-            delta = choice.get("delta")
-            if isinstance(delta, dict):
-                for key in ("content", "reasoning_content"):
-                    val = delta.get(key)
-                    if isinstance(val, str):
-                        total += len(val)
-                tool_calls = delta.get("tool_calls")
-                if tool_calls:
-                    total += len(json.dumps(tool_calls, ensure_ascii=False))
-            elif isinstance(choice.get("text"), str):
-                total += len(choice["text"])
-        return total
-
-    @staticmethod
-    def _estimate_completion_tokens_json(data: bytes) -> int:
-        try:
-            parsed = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return max(1, len(data) // 4)
-        if not isinstance(parsed, dict):
-            return max(1, len(data) // 4)
-        total_chars = 0
-        for choice in parsed.get("choices") or []:
-            if not isinstance(choice, dict):
-                continue
-            msg = choice.get("message")
-            if isinstance(msg, dict):
-                for key in ("content", "reasoning_content"):
-                    val = msg.get(key)
-                    if isinstance(val, str):
-                        total_chars += len(val)
-                tool_calls = msg.get("tool_calls")
-                if tool_calls:
-                    total_chars += len(json.dumps(tool_calls, ensure_ascii=False))
-            elif isinstance(choice.get("text"), str):
-                total_chars += len(choice["text"])
-        if total_chars > 0:
-            return max(1, total_chars // 3)
-        return max(1, len(data) // 4)
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
         proxy = self
@@ -393,7 +243,7 @@ class HostLLMProxy:
                 reserved = 0
                 est_prompt = 0
                 if method == "POST":
-                    est_prompt = proxy._estimate_prompt_tokens(parsed, body)
+                    est_prompt = estimate_prompt_tokens(parsed, body)
                     maybe_res = proxy._reserve_tokens(
                         est_prompt=est_prompt, requested_max=requested_max
                     )
@@ -448,10 +298,9 @@ class HostLLMProxy:
                 with proxy._lock:
                     proxy._requests += 1
 
-                usage: dict[str, Any] | None = None
+                tracker = ResponseUsageTracker(track_estimates=True)
+                usage: dict[str, int] | None = None
                 resp_status = 0
-                sse_completion_chars = 0
-                sse_raw_bytes = 0
                 json_content = b""
                 headers_sent = False
                 usage_recorded = False
@@ -460,21 +309,21 @@ class HostLLMProxy:
                 error_message = ""
 
                 def _finalize_usage() -> None:
-                    nonlocal usage, usage_recorded
+                    nonlocal usage, usage_recorded, finish_reason
                     if usage_recorded or method != "POST":
                         return
                     usage_recorded = True
+                    usage = tracker.usage
+                    finish_reason = tracker.finish_reason
                     usage_estimated = False
                     if usage is None and 200 <= resp_status < 300:
                         usage_estimated = True
-                        if sse_raw_bytes > 0:
-                            est_comp = (
-                                max(1, sse_completion_chars // 3)
-                                if sse_completion_chars > 0
-                                else max(1, sse_raw_bytes // 6)
+                        if tracker.raw_sse_bytes > 0:
+                            est_comp = estimate_completion_tokens_sse(
+                                tracker.completion_chars, tracker.raw_sse_bytes
                             )
                         else:
-                            est_comp = proxy._estimate_completion_tokens_json(json_content)
+                            est_comp = estimate_completion_tokens_json(json_content)
                         usage = {
                             "prompt_tokens": est_prompt,
                             "completion_tokens": est_comp,
@@ -497,19 +346,7 @@ class HostLLMProxy:
                             self.end_headers()
                             headers_sent = True
                             for line in resp.iter_lines():
-                                sse_raw_bytes += len(line.encode("utf-8"))
-                                sse_completion_chars += proxy._extract_sse_delta_chars(line)
-                                chunk_usage = proxy._parse_sse_usage(line)
-                                if chunk_usage is not None:
-                                    usage = chunk_usage
-                                chunk_fr = proxy._parse_sse_finish_reason(line)
-                                if chunk_fr:
-                                    finish_reason = chunk_fr
-                                stripped_line = line.strip()
-                                if (
-                                    stripped_line.startswith("data:")
-                                    and stripped_line[5:].strip() == "[DONE]"
-                                ):
+                                if tracker.ingest_sse_line(line):
                                     _finalize_usage()
                                 self.wfile.write((line + "\n").encode("utf-8"))
                                 self.wfile.flush()
@@ -517,8 +354,7 @@ class HostLLMProxy:
                             content = resp.read()
                             json_content = content
                             if 200 <= resp.status_code < 300 and "json" in content_type.lower():
-                                usage = proxy._extract_usage_json(content)
-                                finish_reason = proxy._extract_finish_reason_json(content)
+                                tracker.ingest_json(content)
                             _finalize_usage()
                             self.send_response(resp.status_code)
                             self.send_header("Content-Type", content_type)

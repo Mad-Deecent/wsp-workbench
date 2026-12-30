@@ -16,6 +16,7 @@ def test_core_modules_import_without_heavy_extras() -> None:
     modules = (
         "wsp_workbench",
         "wsp_workbench.telemetry",
+        "wsp_workbench.wire_usage",
         "wsp_workbench.weights.schema",
         "wsp_workbench.weights.catalog",
         "wsp_workbench.weights.arch",
