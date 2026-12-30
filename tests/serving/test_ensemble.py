@@ -257,5 +257,66 @@ class TestEnsembleSpec(unittest.TestCase):
         self.assertIn("sol.py", rendered)
 
 
+    def test_adapter_id_hf_uri_whitespace_rejected_consistently(self):
+        from wsp_workbench.serving.routes import (
+            CartridgeSecurityError,
+            normalize_route_uri,
+            parse_hf_passthrough_repo_id,
+        )
+
+        # hf:// / huggingface:// URIs with leading, trailing, or embedded whitespace/control
+        # chars must fail validation in EnsembleRoleSpec just like routes.py rejects them.
+        for bad_uri in (
+            "hf://org/repo ",
+            " hf://org/repo",
+            "  HF://org/repo\t",
+            "huggingface://org/repo\n",
+            "hf://org/re po",
+            "\x01hf://org/repo",
+            "\x7fhf://org/repo",
+        ):
+            with self.assertRaises(ValidationError, msg=f"Ensemble accepted {bad_uri!r}"):
+                EnsembleRoleSpec(
+                    adapter_id=bad_uri,
+                    summary="Test role",
+                    use_for=["testing"],
+                    avoid_for=["none"],
+                    budget_share=1.0,
+                )
+            with self.assertRaises(CartridgeSecurityError, msg=f"routes.py accepted {bad_uri!r}"):
+                parse_hf_passthrough_repo_id(normalize_route_uri(bad_uri))
+
+        for bad_ref in ("\x01recipe", "recipe\x7fname", "recipe\nname"):
+            with self.assertRaises(ValidationError, msg=f"Ensemble accepted {bad_ref!r}"):
+                EnsembleRoleSpec(
+                    adapter_id=bad_ref,
+                    summary="Test role",
+                    use_for=["testing"],
+                    avoid_for=["none"],
+                    budget_share=1.0,
+                )
+
+        # Valid hf:// URIs (including @revision for local download mode) remain accepted.
+        role_rev = EnsembleRoleSpec(
+            adapter_id="hf://org/repo@main",
+            summary="Pinned revision role",
+            use_for=["testing"],
+            avoid_for=["none"],
+            budget_share=1.0,
+        )
+        self.assertEqual(role_rev.adapter_id, "hf://org/repo@main")
+        self.assertEqual(role_rev.to_route_spec("solver").uri, "hf://org/repo@main")
+
+        # Non-hf recipe/path refs still trim harmless surrounding whitespace.
+        role_recipe = EnsembleRoleSpec(
+            adapter_id="  qwen3-8b/nemotron-orch-r16  ",
+            summary="Recipe role",
+            use_for=["testing"],
+            avoid_for=["none"],
+            budget_share=1.0,
+        )
+        self.assertEqual(role_recipe.adapter_id, "qwen3-8b/nemotron-orch-r16")
+
+
 if __name__ == "__main__":
     unittest.main()
