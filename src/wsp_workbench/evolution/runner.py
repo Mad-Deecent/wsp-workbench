@@ -21,6 +21,7 @@ try:
     from openevolve.api import run_evolution
     from openevolve.config import Config as OpenEvolveConfig
     from openevolve.config import LLMModelConfig
+    from openevolve.controller import EvolutionFailedError
 except ModuleNotFoundError as exc:
     raise ImportError(
         "Evolution runner requires optional extra 'evolve': install 'wsp-workbench[evolve]'"
@@ -229,6 +230,7 @@ class RunSpec:
     sandbox: SandboxSpec = field(default_factory=SandboxSpec)
     generator: GeneratorSpec = field(default_factory=GeneratorSpec)
     telemetry: TelemetrySpec = field(default_factory=TelemetrySpec)
+    preserve_zero_candidate_outcome: bool = False
 
 
 @dataclass(frozen=True)
@@ -625,6 +627,142 @@ def _resolve_ensemble_overrides(
             )
         synth_model = synth_model or route_map[synth_role]
     return ens, route_map, synth_model, synth_role
+
+
+_ZERO_CAND_RE = re.compile(
+    r"0/(\d+)\s+iterations\s+produced\s+a\s+candidate\s+program",
+    re.IGNORECASE,
+)
+_LAST_ERR_RE = re.compile(r"Last error:\s*(.+)$", re.IGNORECASE | re.DOTALL)
+_ALLOWED_GENERATION_FAILURE_RE = re.compile(
+    r"^(?:"
+    r"No valid code found in response|"
+    r"No valid code extracted|"
+    r"No valid diffs? found in response|"
+    r"None of the \d+ SEARCH block\(s\) matched.*|"
+    r"Diff did not change the parent program|"
+    r"Rewrite is identical to the parent program|"
+    r"All edits were outside the EVOLVE-BLOCK regions|"
+    r"EVOLVE-BLOCK markers were changed or removed; expected \d+ evolve block\(s\)|"
+    r"Malformed SEARCH/REPLACE delimiter sequence|"
+    r"Unmatched SEARCH/REPLACE delimiter outside a diff block|"
+    r"changes_description was not updated or empty, program is discarded|"
+    r"Generated code exceeds maximum length.*|"
+    r"Failed to apply diff|"
+    r"Invalid diff|"
+    r"Syntax error|"
+    r"Empty response"
+    r")(?:\s*[:\(].*)?$",
+    re.IGNORECASE,
+)
+_ITER_WARN_RE = re.compile(
+    r"WARNING\s*-\s*Iteration\s+(\d+)\s+error(?:\s*\[[^\]]+\])?:\s*(.+)$"
+)
+_ZERO_CAND_SUMMARY_LOG_RE = re.compile(
+    r"ERROR\s*-\s*(?:❌\s*)?None of the\s+(\d+)\s+iterations produced a candidate program\.\s*"
+    r"Last error:\s*(.+)$"
+)
+
+
+def _strip_token_metadata(raw_reason: str) -> str:
+    """Strip trailing `| tokens: ...` usage metadata before classifying a failure reason."""
+    return raw_reason.split("| tokens:", 1)[0].strip()
+
+
+def _is_allowed_generation_failure(raw_reason: str) -> bool:
+    reason = _strip_token_metadata(raw_reason)
+    return bool(reason and _ALLOWED_GENERATION_FAILURE_RE.fullmatch(reason))
+
+
+def _extract_zero_candidate_info(exc: BaseException) -> tuple[int, str]:
+    msg = str(exc).strip()
+    m_iter = _ZERO_CAND_RE.search(msg)
+    completed = int(m_iter.group(1)) if m_iter else 0
+    m_err = _LAST_ERR_RE.search(msg)
+    last_error = _strip_token_metadata(m_err.group(1)) if m_err else _strip_token_metadata(msg)
+    return completed, last_error
+
+
+def _validate_zero_candidate_log(log_text: str, expected_iters: int) -> str | None:
+    """Validate that a zero-candidate log covers every iteration with allowlisted failures only.
+
+    Returns `None` when strictly valid; otherwise returns a short rejection reason.
+    """
+    if expected_iters <= 0:
+        return f"invalid expected_iters={expected_iters}"
+    if not log_text.strip():
+        return "empty OpenEvolve log"
+    seen_iters: dict[int, str] = {}
+    for line in log_text.splitlines():
+        low = line.lower()
+        if "timed out" in low or "worker timeout" in low:
+            return f"timeout line in log: {line.strip()}"
+        if " - ERROR - " in line:
+            m_sum = _ZERO_CAND_SUMMARY_LOG_RE.search(line)
+            if not m_sum:
+                return f"unexpected ERROR line in log: {line.strip()}"
+            if int(m_sum.group(1)) != expected_iters:
+                return f"summary count {m_sum.group(1)} != expected {expected_iters}"
+            if not _is_allowed_generation_failure(m_sum.group(2)):
+                return f"disallowed summary failure reason: {_strip_token_metadata(m_sum.group(2))!r}"
+            continue
+        m_warn = _ITER_WARN_RE.search(line)
+        if m_warn:
+            iter_idx = int(m_warn.group(1))
+            reason = _strip_token_metadata(m_warn.group(2))
+            if not _is_allowed_generation_failure(reason):
+                return f"disallowed iteration {iter_idx} failure reason: {reason!r}"
+            if iter_idx in seen_iters:
+                return f"duplicate iteration {iter_idx} failure record"
+            seen_iters[iter_idx] = reason
+    expected_set = set(range(1, expected_iters + 1))
+    if set(seen_iters.keys()) != expected_set:
+        return (
+            f"log failure coverage {sorted(seen_iters.keys())} != "
+            f"expected {sorted(expected_set)}"
+        )
+    return None
+
+
+def _summarize_proxy_trace(events_path: str, run_id: str) -> dict[str, int]:
+    counts = {
+        "requests": 0,
+        "ok_requests": 0,
+        "http_errors": 0,
+        "truncations": 0,
+        "bad_lines": 0,
+    }
+    if not events_path:
+        return counts
+    p = Path(events_path)
+    if not p.is_file():
+        return counts
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            counts["bad_lines"] += 1
+            continue
+        if not isinstance(rec, dict):
+            counts["bad_lines"] += 1
+            continue
+        if rec.get("name") != "wsp.auth_proxy.request":
+            continue
+        rec_run = str(rec.get("wsp.run_id") or rec.get("evoswarm.run_id") or "")
+        if run_id and rec_run and rec_run != run_id:
+            continue
+        counts["requests"] += 1
+        status_code = int(rec.get("status_code") or 0)
+        error_class = str(rec.get("error_class") or "")
+        if error_class or status_code >= 400 or status_code == 0:
+            counts["http_errors"] += 1
+        elif 200 <= status_code < 300:
+            counts["ok_requests"] += 1
+        if str(rec.get("finish_reason") or "") == "length":
+            counts["truncations"] += 1
+    return counts
 
 
 def _extract_parent_lineage(out_path: Path) -> list[dict[str, Any]]:
@@ -1095,14 +1233,89 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                     eval_phase="preflight",
                 )
             baseline_preflight = run_baseline_preflight(pf_eval, prog_path)
-        oe_cfg, result = _run_with_services(
-            endpoint, proxy_url, eff_synth_base_url, eff_synth_api_key
-        )
+        zero_cand_exc: EvolutionFailedError | None = None
+        oe_cfg: Any = probe_cfg
+        result: Any = None
+        try:
+            oe_cfg, result = _run_with_services(
+                endpoint, proxy_url, eff_synth_base_url, eff_synth_api_key
+            )
+        except EvolutionFailedError as exc:
+            if not spec.preserve_zero_candidate_outcome:
+                raise
+            zero_cand_exc = exc
         if endpoint is not None:
             board_stats = endpoint.stats()
         if proxy_obj is not None:
             proxy_stats = proxy_obj.stats()
     wall_s = round(time.monotonic() - t0, 2)
+    trace_stats = _summarize_proxy_trace(resolved_events, resolved_run_id)
+    if zero_cand_exc is not None:
+        completed_iters, last_error = _extract_zero_candidate_info(zero_cand_exc)
+        has_trace_file = bool(resolved_events and Path(resolved_events).is_file())
+        log_files = (
+            sorted((out_path / "logs").glob("openevolve_*.log"))
+            if (out_path / "logs").is_dir()
+            else []
+        )
+        log_rejection: str | None
+        if len(log_files) != 1:
+            log_rejection = f"expected exactly 1 OpenEvolve log, found {len(log_files)}"
+        else:
+            log_rejection = _validate_zero_candidate_log(
+                log_files[0].read_text(encoding="utf-8"), completed_iters
+            )
+        is_infra = (
+            completed_iters <= 0
+            or baseline_preflight is None
+            or not has_trace_file
+            or trace_stats["bad_lines"] > 0
+            or trace_stats["http_errors"] > 0
+            or trace_stats["ok_requests"] < completed_iters
+            or not _is_allowed_generation_failure(last_error)
+            or log_rejection is not None
+        )
+        if is_infra:
+            raise zero_cand_exc
+        assert baseline_preflight is not None
+        baseline_score = float(baseline_preflight["score"])
+        best_score = baseline_score
+        best_generated_score: float | None = None
+        improvement_over_baseline: float | None = 0.0
+        outcome_status = "completed_zero_valid_candidates"
+        zero_valid_candidates = True
+        valid_candidates: int | None = 0
+        iterations_completed = completed_iters
+        search_failure_reason: str | None = last_error
+        best_metrics: dict[str, Any] = {}
+        best_artifacts: dict[str, Any] = {}
+        eff_iterations = int(
+            spec.iterations if spec.iterations is not None else probe_cfg.max_iterations
+        )
+        model_label = (
+            resolved_synth_model
+            or gen.model
+            or (resolved_ensemble.base_model.model_id if resolved_ensemble is not None else "")
+        )
+    else:
+        assert result is not None
+        baseline_score = (
+            float(baseline_preflight["score"]) if baseline_preflight is not None else None
+        )
+        best_score = float(result.best_score)
+        best_generated_score = best_score
+        improvement_over_baseline = (
+            best_score - baseline_score if baseline_score is not None else None
+        )
+        outcome_status = "completed"
+        zero_valid_candidates = False
+        valid_candidates = None
+        iterations_completed = int(oe_cfg.max_iterations)
+        search_failure_reason = None
+        best_metrics = dict(result.metrics or {})
+        best_artifacts = _decode_artifacts(result.best_program)
+        eff_iterations = int(oe_cfg.max_iterations)
+        model_label = oe_cfg.llm.models[0].name if oe_cfg.llm.models else ""
 
     openevolve_totals = extract_usage_totals(out_path)
     openevolve_tokens = {
@@ -1160,19 +1373,31 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
         "mode": gen.mode,
         "sandbox": sb.backend,
         "eval_sandbox": effective_eval_sandbox,
-        "model": oe_cfg.llm.models[0].name if oe_cfg.llm.models else "",
-        "iterations": oe_cfg.max_iterations,
+        "model": model_label,
+        "iterations": eff_iterations,
+        "iterations_completed": iterations_completed,
         "msgboard": bool(gen.msgboard),
         "managed_proxy": bool(gen.manage_proxy),
-        "best_score": float(result.best_score),
-        "best_metrics": dict(result.metrics or {}),
-        "best_artifacts": _decode_artifacts(result.best_program),
+        "outcome_status": outcome_status,
+        "zero_valid_candidates": zero_valid_candidates,
+        "search_failure_reason": search_failure_reason,
+        "truncations": trace_stats["truncations"],
+        "best_score": best_score,
+        "best_generated_score": best_generated_score,
+        "best_metrics": best_metrics,
+        "best_artifacts": best_artifacts,
         "wall_seconds": wall_s,
         "out_dir": str(out_path),
         "token_accounting": token_accounting,
         "parent_lineage": parent_lineage,
         **totals,
     }
+    if baseline_score is not None:
+        summary["baseline_score"] = baseline_score
+    if improvement_over_baseline is not None:
+        summary["improvement_over_baseline"] = improvement_over_baseline
+    if valid_candidates is not None:
+        summary["valid_candidates"] = valid_candidates
     if managed_proxy_pid is not None:
         summary["managed_proxy_pid"] = managed_proxy_pid
     if baseline_preflight is not None:
