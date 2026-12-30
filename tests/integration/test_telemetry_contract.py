@@ -44,6 +44,11 @@ INVALID_TRACEPARENT_FIXTURES: list[str | None] = [
     f"00-{TRACE_ID}-{CHILD_SPAN_ID}-01-",
     f"01-{TRACE_ID}-{CHILD_SPAN_ID}-01-",
     f"01-{TRACE_ID}-{CHILD_SPAN_ID}-01-extra\nfoo",
+    f"00-{TRACE_ID}-{CHILD_SPAN_ID}-01\r\n",
+    f"00-{TRACE_ID}-{CHILD_SPAN_ID}-01\n",
+    f"01-{TRACE_ID}-{CHILD_SPAN_ID}-01-ext\rra",
+    f"01-{TRACE_ID}-{CHILD_SPAN_ID}-01-ext\nna",
+    f"01-{TRACE_ID}-{CHILD_SPAN_ID}-01-ext\x00nul",
     "00-" + "0" * 32 + "-" + "1" * 16 + "-01",
     "00-" + "1" * 32 + "-" + "0" * 16 + "-01",
     "01-" + "0" * 32 + "-" + "1" * 16 + "-01-extra",
@@ -703,3 +708,173 @@ def test_bounded_collector_failure_does_not_block_proxy(tmp_path: Path, mode: st
             collector_srv.server_close()
         if collector_thread is not None:
             collector_thread.join(timeout=5.0)
+
+
+def test_stalled_collector_does_not_block_proxy_requests(tmp_path: Path) -> None:
+    collector_release = threading.Event()
+    collector_hit = threading.Event()
+
+    class _MockBackend(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            body = json.dumps(
+                {
+                    "choices": [{"message": {"content": "fast"}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+                }
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    class _StalledCollector(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            collector_hit.set()
+            collector_release.wait(timeout=1.5)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+    backend_srv = ThreadingHTTPServer(("127.0.0.1", 0), _MockBackend)
+    collector_srv = ThreadingHTTPServer(("127.0.0.1", 0), _StalledCollector)
+    backend_thread = threading.Thread(target=backend_srv.serve_forever, daemon=True)
+    collector_thread = threading.Thread(target=collector_srv.serve_forever, daemon=True)
+    backend_thread.start()
+    collector_thread.start()
+
+    backend_url = f"http://127.0.0.1:{backend_srv.server_address[1]}/v1"
+    collector_url = f"http://127.0.0.1:{collector_srv.server_address[1]}/v1/traces"
+    ready_file = tmp_path / "stalled_ready.json"
+    cfg_file = tmp_path / "stalled_cfg.json"
+    child_script = tmp_path / "run_stalled_child.py"
+
+    cfg_file.write_text(
+        json.dumps(
+            {
+                "backend_url": backend_url,
+                "otel_endpoint": collector_url,
+                "events_jsonl": str(tmp_path / "wsp_stalled.jsonl"),
+                "cache_dir": str(tmp_path / "cache"),
+                "ready_file": str(ready_file),
+            }
+        ),
+        encoding="utf-8",
+    )
+    child_script.write_text(
+        "\n".join(
+            [
+                "import json, sys",
+                "from pathlib import Path",
+                "from wsp_evolve.proxy import BackendConfig, CartridgeProxyServer, CartridgeResolver, ProxyConfig",
+                "cfg = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))",
+                "pcfg = ProxyConfig(",
+                "    base_model='mock-base',",
+                "    backends=(BackendConfig(url=cfg['backend_url']),),",
+                "    routes={},",
+                ")",
+                "resolver = CartridgeResolver(cfg['cache_dir'])",
+                "with CartridgeProxyServer(",
+                "    pcfg, resolver,",
+                "    host='127.0.0.1', port=0,",
+                "    admin_host='127.0.0.1', admin_port=0,",
+                "    reconcile_on_start=False,",
+                "    events_jsonl=cfg['events_jsonl'],",
+                "    otel_endpoint=cfg['otel_endpoint'],",
+                "    service_name='wsp-stalled-test',",
+                ") as srv:",
+                "    ready = Path(cfg['ready_file'])",
+                "    tmp = ready.with_suffix('.tmp')",
+                "    tmp.write_text(json.dumps({'proxy_url': srv.url}), encoding='utf-8')",
+                "    tmp.replace(ready)",
+                "    sys.stdin.read()",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    proc = subprocess.Popen(
+        [sys.executable, str(child_script), str(cfg_file)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 10.0
+        while not ready_file.exists():
+            if proc.poll() is not None:
+                out, err = proc.communicate(timeout=5)
+                raise AssertionError(
+                    f"Child exited early (rc={proc.returncode}): stdout={out!r} stderr={err!r}"
+                )
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Timed out waiting for stalled-collector child ready file")
+            time.sleep(0.05)
+
+        child_proxy_url = json.loads(ready_file.read_text(encoding="utf-8"))["proxy_url"]
+        emitter = TelemetryEmitter(
+            otlp_endpoint=collector_url,
+            service_name="es-stalled-test",
+            events_jsonl=tmp_path / "es_stalled.jsonl",
+            export_timeout_s=5.0,
+        )
+        with HostLLMProxy(
+            upstream_base_url=child_proxy_url,
+            telemetry=emitter,
+            timeout_s=5.0,
+        ) as auth_proxy:
+            # Prime collector worker with a span so the collector is actively stalled.
+            emitter.emit_span(
+                EsSpanRecord(
+                    name="prime.stalled",
+                    trace_id=TRACE_ID,
+                    span_id=PARENT_SPAN_ID,
+                    parent_span_id=None,
+                    start_ns=1_000_000,
+                    end_ns=2_000_000,
+                )
+            )
+            assert collector_hit.wait(timeout=2.0)
+
+            t0 = time.monotonic()
+            resp = httpx.post(
+                f"{auth_proxy.url}/chat/completions",
+                json={"model": "mock-base", "messages": [{"role": "user", "content": "hi"}]},
+                timeout=5.0,
+            )
+            elapsed = time.monotonic() - t0
+            assert resp.status_code == 200
+            assert elapsed < 0.5, f"proxy request blocked on stalled collector ({elapsed:.3f}s)"
+
+        collector_release.set()
+        assert emitter.flush(timeout_s=5.0)
+        emitter.close()
+        out, err = proc.communicate(input="", timeout=10.0)
+        assert proc.returncode == 0, f"Child failed (rc={proc.returncode}): stdout={out!r} stderr={err!r}"
+    finally:
+        collector_release.set()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5.0)
+        backend_srv.shutdown()
+        backend_srv.server_close()
+        backend_thread.join(timeout=5.0)
+        collector_srv.shutdown()
+        collector_srv.server_close()
+        collector_thread.join(timeout=5.0)

@@ -20,7 +20,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _TRACEPARENT_RE = re.compile(
-    r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(?:-.+)?$"
+    r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(?:-[\x21-\x7e]+)?$"
 )
 _ZERO_TRACE_ID = "0" * 32
 _ZERO_SPAN_ID = "0" * 16
@@ -64,6 +64,8 @@ def new_span_id() -> str:
 def parse_traceparent(header: str | None) -> TraceContext | None:
     """Parse a W3C `traceparent` header, returning None if invalid."""
     if not header or not isinstance(header, str):
+        return None
+    if "\r" in header or "\n" in header:
         return None
     raw = header.strip().lower()
     m = _TRACEPARENT_RE.fullmatch(raw)

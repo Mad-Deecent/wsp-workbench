@@ -573,15 +573,17 @@ def test_host_llm_proxy_marks_partial_or_invalid_usage_estimated(
 
 
 @pytest.mark.parametrize(
-    ("exc_factory", "expected_error_class"),
+    ("exc_factory", "expected_error_class", "expected_message"),
     [
         (
             lambda msg: httpx.ReadTimeout(msg),
             "timeout",
+            "upstream timeout",
         ),
         (
             lambda msg: httpx.ConnectError(msg),
             "proxy_error",
+            "upstream proxy error (ConnectError)",
         ),
     ],
 )
@@ -590,38 +592,42 @@ def test_host_llm_proxy_redacts_secrets_in_errors_otlp_jsonl_and_502(
     monkeypatch: pytest.MonkeyPatch,
     exc_factory: object,
     expected_error_class: str,
+    expected_message: str,
 ) -> None:
-    from evoswarm.proxy import _sanitize_error_message
     from evoswarm.telemetry import TelemetryEmitter
 
     default_secret = "sk-default-ultra-secret-111"
-    route_secret = "sk-route-ultra-secret-222"
+    route_secret = "a b/c"
+    route_secret_plus = "a+b%2Fc"
+    route_secret_pct20 = "a%20b%2fc"
     bearer_tok = "eyJhbGciOi.secret.bearer.tok"
     basic_tok = "dXNlcjpwYXNzd29yZA=="
+    token_hdr_secret = "dummy"
     userinfo_secret = "uinfo-pass-secret-333"
     query_secret = "qparam-secret-444"
     token_secret = "qtoken-secret-555"
 
     leaked_msg = (
-        f"upstream failed at https://svc:{userinfo_secret}@example.invalid:8443/v1/chat"
+        f"upstream failed at https://:{token_hdr_secret}@example.invalid "
+        f"and https://svc:{userinfo_secret}@example.invalid:8443/v1/chat"
         f"?api_key={query_secret}&access_token={token_secret}&model=m1 "
-        f"with Authorization: Bearer {bearer_tok}, Basic {basic_tok}, "
-        f"keys {default_secret} and {route_secret}"
+        f"with Authorization: Token {token_hdr_secret}, Bearer {bearer_tok}, Basic {basic_tok}, "
+        f"keys {default_secret}, {route_secret}, {route_secret_plus}, {route_secret_pct20}"
     )
 
-    direct = _sanitize_error_message(leaked_msg, secrets=(default_secret, route_secret, "EMPTY"))
-    for forbidden in (
+    forbidden_values = (
         default_secret,
         route_secret,
+        route_secret_plus,
+        route_secret_pct20,
         bearer_tok,
         basic_tok,
+        token_hdr_secret,
         userinfo_secret,
         query_secret,
         token_secret,
-    ):
-        assert forbidden not in direct
-    assert "[REDACTED]" in direct
-    assert "model=m1" in direct
+        "example.invalid",
+    )
 
     # Ensure raw exception containing all secrets never leaks via 502, JSONL, or OTLP.
     received_otlp: list[bytes] = []
@@ -677,24 +683,20 @@ def test_host_llm_proxy_redacts_secrets_in_errors_otlp_jsonl_and_502(
         jsonl_text = events_path.read_text(encoding="utf-8")
         otlp_text = b"\n".join(received_otlp).decode("utf-8")
 
-        assert json.loads(jsonl_text.strip())["error_class"] == expected_error_class
+        assert resp.json()["error"]["message"] == expected_message
+        jsonl_ev = json.loads(jsonl_text.strip())
+        assert jsonl_ev["error_class"] == expected_error_class
+        assert jsonl_ev["error_message"] == expected_message
         assert len(received_otlp) == 1
+        otlp_span = json.loads(otlp_text)["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+        assert otlp_span["status"]["message"] == expected_message
 
         for surface_name, surface in (
             ("502_body", body_text),
             ("jsonl", jsonl_text),
             ("otlp", otlp_text),
         ):
-            assert "[REDACTED]" in surface, f"expected redaction marker in {surface_name}"
-            for forbidden in (
-                default_secret,
-                route_secret,
-                bearer_tok,
-                basic_tok,
-                userinfo_secret,
-                query_secret,
-                token_secret,
-            ):
+            for forbidden in forbidden_values:
                 assert forbidden not in surface, f"secret leaked in {surface_name}: {forbidden}"
     finally:
         collector.shutdown()
