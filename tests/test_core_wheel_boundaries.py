@@ -25,6 +25,7 @@ def test_core_modules_import_without_heavy_extras() -> None:
         "wsp_workbench.serving.admin_client",
         "wsp_workbench.serving.proxy",
         "wsp_workbench.serving.steward",
+        "wsp_workbench.serving.swarm",
         "wsp_workbench.evolution.auth_proxy",
         "wsp_workbench.evolution.board",
         "wsp_workbench.evolution.legion",

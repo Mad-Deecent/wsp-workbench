@@ -699,7 +699,12 @@ def evolve_cmd(
     parallel_evaluations: Annotated[int | None, typer.Option("--parallel")] = None,
     pi_max_turns: Annotated[int, typer.Option()] = 8,
     pi_slot_timeout: Annotated[float, typer.Option()] = 150.0,
-    swarm_agents: Annotated[int, typer.Option()] = 3,
+    swarm_agents: Annotated[
+        int | None,
+        typer.Option(
+            help="Number of swarm specialist agents (defaults to declared role count, or 3 without a spec)."
+        ),
+    ] = None,
     synthesizer_model: Annotated[
         str,
         typer.Option(help="Optional separate model name for swarm synthesis (defaults to --model)"),
@@ -730,11 +735,18 @@ def evolve_cmd(
             help="Explicit role replication `role=count` (repeatable; total must equal --swarm-agents).",
         ),
     ] = None,
+    swarm: Annotated[
+        Path | None,
+        typer.Option(
+            "--swarm",
+            help="Optional wsp-swarm/v1 YAML/JSON top-level spec (1..M Ensembles).",
+        ),
+    ] = None,
     ensemble: Annotated[
         Path | None,
         typer.Option(
             "--ensemble",
-            help="Optional wsp-ensemble/v1 YAML/JSON squad manifest.",
+            help="Optional wsp-ensemble/v1 YAML/JSON squad manifest (wrapped internally as a 1-Ensemble Swarm).",
         ),
     ] = None,
     manage_proxy: Annotated[
@@ -889,6 +901,7 @@ def evolve_cmd(
                 verify_cmd=verify_cmd,
                 msgboard=msgboard,
                 max_token_budget=max_token_budget,
+                swarm_path=swarm,
                 ensemble_path=ensemble,
                 manage_proxy=manage_proxy,
                 proxy_remote_hf_passthrough=proxy_remote_hf_passthrough,
