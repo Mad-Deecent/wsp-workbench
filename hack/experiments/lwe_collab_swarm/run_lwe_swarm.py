@@ -201,6 +201,7 @@ async def _run_one_agent(
     command_timeout_s: float,
     wall_clock_s: int,
     enable_thinking: bool | None,
+    preserve_thinking: bool = False,
     transcripts_dir: Path,
 ) -> dict[str, Any]:
     name = agent["agent_name"]
@@ -235,16 +236,25 @@ async def _run_one_agent(
             max_turns=max_turns,
         )
         translated_llm = sandbox.host_url(proxy_url)
-        models_json = json.dumps(
-            build_models_json(
-                model_id,
-                translated_llm,
-                api_key="EMPTY",
-                max_tokens=max_tokens,
-                context_window=context_window,
-                enable_thinking=enable_thinking,
-            )
+        models_doc = build_models_json(
+            model_id,
+            translated_llm,
+            api_key="EMPTY",
+            max_tokens=max_tokens,
+            context_window=context_window,
+            enable_thinking=enable_thinking,
         )
+        # Keep server-side reasoning active in auto mode without forcing Qwen-only kwargs.
+        model_entry = models_doc["providers"]["local"]["models"][0]
+        if enable_thinking is None:
+            model_entry["reasoning"] = True
+        if preserve_thinking:
+            compat = model_entry.setdefault("compat", {"supportsDeveloperRole": False})
+            kwargs_map = dict(compat.get("chatTemplateKwargs") or {})
+            kwargs_map["preserve_thinking"] = True
+            compat["chatTemplateKwargs"] = kwargs_map
+            compat.setdefault("thinkingFormat", "chat-template")
+        models_json = json.dumps(models_doc)
 
         setup_cmds = [
             write_file_command("/root/.pi/agent/models.json", models_json),
@@ -437,6 +447,7 @@ async def run_experiment(args: argparse.Namespace) -> dict[str, Any]:
                 "command_timeout_s": args.command_timeout_s,
                 "wall_clock_s": args.wall_clock_s,
                 "thinking_mode": args.thinking_mode,
+                "preserve_thinking": bool(args.preserve_thinking),
                 "template": args.template,
                 "catalog_sha256": EXPECTED_CATALOG_SHA256,
             }
@@ -479,6 +490,7 @@ async def run_experiment(args: argparse.Namespace) -> dict[str, Any]:
                         command_timeout_s=args.command_timeout_s,
                         wall_clock_s=args.wall_clock_s,
                         enable_thinking=enable_thinking,
+                        preserve_thinking=bool(args.preserve_thinking),
                         transcripts_dir=transcripts_dir,
                     )
                     for ag in agents
@@ -580,6 +592,11 @@ def main() -> int:
     p.add_argument("--proxy-timeout-s", type=float, default=600.0)
     p.add_argument("--wall-clock-s", type=int, default=1800)
     p.add_argument("--thinking-mode", choices=("auto", "true", "false"), default="auto")
+    p.add_argument(
+        "--preserve-thinking",
+        action="store_true",
+        help="Include preserve_thinking=true in chatTemplateKwargs for multi-turn tool loops",
+    )
     args = p.parse_args()
     summary = asyncio.run(run_experiment(args))
     print(json.dumps(summary["judge"], indent=2))
