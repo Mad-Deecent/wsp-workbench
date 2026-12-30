@@ -112,6 +112,24 @@ def _normalize_role_counts(
     return out
 
 
+def _resolve_proxy_timeout_s(llm_cfg: Any, *, floor_s: float = 180.0) -> float:
+    """Resolve proxy HTTP timeout from OpenEvolve LLM config with a safety floor."""
+    candidates: list[float] = [float(floor_s)]
+    raw_values = [getattr(llm_cfg, "timeout", None)]
+    for model_cfg in getattr(llm_cfg, "models", None) or ():
+        raw_values.append(getattr(model_cfg, "timeout", None))
+    for raw in raw_values:
+        if raw is None or isinstance(raw, bool):
+            continue
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(val) and val > 0:
+            candidates.append(val)
+    return max(candidates)
+
+
 def synthesizer_timeout_budget_s(
     *,
     timeout_s: float = DEFAULT_SYNTH_TIMEOUT_S,
@@ -755,7 +773,7 @@ def build_openevolve_config(
             temperature=float(
                 m_cfg.temperature if m_cfg.temperature is not None else oe.llm.temperature
             ),
-            timeout=120.0,
+            timeout=float(oe.llm.timeout or 120.0),
             max_turns=max_turns,
             slot_timeout_s=gen.pi_slot_timeout,
             swarm_agents=eff_swarm_agents,
@@ -938,6 +956,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
         gen.synthesizer_api_key or os.environ.get("EVOSWARM_SYNTHESIZER_API_KEY", "") or backend_key
     )
 
+    proxy_timeout_s = _resolve_proxy_timeout_s(probe_cfg.llm, floor_s=180.0)
     board_stats: dict[str, int] | None = None
     proxy_stats: dict[str, int] | None = None
     baseline_preflight: dict[str, Any] | None = None
@@ -956,6 +975,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                         url=backend_upstream,
                         api_key="" if backend_key == "EMPTY" else backend_key,
                         max_loras=int(gen.proxy_max_loras),
+                        timeout_s=proxy_timeout_s,
                         remote_hf_passthrough=bool(gen.proxy_remote_hf_passthrough),
                     )
                 ],
@@ -1031,6 +1051,7 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
                     api_key=proxy_key,
                     host=proxy_bind_host,
                     port=desired_proxy_port,
+                    timeout_s=(proxy_timeout_s + 5.0 if gen.manage_proxy else proxy_timeout_s),
                     max_tokens_budget=gen.max_token_budget,
                     route_upstreams=route_upstreams,
                     telemetry=run_telemetry,
