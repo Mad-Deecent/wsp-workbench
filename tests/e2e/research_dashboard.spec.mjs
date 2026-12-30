@@ -300,6 +300,69 @@ test.describe("Research Observability Dashboard Browser UAT", () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test("open human decisions render concrete options and stay visible after mark caught up", async ({
+    page,
+  }) => {
+    const decSnap = structuredClone(baseSnapshot);
+    decSnap.human_decisions = [
+      {
+        id: "dec-uat-open",
+        title: "Choose Follow-Up Track",
+        question_id: "Q5",
+        status: "open",
+        severity: "warning",
+        summary: "Select the next experiment to prioritize.",
+        options: ["Option A: Run qualification gate", "Option B: Run dual-adapter team"],
+        recommended_action: "Option A first.",
+        created_at: "2026-12-30T19:00:00Z",
+      },
+    ];
+    decSnap.exceptions = [
+      {
+        id: "exc-human-dec-uat-open",
+        type: "human_decision_required",
+        severity: "warning",
+        title: "Choose Follow-Up Track",
+        reason: "Select the next experiment to prioritize.",
+        options: ["Option A: Run qualification gate", "Option B: Run dual-adapter team"],
+        recommended_action: "Option A first.",
+        question_id: "Q5",
+        node_id: null,
+        ref_id: "dec-uat-open",
+      },
+    ];
+    activeSnapshot = decSnap;
+    const { pageErrors, consoleErrors } = await attachErrorTrackers(page);
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        "wsp_dashboard_visit_v1",
+        JSON.stringify({
+          last_visit_at: "2026-12-30T19:15:00Z",
+          last_seen_snapshot_sha: "prev",
+          last_seen_node_ids: [],
+          last_seen_run_ids: [],
+        })
+      );
+    });
+
+    await page.goto(baseUrl, { waitUntil: "networkidle" });
+    const excCard = page.locator('.exception-card[data-exception-type="human_decision_required"]');
+    await expect(excCard).toContainText("Needs Your Decision");
+    await expect(excCard).toContainText("Option A: Run qualification gate");
+    await expect(excCard).toContainText("Option B: Run dual-adapter team");
+    await expect(excCard).toContainText("Recommended: Option A first.");
+
+    const changesSection = page.locator("#changes-grid");
+    await expect(changesSection).toContainText("Still open");
+    await expect(changesSection).toContainText("Option A: Run qualification gate");
+    await expect(changesSection).toContainText("Option B: Run dual-adapter team");
+
+    const cspViolations = await page.evaluate(() => window.__cspViolations);
+    expect(cspViolations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
   test("mobile 390x844: zero horizontal overflow and mobile lineage edge/node inspection works", async ({
     page,
   }) => {

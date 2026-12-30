@@ -179,6 +179,30 @@
     }
   }
 
+  const EXCEPTION_TYPE_LABELS = {
+    human_decision_required: "Needs Your Decision",
+    blocked_or_stalled: "Blocked / Stalled",
+    broken_evaluator_or_unusable: "Evaluator / Unusable Result",
+    budget_overrun: "Budget Overrun",
+    contradicted_finding: "Contradicted Finding",
+    idle_capacity_with_queued_work: "Idle Capacity",
+    undocumented_repeat: "Undocumented Repeat",
+  };
+
+  function appendOptionList(parent, options) {
+    if (!Array.isArray(options) || options.length === 0) return;
+    const wrap = el("div", "decision-options");
+    wrap.appendChild(el("span", "decision-options-label", "Options:"));
+    const ul = el("ul", "decision-options-list");
+    options.forEach(function (opt) {
+      if (opt && String(opt).trim()) {
+        ul.appendChild(el("li", null, String(opt).trim()));
+      }
+    });
+    wrap.appendChild(ul);
+    parent.appendChild(wrap);
+  }
+
   function renderExceptions(snapshot) {
     const container = document.getElementById("exception-strip");
     clearEl(container);
@@ -207,21 +231,30 @@
     const list = el("div", "exception-list");
     exceptions.forEach(function (exc) {
       const sev = exc.severity || "warning";
+      const excType = exc.type || exc.category || "exception";
       const card = el("article", "exception-card sev-" + sev);
-      card.setAttribute("data-exception-type", exc.type);
+      card.setAttribute("data-exception-type", excType);
 
       const top = el("div", "exception-card-top");
       const sevBadgeClass =
         sev === "critical" ? "badge-crimson" : sev === "warning" ? "badge-amber" : "badge-cyan";
       top.appendChild(el("span", "badge " + sevBadgeClass, sev.toUpperCase()));
-      top.appendChild(el("span", "badge badge-slate", exc.type));
+      top.appendChild(el("span", "badge badge-slate", EXCEPTION_TYPE_LABELS[excType] || excType));
       if (exc.question_id) {
         top.appendChild(el("span", "badge badge-cyan", exc.question_id));
       }
       card.appendChild(top);
       card.appendChild(el("div", "exception-title", exc.title));
       card.appendChild(el("p", "exception-reason", exc.reason));
-      card.appendChild(el("p", "exception-action", "Action: " + exc.recommended_action));
+      appendOptionList(card, exc.options);
+      card.appendChild(
+        el(
+          "p",
+          "exception-action",
+          (excType === "human_decision_required" ? "Recommended: " : "Action: ") +
+            (exc.recommended_action || "Review details.")
+        )
+      );
       list.appendChild(card);
     });
     banner.appendChild(list);
@@ -299,6 +332,36 @@
       callout.classList.add("hidden");
     }
 
+    // Always keep unresolved open human decisions visible even after "Mark caught up".
+    const openDecisionItems = (snapshot.human_decisions || [])
+      .filter(function (d) { return d && d.status === "open"; })
+      .map(function (d) {
+        const ms = parseTs(d.created_at);
+        const isNew = cutoffMs === null || (ms !== null && ms > cutoffMs);
+        return {
+          summary: d.title || "Open decision",
+          question_id: d.question_id,
+          significance: d.summary || "",
+          options: Array.isArray(d.options) ? d.options : [],
+          recommended_action: d.recommended_action || "",
+          stateLabel: isNew ? "New" : "Still open",
+          isHumanDecision: true,
+        };
+      });
+    const fallbackDecisionEvents = inWindow
+      .filter(function (e) { return e.category === "human_decision"; })
+      .map(function (e) {
+        return {
+          summary: e.summary,
+          question_id: e.question_id,
+          significance: e.significance,
+          options: Array.isArray(e.options) ? e.options : [],
+          recommended_action: e.recommended_action || "",
+          stateLabel: "New",
+          isHumanDecision: true,
+        };
+      });
+
     const buckets = [
       {
         title: "New Findings & Significance",
@@ -327,8 +390,8 @@
       },
       {
         title: "Decisions Requiring Your Attention",
-        items: inWindow.filter(function (e) { return e.category === "human_decision"; }),
-        empty: "No open human decisions in this window.",
+        items: openDecisionItems.length > 0 ? openDecisionItems : fallbackDecisionEvents,
+        empty: "No open human decisions.",
       },
     ];
 
@@ -345,10 +408,23 @@
         const ul = el("ul", "change-list");
         bucket.items.slice(0, 6).forEach(function (ev) {
           const li = el("li");
-          li.appendChild(el("strong", null, ev.summary));
+          const titleRow = el("div", "change-title-row");
+          titleRow.appendChild(el("strong", null, ev.summary));
+          if (ev.isHumanDecision && ev.stateLabel) {
+            titleRow.appendChild(
+              el("span", "badge " + (ev.stateLabel === "Still open" ? "badge-amber" : "badge-cyan"), ev.stateLabel)
+            );
+          }
+          li.appendChild(titleRow);
           const detail = [ev.question_id, ev.significance].filter(Boolean).join(" \u2014 ");
           if (detail) {
             li.appendChild(el("span", "change-meta", detail));
+          }
+          if (ev.isHumanDecision) {
+            appendOptionList(li, ev.options);
+            if (ev.recommended_action) {
+              li.appendChild(el("span", "change-meta", "Recommended: " + ev.recommended_action));
+            }
           }
           ul.appendChild(li);
         });

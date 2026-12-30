@@ -974,6 +974,8 @@ def evaluate_exceptions(
     # 1. human_decision_required
     for dec in snapshot.get("human_decisions", []):
         if isinstance(dec, dict) and dec.get("status") == "open":
+            raw_opts = dec.get("options")
+            options = [str(o).strip() for o in raw_opts if str(o).strip()] if isinstance(raw_opts, list) else []
             exceptions.append(
                 {
                     "id": f"exc-human-{dec['id']}",
@@ -981,6 +983,7 @@ def evaluate_exceptions(
                     "severity": dec.get("severity") or "warning",
                     "title": dec.get("title") or "Open human decision",
                     "reason": dec.get("summary") or "Decision requires human input.",
+                    "options": options,
                     "recommended_action": dec.get("recommended_action")
                     or "Review options and record decision.",
                     "question_id": dec.get("question_id"),
@@ -1799,6 +1802,8 @@ def compile_snapshot(
     # Open human decisions as events.
     for dec in human_decisions:
         if dec.get("status") == "open":
+            raw_opts = dec.get("options")
+            options = [str(o).strip() for o in raw_opts if str(o).strip()] if isinstance(raw_opts, list) else []
             _add_event(
                 {
                     "id": f"ev-decision-{dec['id']}",
@@ -1807,6 +1812,8 @@ def compile_snapshot(
                     "material_change": True,
                     "summary": dec["title"],
                     "significance": dec.get("summary") or "",
+                    "options": options,
+                    "recommended_action": dec.get("recommended_action") or "",
                     "limitations": "",
                     "node_id": None,
                     "question_id": dec.get("question_id"),
