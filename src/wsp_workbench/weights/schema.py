@@ -10,10 +10,94 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from wsp_workbench.weights.arch import ArchSpec, resolve_declared_arch
+from wsp_workbench.weights.arch import ArchSpec, DeclaredArch, resolve_declared_arch
 
 _SLICE_RE = re.compile(r"^(\d+):(\d+)$")
 _OVERRIDE_RE = re.compile(r"^L(\d+)\.(?:(self_attn|mlp)\.)?([a-z0-9_]+)$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def validate_sha256_hex(value: str, *, label: str = "Scorecard digest") -> str:
+    """Validate and normalize a SHA-256 hex digest (64 lowercase hex characters)."""
+    s = value.strip().lower()
+    if not _SHA256_HEX_RE.match(s):
+        raise ValueError(
+            f"{label} must be exactly 64 lowercase hexadecimal characters, got {value!r}."
+        )
+    return s
+
+
+def verify_digest_binding(
+    *,
+    label: str,
+    digest: str,
+    expected_digest: str,
+    expected_label: str = "expected",
+) -> list[str]:
+    """Validate that both `digest` and `expected_digest` are SHA-256 hex strings and match."""
+    raw_digest = digest.strip().lower()
+    exp_digest = expected_digest.strip().lower()
+    if not raw_digest:
+        return [f"{label} is required and cannot be empty"]
+    if not _SHA256_HEX_RE.match(raw_digest):
+        return [f"{label} must be exactly 64 lowercase hexadecimal characters"]
+    if not _SHA256_HEX_RE.match(exp_digest):
+        return [f"expected {label} must be exactly 64 lowercase hexadecimal characters"]
+    if raw_digest != exp_digest:
+        return [
+            f"{label} mismatch: scorecard={raw_digest[:12]} vs {expected_label}={exp_digest[:12]}"
+        ]
+    return []
+
+
+def verify_scorecard_binding(
+    *,
+    base_model: BaseModelSpec,
+    target_label: str,
+    digest_label: str,
+    digest: str,
+    expected_digest: str,
+    base_model_id: str | None = None,
+    arch_family: str | None = None,
+    model_type: str | None = None,
+    require_metadata: bool = False,
+) -> list[str]:
+    """Verify SHA-256 digest and base-model/architecture metadata consistency.
+
+    Shared by both `ScorecardSpec.verify_scorecard_gates` (Recipes) and
+    `EnsembleScorecardSpec.verify_binding` (Ensembles).
+    """
+    failures = verify_digest_binding(
+        label=digest_label,
+        digest=digest,
+        expected_digest=expected_digest,
+        expected_label=target_label,
+    )
+    sc_base_id = (base_model_id or "").strip()
+    sc_arch_fam = (arch_family or "").strip()
+    sc_model_type = (model_type or "").strip()
+
+    if require_metadata:
+        if not sc_base_id:
+            failures.append("base_model_id metadata is required for new scorecard publications")
+        if not sc_arch_fam:
+            failures.append("arch_family metadata is required for new scorecard publications")
+
+    if sc_base_id and sc_base_id != base_model.model_id:
+        failures.append(
+            f"base_model_id mismatch: scorecard={sc_base_id!r} vs {target_label}={base_model.model_id!r}"
+        )
+    target_fam = base_model.resolved_arch_family
+    if sc_arch_fam and target_fam is not None and sc_arch_fam.lower() != target_fam.lower():
+        failures.append(
+            f"arch_family mismatch: scorecard={sc_arch_fam!r} vs {target_label}={target_fam!r}"
+        )
+    target_mt = base_model.resolved_model_type
+    if sc_model_type and target_mt is not None and sc_model_type.lower() != target_mt.lower():
+        failures.append(
+            f"model_type mismatch: scorecard={sc_model_type!r} vs {target_label}={target_mt!r}"
+        )
+    return failures
 
 
 def parse_band_slice(spec: str) -> tuple[int, int]:
@@ -126,24 +210,24 @@ class BaseModelSpec(BaseModel):
         return self
 
     @property
-    def resolved_arch_family(self) -> str | None:
+    def resolved_arch(self) -> DeclaredArch | None:
         if self.arch is None and self.arch_family is None and self.model_type is None:
             return None
         return resolve_declared_arch(
             arch=self.arch,
             arch_family=self.arch_family,
             model_type=self.model_type,
-        ).arch_family
+        )
+
+    @property
+    def resolved_arch_family(self) -> str | None:
+        decl = self.resolved_arch
+        return None if decl is None else decl.arch_family
 
     @property
     def resolved_model_type(self) -> str | None:
-        if self.arch is None and self.arch_family is None and self.model_type is None:
-            return None
-        return resolve_declared_arch(
-            arch=self.arch,
-            arch_family=self.arch_family,
-            model_type=self.model_type,
-        ).model_type
+        decl = self.resolved_arch
+        return None if decl is None else decl.model_type
 
 
 class DonorSpec(BaseModel):
@@ -295,35 +379,24 @@ class ScorecardSpec(BaseModel):
         if not self.guardrails_passed:
             failures.append("guardrails_passed is False")
         if recipe is not None:
-            sc_sha = self.recipe_sha256.strip()
-            expected_sha = recipe.canonical_sha256()
-            if not sc_sha:
-                failures.append("recipe_sha256 is required and cannot be empty")
-            elif sc_sha != expected_sha:
-                failures.append(
-                    f"recipe_sha256 mismatch: scorecard={sc_sha[:12]} vs recipe={expected_sha[:12]}"
+            failures.extend(
+                verify_scorecard_binding(
+                    base_model=recipe.base_model,
+                    target_label="recipe",
+                    digest_label="recipe_sha256",
+                    digest=self.recipe_sha256,
+                    expected_digest=recipe.canonical_sha256(),
+                    base_model_id=self.base_model_id,
+                    arch_family=self.arch_family,
+                    model_type=self.model_type,
+                    require_metadata=require_metadata,
                 )
-        if require_metadata:
+            )
+        elif require_metadata:
             if not (self.base_model_id or "").strip():
                 failures.append("base_model_id metadata is required for new scorecard publications")
             if not (self.arch_family or "").strip():
                 failures.append("arch_family metadata is required for new scorecard publications")
-            if recipe is not None:
-                if self.base_model_id and self.base_model_id != recipe.base_model.model_id:
-                    failures.append(
-                        f"base_model_id mismatch: scorecard={self.base_model_id!r} "
-                        f"vs recipe={recipe.base_model.model_id!r}"
-                    )
-                rec_fam = recipe.base_model.resolved_arch_family
-                if self.arch_family and rec_fam and self.arch_family.lower() != rec_fam.lower():
-                    failures.append(
-                        f"arch_family mismatch: scorecard={self.arch_family!r} vs recipe={rec_fam!r}"
-                    )
-                rec_mt = recipe.base_model.resolved_model_type
-                if self.model_type and rec_mt and self.model_type.lower() != rec_mt.lower():
-                    failures.append(
-                        f"model_type mismatch: scorecard={self.model_type!r} vs recipe={rec_mt!r}"
-                    )
         return failures
 
 

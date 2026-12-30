@@ -214,6 +214,20 @@ class TestEnsembleSpec(unittest.TestCase):
         self.assertTrue(
             any("model_type mismatch" in f for f in sc.model_copy(update={"model_type": "qwen2"}).verify_binding(ens, execution_config_sha256=exec_sha))
         )
+        # Uppercase hex normalizes cleanly and guardrails_passed=False fails binding.
+        sc_upper = EnsembleScorecardSpec(
+            ensemble_name=ens.name,
+            ensemble_sha256=ens.canonical_sha256().upper(),
+            execution_config_sha256=exec_sha.upper(),
+            base_model_id=ens.base_model.model_id,
+            arch_family="qwen2",
+            model_type="qwen3",
+            guardrails_passed=True,
+        )
+        self.assertEqual(sc_upper.verify_binding(ens, execution_config_sha256=exec_sha), [])
+        self.assertTrue(
+            any("guardrails_passed" in f for f in sc.model_copy(update={"guardrails_passed": False}).verify_binding(ens, execution_config_sha256=exec_sha))
+        )
 
     def test_compile_role_prompts_uses_manifest_contracts(self):
         ens = _sample_ensemble()

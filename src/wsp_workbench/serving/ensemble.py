@@ -22,12 +22,16 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from wsp_workbench.serving.proxy import BackendConfig, ProxyConfig, RouteSpec
 from wsp_workbench.weights.arch import resolve_declared_arch
-from wsp_workbench.weights.schema import BaseModelSpec
+from wsp_workbench.weights.schema import (
+    BaseModelSpec,
+    validate_sha256_hex,
+    verify_digest_binding,
+    verify_scorecard_binding,
+)
 
 ENSEMBLE_SCHEMA_VERSION = "wsp-ensemble/v1"
 ENSEMBLE_SCORECARD_SCHEMA_VERSION = "wsp-ensemble-scorecard/v1"
 _ROLE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
-_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _is_hf_uri_like(ref: str) -> bool:
@@ -294,12 +298,7 @@ class EnsembleScorecardSpec(BaseModel):
     @field_validator("ensemble_sha256", "execution_config_sha256")
     @classmethod
     def _valid_sha256_hex(cls, v: str) -> str:
-        s = v.strip().lower()
-        if not _SHA256_HEX_RE.match(s):
-            raise ValueError(
-                f"Scorecard digest must be exactly 64 lowercase hexadecimal characters, got {v!r}."
-            )
-        return s
+        return validate_sha256_hex(v)
 
     @model_validator(mode="after")
     def _validate_arch_metadata(self) -> EnsembleScorecardSpec:
@@ -317,41 +316,27 @@ class EnsembleScorecardSpec(BaseModel):
             failures.append(
                 f"ensemble_name mismatch: scorecard={self.ensemble_name!r} vs ensemble={ensemble.name!r}"
             )
-        ens_sha = self.ensemble_sha256.strip().lower()
-        if not _SHA256_HEX_RE.match(ens_sha):
-            failures.append("ensemble_sha256 must be exactly 64 lowercase hexadecimal characters")
-        elif ens_sha != ensemble.canonical_sha256():
-            failures.append(
-                f"ensemble_sha256 mismatch: scorecard={ens_sha[:12]} vs ensemble={ensemble.canonical_sha256()[:12]}"
+        failures.extend(
+            verify_scorecard_binding(
+                base_model=ensemble.base_model,
+                target_label="ensemble",
+                digest_label="ensemble_sha256",
+                digest=self.ensemble_sha256,
+                expected_digest=ensemble.canonical_sha256(),
+                base_model_id=self.base_model_id,
+                arch_family=self.arch_family,
+                model_type=self.model_type,
+                require_metadata=True,
             )
-        expected_exec = execution_config_sha256.strip().lower()
-        exec_sha = self.execution_config_sha256.strip().lower()
-        if not _SHA256_HEX_RE.match(expected_exec):
-            failures.append(
-                "expected execution_config_sha256 must be exactly 64 lowercase hexadecimal characters"
+        )
+        failures.extend(
+            verify_digest_binding(
+                label="execution_config_sha256",
+                digest=self.execution_config_sha256,
+                expected_digest=execution_config_sha256,
+                expected_label="expected",
             )
-        elif not _SHA256_HEX_RE.match(exec_sha):
-            failures.append(
-                "execution_config_sha256 must be exactly 64 lowercase hexadecimal characters"
-            )
-        elif exec_sha != expected_exec:
-            failures.append(
-                f"execution_config_sha256 mismatch: scorecard={exec_sha[:12]} vs expected={expected_exec[:12]}"
-            )
-        if self.base_model_id != ensemble.base_model.model_id:
-            failures.append(
-                f"base_model_id mismatch: scorecard={self.base_model_id!r} vs ensemble={ensemble.base_model.model_id!r}"
-            )
-        ens_fam = ensemble.base_model.resolved_arch_family
-        if ens_fam is not None and self.arch_family.lower() != ens_fam.lower():
-            failures.append(
-                f"arch_family mismatch: scorecard={self.arch_family!r} vs ensemble={ens_fam!r}"
-            )
-        ens_mt = ensemble.base_model.resolved_model_type
-        if ens_mt is not None and self.model_type is not None and self.model_type.lower() != ens_mt.lower():
-            failures.append(
-                f"model_type mismatch: scorecard={self.model_type!r} vs ensemble={ens_mt!r}"
-            )
+        )
         if not self.guardrails_passed:
             failures.append("guardrails_passed is False")
         return failures

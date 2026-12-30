@@ -22,6 +22,7 @@ class ArchSpec:
     lm_head_patterns: tuple[str, ...] = ("lm_head",)
     norm_patterns: tuple[str, ...] = ("layernorm", "rms_norm", ".norm.")
     packed_groups: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    arch_name_hints: tuple[str, ...] = ()
 
     @property
     def all_proj_modules(self) -> tuple[str, ...]:
@@ -67,10 +68,11 @@ _STANDARD_PACKED = {
 
 _FAMILY_REGISTRY: dict[str, ArchSpec] = {}
 _MODEL_TYPE_REGISTRY: dict[str, ArchSpec] = {}
+_ARCH_HINT_REGISTRY: dict[str, ArchSpec] = {}
 
 
 def register_arch(spec: ArchSpec, *, replace: bool = False) -> ArchSpec:
-    """Register an architecture spec into separate family and model_type registries.
+    """Register an architecture spec into family, model_type, and heuristic-hint registries.
 
     Raises `ValueError` on conflicting registrations unless `replace=True`.
     """
@@ -95,7 +97,19 @@ def register_arch(spec: ArchSpec, *, replace: bool = False) -> ArchSpec:
                 f"already registered to family {existing_mt.family!r}."
             )
         mt_keys.append(mt_key)
-    # Remove obsolete model_type aliases previously owned by the replaced family spec.
+    hint_keys: list[str] = []
+    for hint in spec.arch_name_hints:
+        hint_key = hint.strip().lower()
+        if not hint_key:
+            raise ValueError(f"Empty arch_name_hint in ArchSpec {spec.family!r}.")
+        existing_hint = _ARCH_HINT_REGISTRY.get(hint_key)
+        if existing_hint is not None and existing_hint != spec and not replace:
+            raise ValueError(
+                f"Conflicting arch_name_hint registration for {hint_key!r}: "
+                f"already registered to family {existing_hint.family!r}."
+            )
+        hint_keys.append(hint_key)
+    # Remove obsolete aliases previously owned by the replaced family spec.
     if replace and existing_fam is not None:
         stale_mts = [
             k for k, v in _MODEL_TYPE_REGISTRY.items()
@@ -103,9 +117,17 @@ def register_arch(spec: ArchSpec, *, replace: bool = False) -> ArchSpec:
         ]
         for k in stale_mts:
             del _MODEL_TYPE_REGISTRY[k]
+        stale_hints = [
+            k for k, v in _ARCH_HINT_REGISTRY.items()
+            if v == existing_fam and k not in hint_keys
+        ]
+        for k in stale_hints:
+            del _ARCH_HINT_REGISTRY[k]
     _FAMILY_REGISTRY[fam_key] = spec
     for mt_key in mt_keys:
         _MODEL_TYPE_REGISTRY[mt_key] = spec
+    for hint_key in hint_keys:
+        _ARCH_HINT_REGISTRY[hint_key] = spec
     return spec
 
 
@@ -114,6 +136,7 @@ QWEN2_SPEC = register_arch(
         family="qwen2",
         model_types=("qwen2", "qwen2_moe", "qwen3"),
         packed_groups=_STANDARD_PACKED,
+        arch_name_hints=("qwen",),
     )
 )
 
@@ -122,6 +145,7 @@ LLAMA_SPEC = register_arch(
         family="llama",
         model_types=("llama", "mistral", "mixtral", "deepseek", "nanbeige", "nanbeige_loop"),
         packed_groups=_STANDARD_PACKED,
+        arch_name_hints=("llama", "mistral", "nanbeige"),
     )
 )
 
@@ -130,6 +154,7 @@ GEMMA2_SPEC = register_arch(
         family="gemma2",
         model_types=("gemma", "gemma2"),
         packed_groups=_STANDARD_PACKED,
+        arch_name_hints=("gemma",),
     )
 )
 
@@ -140,6 +165,7 @@ PHI3_SPEC = register_arch(
         attn_modules=("qkv_proj", "o_proj"),
         mlp_modules=("gate_up_proj", "down_proj"),
         packed_groups={},
+        arch_name_hints=("phi3",),
     )
 )
 
@@ -332,20 +358,10 @@ def discover_checkpoint_arch(config_or_dir: Mapping[str, Any] | Path | str | Non
         spec = _MODEL_TYPE_REGISTRY[raw_mt]
         return DiscoveredArch(spec, spec.family, raw_mt, "exact_model_type")
 
-    # Heuristic fallback from architectures list
+    # Heuristic fallback from architectures list using registered ArchSpec hints.
     archs = " ".join(str(a).lower() for a in (cfg.get("architectures") or []))
-    for candidate in ("qwen", "llama", "mistral", "gemma", "phi3", "nanbeige"):
-        if candidate in archs:
-            fam_key = (
-                "qwen2"
-                if candidate == "qwen"
-                else (
-                    "llama"
-                    if candidate in ("mistral", "nanbeige")
-                    else ("gemma2" if candidate == "gemma" else candidate)
-                )
-            )
-            spec = _FAMILY_REGISTRY.get(fam_key, GENERIC_DECODER_SPEC)
+    for hint, spec in _ARCH_HINT_REGISTRY.items():
+        if hint in archs:
             return DiscoveredArch(spec, spec.family, raw_mt, "heuristic_architectures")
     return DiscoveredArch(GENERIC_DECODER_SPEC, GENERIC_DECODER_SPEC.family, raw_mt, "unknown")
 

@@ -729,7 +729,8 @@ def compile_delta(
     """Compile 1..N cached SVD donor bases using a RecipeSpec into a CompiledDelta."""
     dev = resolve_device(device)
     lora_dtype = resolve_lora_dtype(recipe.lora_dtype, dev)
-    arch = resolve_arch(recipe.base_model.arch)
+    declared = recipe.base_model.resolved_arch
+    arch = declared.spec if declared is not None else resolve_arch(None)
 
     readers: dict[str, Any] = {}
     manifests: dict[str, dict[str, Any]] = {}
