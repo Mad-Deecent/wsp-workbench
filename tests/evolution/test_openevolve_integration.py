@@ -326,3 +326,176 @@ def test_run_evolve_partial_usage_marks_proxy_incomplete(tmp_path: Path) -> None
     assert acct["proxy_estimated_usage"] is True
     assert acct["proxy_complete"] is False
     assert acct["source"] == "openevolve_log_or_checkpoint"
+
+
+def test_resolve_proxy_timeout_s_respects_floor_and_models() -> None:
+    from types import SimpleNamespace
+
+    from wsp_workbench.evolution.runner import _resolve_proxy_timeout_s
+
+    assert _resolve_proxy_timeout_s(SimpleNamespace(timeout=60, models=[])) == 180.0
+    assert _resolve_proxy_timeout_s(SimpleNamespace(timeout=360, models=[])) == 360.0
+    assert (
+        _resolve_proxy_timeout_s(
+            SimpleNamespace(
+                timeout=360,
+                models=[
+                    SimpleNamespace(timeout=120),
+                    SimpleNamespace(timeout=420),
+                    SimpleNamespace(timeout=float("nan")),
+                    SimpleNamespace(timeout=float("inf")),
+                    SimpleNamespace(timeout=-5),
+                    SimpleNamespace(timeout=True),
+                ],
+            )
+        )
+        == 420.0
+    )
+
+
+def test_run_evolve_propagates_llm_timeout_to_proxies_and_client_factory(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    import yaml
+
+    import wsp_workbench.evolution.runner as runner_mod
+    from wsp_workbench.evolution.runner import build_openevolve_config
+
+    qs = Path(__file__).resolve().parents[2] / "examples" / "quickstart"
+    cfg = yaml.safe_load((qs / "config.yaml").read_text(encoding="utf-8"))
+    cfg["llm"]["timeout"] = 360
+    cfg_path = tmp_path / "cfg_360.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+
+    # 1) Client factory fallback timeout matches oe.llm.timeout.
+    spec_plain = RunSpec(
+        initial_program=qs / "initial_program.py",
+        evaluator=qs / "evaluator.py",
+        config_path=cfg_path,
+        iterations=1,
+        parallel_evaluations=1,
+        out_dir=tmp_path / "build-only",
+        generator=GeneratorSpec(
+            mode="vllm",
+            model="stub-model",
+            base_url="http://127.0.0.1:9999/v1",
+            api_key="EMPTY",
+        ),
+    )
+    oe_cfg = build_openevolve_config(spec_plain)
+    assert oe_cfg.llm.models[0].init_client.timeout == 360.0  # type: ignore[union-attr]
+
+    # 2) Direct HostLLMProxy path (manage_proxy=False) gets exact 360.0.
+    seen_host_timeouts: list[float] = []
+    seen_backend_timeouts: list[float] = []
+    orig_host = runner_mod.HostLLMProxy
+
+    class _SpyHostProxy:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            seen_host_timeouts.append(float(kwargs["timeout_s"]))  # type: ignore[arg-type]
+            self._inner = orig_host(*args, **kwargs)  # type: ignore[arg-type]
+
+        def __enter__(self) -> object:
+            return self._inner.__enter__()
+
+        def __exit__(self, *exc: object) -> object:
+            return self._inner.__exit__(*exc)
+
+    class _FakeManagedProxy:
+        def __init__(self, proxy_cfg: object, **kwargs: object) -> None:
+            seen_backend_timeouts.extend(
+                float(b.timeout_s) for b in proxy_cfg.backends  # type: ignore[attr-defined]
+            )
+            self.pid = 12345
+            self.proxy_url = "http://127.0.0.1:9998/v1"
+
+        def __enter__(self) -> _FakeManagedProxy:
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            return False
+
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(runner_mod, "HostLLMProxy", _SpyHostProxy)  # type: ignore[attr-defined]
+    monkeypatch.setattr(runner_mod, "ManagedCartridgeProxy", _FakeManagedProxy)  # type: ignore[attr-defined]
+    monkeypatch.setattr(  # type: ignore[attr-defined]
+        runner_mod,
+        "run_evolution",
+        lambda **kwargs: SimpleNamespace(
+            best_score=0.0,
+            metrics={},
+            best_program=None,
+        ),
+    )
+
+    run_evolve(
+        RunSpec(
+            initial_program=qs / "initial_program.py",
+            evaluator=qs / "evaluator.py",
+            config_path=cfg_path,
+            iterations=1,
+            parallel_evaluations=1,
+            out_dir=tmp_path / "run-direct",
+            generator=GeneratorSpec(
+                mode="vllm",
+                model="stub-model",
+                base_url="http://127.0.0.1:9999/v1",
+                api_key="EMPTY",
+                max_token_budget=10000,
+                preflight_evaluator=False,
+            ),
+        )
+    )
+    assert seen_host_timeouts == [360.0]
+
+    # 3) ManagedCartridgeProxy path (manage_proxy=True) gets backend=360.0, outer HostLLMProxy=365.0.
+    ens_path = tmp_path / "ens.yaml"
+    ens_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": "wsp-ensemble/v1",
+                "name": "timeout-test",
+                "description": "Unit test ensemble for timeout propagation.",
+                "base_model": {
+                    "model_id": "stub/model",
+                    "arch_family": "qwen2",
+                    "model_type": "qwen3",
+                },
+                "roles": {
+                    "coding": {
+                        "adapter_id": "hf://org/repo",
+                        "summary": "Coding specialist.",
+                        "use_for": ["solving tasks"],
+                        "avoid_for": ["breaking interfaces"],
+                        "budget_share": 1.0,
+                        "adaptation": {"mode": "frozen"},
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    seen_host_timeouts.clear()
+    seen_backend_timeouts.clear()
+    run_evolve(
+        RunSpec(
+            initial_program=qs / "initial_program.py",
+            evaluator=qs / "evaluator.py",
+            config_path=cfg_path,
+            iterations=1,
+            parallel_evaluations=1,
+            out_dir=tmp_path / "run-managed",
+            generator=GeneratorSpec(
+                mode="vllm",
+                ensemble_path=ens_path,
+                manage_proxy=True,
+                base_url="http://127.0.0.1:9999/v1",
+                api_key="EMPTY",
+                max_token_budget=10000,
+                preflight_evaluator=False,
+            ),
+        )
+    )
+    assert seen_backend_timeouts == [360.0]
+    assert seen_host_timeouts == [365.0]

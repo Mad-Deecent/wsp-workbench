@@ -454,9 +454,36 @@ class HostLLMProxy:
                 sse_raw_bytes = 0
                 json_content = b""
                 headers_sent = False
+                usage_recorded = False
                 finish_reason = ""
                 error_class = ""
                 error_message = ""
+
+                def _finalize_usage() -> None:
+                    nonlocal usage, usage_recorded
+                    if usage_recorded or method != "POST":
+                        return
+                    usage_recorded = True
+                    usage_estimated = False
+                    if usage is None and 200 <= resp_status < 300:
+                        usage_estimated = True
+                        if sse_raw_bytes > 0:
+                            est_comp = (
+                                max(1, sse_completion_chars // 3)
+                                if sse_completion_chars > 0
+                                else max(1, sse_raw_bytes // 6)
+                            )
+                        else:
+                            est_comp = proxy._estimate_completion_tokens_json(json_content)
+                        usage = {
+                            "prompt_tokens": est_prompt,
+                            "completion_tokens": est_comp,
+                            "total_tokens": est_prompt + est_comp,
+                        }
+                    proxy._release_and_record(
+                        reserved, usage, usage_estimated=usage_estimated
+                    )
+
                 try:
                     with (
                         httpx.Client(timeout=proxy.timeout_s) as client,
@@ -478,6 +505,12 @@ class HostLLMProxy:
                                 chunk_fr = proxy._parse_sse_finish_reason(line)
                                 if chunk_fr:
                                     finish_reason = chunk_fr
+                                stripped_line = line.strip()
+                                if (
+                                    stripped_line.startswith("data:")
+                                    and stripped_line[5:].strip() == "[DONE]"
+                                ):
+                                    _finalize_usage()
                                 self.wfile.write((line + "\n").encode("utf-8"))
                                 self.wfile.flush()
                         else:
@@ -486,6 +519,7 @@ class HostLLMProxy:
                             if 200 <= resp.status_code < 300 and "json" in content_type.lower():
                                 usage = proxy._extract_usage_json(content)
                                 finish_reason = proxy._extract_finish_reason_json(content)
+                            _finalize_usage()
                             self.send_response(resp.status_code)
                             self.send_header("Content-Type", content_type)
                             self.send_header("Content-Length", str(len(content)))
@@ -500,6 +534,7 @@ class HostLLMProxy:
                     error_message = "upstream timeout"
                     if not headers_sent:
                         resp_status = 502
+                        _finalize_usage()
                         self._write_json(
                             502,
                             {"error": {"message": error_message, "type": "proxy_error"}},
@@ -509,31 +544,13 @@ class HostLLMProxy:
                     error_message = f"upstream proxy error ({type(exc).__name__})"
                     if not headers_sent:
                         resp_status = 502
+                        _finalize_usage()
                         self._write_json(
                             502,
                             {"error": {"message": error_message, "type": "proxy_error"}},
                         )
                 finally:
-                    if method == "POST":
-                        usage_estimated = False
-                        if usage is None and 200 <= resp_status < 300:
-                            usage_estimated = True
-                            if sse_raw_bytes > 0:
-                                est_comp = (
-                                    max(1, sse_completion_chars // 3)
-                                    if sse_completion_chars > 0
-                                    else max(1, sse_raw_bytes // 6)
-                                )
-                            else:
-                                est_comp = proxy._estimate_completion_tokens_json(json_content)
-                            usage = {
-                                "prompt_tokens": est_prompt,
-                                "completion_tokens": est_comp,
-                                "total_tokens": est_prompt + est_comp,
-                            }
-                        proxy._release_and_record(
-                            reserved, usage, usage_estimated=usage_estimated
-                        )
+                    _finalize_usage()
                     proxy._emit_span(
                         trace_id=trace_id,
                         span_id=span_id,
