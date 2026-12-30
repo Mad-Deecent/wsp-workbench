@@ -40,10 +40,10 @@ Under a fixed token budget, a model or Cartridge can fail to produce executable 
 - Completion/validity (`valid_candidates`, `truncations`) is tracked independently of optimization quality (`baseline_score`, `best_score`, `best_generated_score`, `improvement_over_baseline`).
 - Completed searches with `0/N` valid candidates can be preserved distinctly (`outcome_status = "completed_zero_valid_candidates"`, keeping `best_score = baseline_score`, `best_generated_score = null`, `improvement_over_baseline = 0.0`) only when trace and log checks confirm there were no infrastructure or HTTP errors.
 
-### Current Limitations (Tracked for Follow-Up)
+### Current Status & Tracked Limitations
 
-- **Resumable run sessions:** While the underlying OpenEvolve controller writes `checkpoints/checkpoint_*` directories during a run, `wsp evolve` does not yet expose a first-class `--resume` flag or persistent run session ledger across restarts.
-- **Unified Swarm entry point:** A dedicated `swarms-and-ensembles.md` guide is intentionally deferred until the top-level **Swarm** (`1..M` **Ensembles**) configuration unifies across execution runners.
+- **Resumable run sessions:** `wsp evolve` persists durable `wsp-run-session/v1` ledgers (`session.json`) and supports `--resume` / `--strict-resume` through the last committed `checkpoints/checkpoint_*` directory (see [`swarms-and-ensembles.md`](swarms-and-ensembles.md)).
+- **Swarm runner convergence:** `wsp evolve` accepts both `--swarm` (`wsp-swarm/v1`) and `--ensemble` (`wsp-ensemble/v1`), documented in [`swarms-and-ensembles.md`](swarms-and-ensembles.md); `wsp swarm {validate,run,recommend}` still wraps 1:1 Legion `spec.yaml` while runner adapters converge behind `SwarmSpec`.
 
 ## Loop 2: Online Weight-Space Adaptation (`LiveRecipeSteward`)
 

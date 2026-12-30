@@ -196,6 +196,7 @@ wsp evolve ./my-task/initial_program.py ./my-task/evaluator.py \
 | [`GLOSSARY.md`](GLOSSARY.md) | Canonical domain terminology (Base Checkpoint, Cartridge, Ensemble, Swarm, Sandbox) |
 | [`docs/security-and-isolation.md`](docs/security-and-isolation.md) | Trust boundaries, proxy separation, and backend-specific evaluator isolation |
 | [`docs/weight-space-programming.md`](docs/weight-space-programming.md) | Zero-training Cartridges, compatibility gating, streaming SVD, Recipes, and Scorecards |
+| [`docs/swarms-and-ensembles.md`](docs/swarms-and-ensembles.md) | Declarative Swarms (`wsp-swarm/v1`), Ensembles (`wsp-ensemble/v1`), routing, and resumable Run Sessions |
 | [`docs/evolution-and-adaptation.md`](docs/evolution-and-adaptation.md) | Candidate program evolution, Live Steward, Canary Gate, and falsification rules |
 | [`recipes/SCHEMA.md`](recipes/SCHEMA.md) | Declarative `wsp-recipe/v1` specification and Scorecard gates |
 | [`docs/adr/`](docs/adr/) | Architecture Decision Records (proxy boundaries, optional extras, ensemble manifests) |
