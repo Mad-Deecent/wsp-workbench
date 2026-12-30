@@ -392,6 +392,7 @@
         title: "Decisions Requiring Your Attention",
         items: openDecisionItems.length > 0 ? openDecisionItems : fallbackDecisionEvents,
         empty: "No open human decisions.",
+        noCap: true,
       },
     ];
 
@@ -406,7 +407,8 @@
         card.appendChild(el("p", "empty-note", bucket.empty));
       } else {
         const ul = el("ul", "change-list");
-        bucket.items.slice(0, 6).forEach(function (ev) {
+        const visible = bucket.noCap ? bucket.items : bucket.items.slice(0, 6);
+        visible.forEach(function (ev) {
           const li = el("li");
           const titleRow = el("div", "change-title-row");
           titleRow.appendChild(el("strong", null, ev.summary));

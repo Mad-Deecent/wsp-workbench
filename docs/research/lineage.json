@@ -66,11 +66,12 @@
         "Thinking-disabled primary best_score difference (+0.0571 vs base, p_2s=0.2500; +0.0823 vs randctrl, p_2s=0.1875) was underpowered and not statistically significant at alpha=0.05."
       ],
       "unresolved_questions": [
-        "Neither cohort tested thinking-enabled evolutionary search under an unchoked native-context token ceiling.",
-        "Should circle packing remain parked in favor of higher-signal domains (Test A, Test C1/C2, Test D, Test E)?"
+        "Does thinking-enabled evolutionary search beat base and random control under an unchoked native-context (>=32K) ceiling?"
       ],
-      "open_tests": [],
-      "updated_at": "2026-12-30T17:48:02Z"
+      "open_tests": [
+        "Q3 unchoked thinking-ON"
+      ],
+      "updated_at": "2026-12-30T19:53:41Z"
     },
     {
       "id": "Q4",

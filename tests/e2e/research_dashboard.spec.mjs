@@ -300,62 +300,50 @@ test.describe("Research Observability Dashboard Browser UAT", () => {
     expect(consoleErrors).toEqual([]);
   });
 
-  test("open human decisions render concrete options and stay visible after mark caught up", async ({
+  test("all 7 open human decisions render concrete options and stay visible after clicking mark caught up", async ({
     page,
   }) => {
     const decSnap = structuredClone(baseSnapshot);
-    decSnap.human_decisions = [
-      {
-        id: "dec-uat-open",
-        title: "Choose Follow-Up Track",
-        question_id: "Q5",
-        status: "open",
-        severity: "warning",
-        summary: "Select the next experiment to prioritize.",
-        options: ["Option A: Run qualification gate", "Option B: Run dual-adapter team"],
-        recommended_action: "Option A first.",
-        created_at: "2026-12-30T19:00:00Z",
-      },
-    ];
-    decSnap.exceptions = [
-      {
-        id: "exc-human-dec-uat-open",
-        type: "human_decision_required",
-        severity: "warning",
-        title: "Choose Follow-Up Track",
-        reason: "Select the next experiment to prioritize.",
-        options: ["Option A: Run qualification gate", "Option B: Run dual-adapter team"],
-        recommended_action: "Option A first.",
-        question_id: "Q5",
-        node_id: null,
-        ref_id: "dec-uat-open",
-      },
-    ];
+    decSnap.human_decisions = Array.from({ length: 7 }, (_, i) => ({
+      id: `dec-uat-${i + 1}`,
+      title: `Choose Follow-Up Track ${i + 1}`,
+      question_id: "Q5",
+      status: "open",
+      severity: "warning",
+      summary: `Select option for item ${i + 1}.`,
+      options: [`Option A${i + 1}: Run qualification gate`, `Option B${i + 1}: Run dual-adapter team`],
+      recommended_action: `Option A${i + 1} first.`,
+      created_at: "2026-12-30T19:00:00Z",
+    }));
+    decSnap.exceptions = decSnap.human_decisions.map((d) => ({
+      id: `exc-human-${d.id}`,
+      type: "human_decision_required",
+      severity: d.severity,
+      title: d.title,
+      reason: d.summary,
+      options: d.options,
+      recommended_action: d.recommended_action,
+      question_id: d.question_id,
+      node_id: null,
+      ref_id: d.id,
+    }));
     activeSnapshot = decSnap;
     const { pageErrors, consoleErrors } = await attachErrorTrackers(page);
-    await page.addInitScript(() => {
-      localStorage.setItem(
-        "wsp_dashboard_visit_v1",
-        JSON.stringify({
-          last_visit_at: "2026-12-30T19:15:00Z",
-          last_seen_snapshot_sha: "prev",
-          last_seen_node_ids: [],
-          last_seen_run_ids: [],
-        })
-      );
-    });
 
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    const excCard = page.locator('.exception-card[data-exception-type="human_decision_required"]');
-    await expect(excCard).toContainText("Needs Your Decision");
-    await expect(excCard).toContainText("Option A: Run qualification gate");
-    await expect(excCard).toContainText("Option B: Run dual-adapter team");
-    await expect(excCard).toContainText("Recommended: Option A first.");
+    const excCards = page.locator('.exception-card[data-exception-type="human_decision_required"]');
+    await expect(excCards).toHaveCount(7);
+    await expect(excCards.first()).toContainText("Needs Your Decision");
+    await expect(excCards.nth(6)).toContainText("Option A7: Run qualification gate");
 
+    // Actually click "Mark caught up" and reload -> all 7 unresolved decisions stay visible as "Still open".
+    await page.locator("#mark-caught-up-btn").click();
+    await page.reload({ waitUntil: "networkidle" });
     const changesSection = page.locator("#changes-grid");
     await expect(changesSection).toContainText("Still open");
-    await expect(changesSection).toContainText("Option A: Run qualification gate");
-    await expect(changesSection).toContainText("Option B: Run dual-adapter team");
+    await expect(changesSection).toContainText("Choose Follow-Up Track 7");
+    await expect(changesSection).toContainText("Option A7: Run qualification gate");
+    await expect(changesSection).toContainText("Option B7: Run dual-adapter team");
 
     const cspViolations = await page.evaluate(() => window.__cspViolations);
     expect(cspViolations).toEqual([]);
