@@ -1,30 +1,60 @@
 # wsp-workbench
 
-This context covers zero-training behavioral **Cartridges**, multi-LoRA serving, canary-gated online adaptation, sandboxed **Swarm** and evolutionary orchestration, and reproducible experimental **Campaigns**.
+This context covers zero-training behavioral **Cartridges**, multi-agent **Ensembles**, multi-LoRA serving, canary-gated online adaptation, and sandboxed **Swarm** orchestration.
 
 ## Language
 
 ### Weight-Space Artifacts & Compilation
 
+**Base Checkpoint**:
+The pinned pretrained foundation model (`model_id` and revision) shared by a **Cartridge** or every agent in an **Ensemble**.
+_Avoid_: Parent model, backbone, base weights
+
+**Architecture Family**:
+The decoder weight-layout contract telling the compiler how layers and projections are structured and packed (for example, `qwen2`, `llama`, `gemma2`, `phi3`).
+_Avoid_: Model type, model family (when ambiguous)
+
+**Model Type**:
+The upstream checkpoint configuration's exact `model_type` identifier (for example, `qwen3`, `qwen2_moe`, `mistral`) mapped to an **Architecture Family**.
+_Avoid_: Architecture family (conflated)
+
 **Cartridge**:
-A compact, hot-swappable low-rank weight patch bound to a single frozen base checkpoint for a specific behavioral role.
+A compact, hot-swappable low-rank weight adapter compiled from a **Recipe** and **Donor Bases** on a frozen **Base Checkpoint**, provisioned by the **Cartridge Proxy** to enhance an agent's capability.
 _Avoid_: Adapter (too generic), plugin, fine-tune, merged model
 
 **Donor Basis**:
-A reusable spectral decomposition of the weight delta between a post-trained donor checkpoint and its base checkpoint.
+A reusable spectral decomposition of the weight delta between a post-trained donor checkpoint and its **Base Checkpoint**.
 _Avoid_: Checkpoint diff, SVD cache, base weights
 
 **Recipe**:
-A declarative specification listing the base checkpoint, **Donor Bases**, per-layer or per-module weights, rank, and export format needed to reproduce a **Cartridge** deterministically.
-_Avoid_: Config, preset, blend script
+A declarative specification describing how to compile a single **Cartridge** from a **Base Checkpoint** and **Donor Bases** (layer/module weights, rank, and export format).
+_Avoid_: Config, preset, blend script, Ensemble recipe, Swarm recipe
 
 **Scorecard**:
-The recorded benchmark evaluation accompanying a **Recipe**, measuring task accuracy, efficiency, and regression guardrails against both the untouched base checkpoint and a spectrum-matched random control.
+The published benchmark results accompanying a shared **Recipe** or **Ensemble**, measuring task accuracy, efficiency, and guardrail checks against the untouched **Base Checkpoint** and a matched control. Users consuming published artifacts do not need to author a **Scorecard**.
 _Avoid_: Eval log, leaderboard entry, report card
 
+### Roles, Ensembles & Swarms
+
+**Role**:
+A named behavioral slot inside an **Ensemble** defining what an agent should do (`use_for`), what it should avoid (`avoid_for`), its **Cartridge**, delegation targets, budget share, and whether its **Cartridge** is frozen or mutable.
+_Avoid_: Worker type, prompt slot, model alias
+
 **Ensemble**:
-A coordinated set of complementary **Cartridges** paired with one frozen base checkpoint and assigned to distinct agent roles rather than collapsed into a single blended **Cartridge**.
-_Avoid_: Merge, soup, multi-adapter bag
+A collection (squad) of agents bundled together for their complementary behaviors — each assigned a **Role** and enhanced by a **Cartridge** provisioned by the **Cartridge Proxy** on one shared frozen **Base Checkpoint**.
+_Avoid_: Merge, soup, multi-adapter bag, cartridge bundle
+
+**Swarm**:
+One or more **Ensembles** collaborating on a **Task** through a shared **Message Board**.
+_Avoid_: Parallel worker loop (no peer collaboration), thread pool, single-agent batch
+
+**Task**:
+The domain problem supplied by the user: a goal, optional starting artifact and **Evaluator**, and target **Sandbox** environment.
+_Avoid_: Benchmark (reserved for developer validation in `experiments/`), campaign
+
+**Sandbox**:
+An isolated execution environment where agents and **Evaluators** run user-supplied toolchains and untrusted candidate artifacts.
+_Avoid_: Container (implementation choice), worker node
 
 ### Serving & Adaptation
 
@@ -48,11 +78,7 @@ _Avoid_: Online fine-tuning, gradient step, prompt mutation
 A gradient-based or trajectory-derived update producing a new **Cartridge** from collected run traces, reserved for regimes where **Level A Mutation** cannot express the required behavior.
 _Avoid_: Zero-training merge, online swap
 
-### Sandboxed Evolution & Swarms
-
-**Swarm**:
-A role-specialized group of agents collaborating on a task through a shared **Message Board** under an explicit role specification.
-_Avoid_: Parallel worker loop (no peer collaboration), thread pool, batch run
+### Sandboxed Evolution & Execution
 
 **Parallel Worker Loop**:
 Multiple independent single-agent workers sampling and submitting **Candidate Programs** against a shared archive without peer-to-peer **Message Board** coordination.
@@ -78,24 +104,6 @@ _Avoid_: Grader helper, judge LLM, test runner
 A pre-request generation limit derived from estimated remaining allowance and reconciled against reported usage after each response completes.
 _Avoid_: Hard cap, rate limit, timeout
 
-### Experimental Campaigns
+### Developer Benchmarks & Evals
 
-**Campaign**:
-A versioned, preregistered experiment executing one or more paired arms under a fixed budget, explicit stopping rule, and immutable **Campaign Manifest**.
-_Avoid_: Run, benchmark script, POC, scratch test
-
-**Campaign Manifest**:
-The tamper-evident provenance record written before a **Campaign** begins, binding the commit revision, clean-tree flag, canonical configuration hash, model revision, runtime image digest, and seed.
-_Avoid_: Run metadata, lockfile, summary JSON
-
-**Placebo Arm**:
-A control arm running the exact same proposer, mutation bounds, **Canary Gate**, and compute budget as the treatment arm, fed state-decoupled historical telemetry instead of live run telemetry.
-_Avoid_: Null baseline, dummy arm, static arm
-
-**Trigger Parity**:
-The invariant guaranteeing that compared adaptive arms receive identical mutation-opportunity schedules, mutation bounds, and overhead accounting.
-_Avoid_: Fair schedule, equal iterations
-
-**Grader Parity**:
-Verified exact score agreement between a remote isolated **Evaluator** and the local reference evaluator on an identical set of **Candidate Programs**.
-_Avoid_: Smoke parity, spot check
+Controlled A/B comparisons, placebo controls, preregistration manifests, and parity terminology belong exclusively to the separate evaluation context in [`experiments/GLOSSARY.md`](experiments/GLOSSARY.md).

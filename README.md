@@ -4,18 +4,19 @@ A single Python package (`wsp_workbench`, Python `>=3.12`) and CLI (`wsp`) for *
 
 ## In Plain English
 
-- **Weight-Space Cartridges (`wsp weights`):** Compile compact, hot-swappable LoRA patches from open donor checkpoints onto a frozen base model using declarative YAML recipes and verified scorecards.
-- **Serving & Adaptation (`wsp serve`, `LiveRecipeSteward`):** Serve role-routed cartridges with zero-drop hot swaps in front of vLLM, detect drift from live telemetry, and gate recipe mutations through isolated canaries.
-- **Sandboxed Evolution & Swarms (`wsp evolve`, `wsp swarm`, `wsp scaffold`):** Run isolated, verifier-guided evolutionary search loops and role-specialized agent swarms with host-side secret injection, budget caps, and zero PyTorch dependency.
-- **Reproducible Experiments (`experiments/`):** Versioned campaign drivers and fail-closed manifest hashing (`git_sha`, dirty flag, config hash, model revision, image digest, seed).
+- **Weight-Space Cartridges (`wsp weights`):** Compile compact, hot-swappable low-rank adapters (**Cartridges**) from open donor checkpoints onto a frozen **Base Checkpoint** using declarative YAML **Recipes** and published **Scorecards**.
+- **Ensembles & Serving (`wsp serve`, `LiveRecipeSteward`):** Compose complementary specialist agents into role-bounded **Ensembles** served through a separate **Cartridge Proxy** process with zero-drop hot swaps, drift detection, and canary-gated adaptation.
+- **Sandboxed Swarms & Evolution (`wsp evolve`, `wsp swarm`, `wsp scaffold`):** Dispatch **Swarms** (one or more **Ensembles**) or single-agent loops into isolated **Sandboxes** with host-side secret injection, budget caps, and zero PyTorch dependency.
+- **Developer Benchmarks & Evals (`experiments/`):** Versioned benchmark harnesses and fail-closed manifest hashing (`git_sha`, dirty flag, config hash, model revision, image digest, seed) kept separate from the everyday user CLI.
 
-See [`GLOSSARY.md`](GLOSSARY.md) for domain terminology and [`docs/adr/`](docs/adr/) for architecture decision records (including optional-extra boundaries in [ADR-0004](docs/adr/0004-unified-single-package-optional-extras.md) and separate proxy trust boundaries in [ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md)).
+See [`CHARTER.md`](CHARTER.md) for product mission and boundaries, [`GLOSSARY.md`](GLOSSARY.md) for domain terminology, and [`docs/adr/`](docs/adr/) for architecture decision records (including optional-extra boundaries in [ADR-0004](docs/adr/0004-unified-single-package-optional-extras.md), separate proxy trust boundaries in [ADR-0002](docs/adr/0002-separate-proxy-trust-boundaries.md), and ensemble manifests / managed proxy lifecycles in [ADR-0005](docs/adr/0005-ensemble-manifest-and-managed-proxy-lifecycle.md)).
 
 ## Repository Layout
 
 ```text
 wsp-workbench/
 ├── pyproject.toml                  # Single Hatchling wheel package with optional extras
+├── CHARTER.md                      # Product charter, boundaries, and recurring check
 ├── GLOSSARY.md                     # Single bounded-context domain glossary
 ├── README.md                       # This overview
 ├── Dockerfile.sandbox              # Sandboxed coding-agent container image
@@ -101,6 +102,10 @@ pytest tests/weights/ tests/serving/
 pytest -m "not live" tests/evolution/ tests/runtime/
 pytest tests/integration/ experiments/test_*.py
 ```
+
+## Development & Review Check
+
+> Read [`CHARTER.md`](CHARTER.md) at the start of development or review and after handoff or context loss. Identify the user outcome, applicable requirements (`FR-*` / `NFR-*`), and acceptance evidence. Revisit them at each consequential design decision, scope change, and milestone. Before closing, compare the delivered behavior with the charter and state what remains unverified. Resolve material conflicts with the owner; do not silently revise intent to fit code or tests.
 
 ## Field Notes & Recorded Results
 
