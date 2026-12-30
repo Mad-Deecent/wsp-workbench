@@ -636,7 +636,8 @@ _ZERO_CAND_RE = re.compile(
 _LAST_ERR_RE = re.compile(r"Last error:\s*(.+)$", re.IGNORECASE | re.DOTALL)
 _INFRA_ERROR_RE = re.compile(
     r"\b(?:timeout|timed out|502|503|504|401|403|429|ConnectError|ReadTimeout|"
-    r"Connection refused|Server error|Bad Gateway|Service Unavailable|Gateway Timeout)\b",
+    r"Connection refused|Server error|Bad Gateway|Service Unavailable|Gateway Timeout|"
+    r"worker.*(?:crash|fail|kill|timeout))\b",
     re.IGNORECASE,
 )
 
@@ -650,8 +651,25 @@ def _extract_zero_candidate_info(exc: BaseException) -> tuple[int, str]:
     return completed, last_error
 
 
+def _log_has_infra_failure(log_text: str) -> str | None:
+    """Scan every iteration/error line in an OpenEvolve log for infrastructure failures."""
+    for line in log_text.splitlines():
+        if ("WARNING - Iteration " in line and "error" in line.lower()) or " - ERROR - " in line:
+            if _INFRA_ERROR_RE.search(line):
+                return line.strip()
+        elif "timed out" in line.lower() or "worker timeout" in line.lower():
+            return line.strip()
+    return None
+
+
 def _summarize_proxy_trace(events_path: str, run_id: str) -> dict[str, int]:
-    counts = {"requests": 0, "ok_requests": 0, "http_errors": 0, "truncations": 0}
+    counts = {
+        "requests": 0,
+        "ok_requests": 0,
+        "http_errors": 0,
+        "truncations": 0,
+        "bad_lines": 0,
+    }
     if not events_path:
         return counts
     p = Path(events_path)
@@ -663,6 +681,10 @@ def _summarize_proxy_trace(events_path: str, run_id: str) -> dict[str, int]:
         try:
             rec = json.loads(line)
         except json.JSONDecodeError:
+            counts["bad_lines"] += 1
+            continue
+        if not isinstance(rec, dict):
+            counts["bad_lines"] += 1
             continue
         if rec.get("name") != "wsp.auth_proxy.request":
             continue
@@ -1169,12 +1191,26 @@ def run_evolve(spec: RunSpec) -> dict[str, Any]:
     if zero_cand_exc is not None:
         completed_iters, last_error = _extract_zero_candidate_info(zero_cand_exc)
         has_trace_file = bool(resolved_events and Path(resolved_events).is_file())
+        log_files = (
+            sorted((out_path / "logs").glob("openevolve_*.log"))
+            if (out_path / "logs").is_dir()
+            else []
+        )
+        prior_infra_hit: str | None = None
+        if len(log_files) == 1:
+            prior_infra_hit = _log_has_infra_failure(log_files[0].read_text(encoding="utf-8"))
+        elif len(log_files) > 1:
+            # Ambiguous multi-invocation log directory: cannot prove zero prior infra errors.
+            prior_infra_hit = f"ambiguous log files ({len(log_files)})"
         is_infra = (
             completed_iters <= 0
             or baseline_preflight is None
+            or not has_trace_file
+            or trace_stats["bad_lines"] > 0
             or trace_stats["http_errors"] > 0
-            or (has_trace_file and trace_stats["ok_requests"] < completed_iters)
+            or trace_stats["ok_requests"] < completed_iters
             or bool(_INFRA_ERROR_RE.search(last_error))
+            or prior_infra_hit is not None
         )
         if is_infra:
             raise zero_cand_exc

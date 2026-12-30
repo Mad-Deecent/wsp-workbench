@@ -674,10 +674,27 @@ _EQUIVALENCE_CONFIG_KEYS = (
     "eval_sandbox",
     "eval_image",
     "max_token_budget",
+    "msgboard",
     "synthesizer_role",
     "swarm_agents",
     "role_counts",
     "adaptation_arm",
+)
+_EQUIVALENCE_REQUIRED_NONEMPTY_CONFIG_KEYS = (
+    "config_file_sha256",
+    "evaluator_sha256",
+    "initial_program_sha256",
+    "mode",
+    "sandbox",
+    "eval_sandbox",
+    "eval_image",
+    "adaptation_arm",
+)
+_EQUIVALENCE_REQUIRED_NONNONE_CONFIG_KEYS = (
+    "iterations",
+    "enable_thinking",
+    "msgboard",
+    "swarm_agents",
 )
 _EQUIVALENCE_MANIFEST_KEYS = ("model_revision", "image_digest")
 
@@ -688,10 +705,11 @@ def verify_control_equivalence(
     ensemble_specs: list[Any] | None = None,
     require_same_seed: bool = True,
 ) -> dict[str, Any]:
-    """Enforce matched control parameters across paired experimental arms.
+    """Enforce matched, present control parameters across paired experimental arms.
 
     Accepts either `eval_result` dicts (containing `"manifest"`) or raw `manifest` dicts.
-    Raises `ValueError` on any mismatch so asymmetric comparisons fail closed.
+    Raises `ValueError` on any missing required field or mismatch so asymmetric comparisons
+    fail closed.
     """
     if len(records_or_manifests) < 2:
         raise ValueError("verify_control_equivalence requires at least two arm records.")
@@ -699,6 +717,31 @@ def verify_control_equivalence(
         r["manifest"] if isinstance(r.get("manifest"), dict) else r
         for r in records_or_manifests
     ]
+    missing: list[str] = []
+    for idx, m in enumerate(manifests):
+        cfg = m.get("config")
+        if not isinstance(cfg, dict):
+            missing.append(f"arm[{idx}].config")
+            continue
+        for key in _EQUIVALENCE_CONFIG_KEYS:
+            if key not in cfg:
+                missing.append(f"arm[{idx}].config.{key}")
+        for key in _EQUIVALENCE_REQUIRED_NONEMPTY_CONFIG_KEYS:
+            val = cfg.get(key)
+            if not isinstance(val, str) or not val.strip():
+                missing.append(f"arm[{idx}].config.{key}(non-empty)")
+        for key in _EQUIVALENCE_REQUIRED_NONNONE_CONFIG_KEYS:
+            if cfg.get(key) is None:
+                missing.append(f"arm[{idx}].config.{key}(non-None)")
+        for key in _EQUIVALENCE_MANIFEST_KEYS:
+            val = m.get(key)
+            if not isinstance(val, str) or not val.strip():
+                missing.append(f"arm[{idx}].{key}(non-empty)")
+        if require_same_seed and m.get("seed") is None:
+            missing.append(f"arm[{idx}].seed")
+    if missing:
+        raise ValueError(f"Control equivalence check missing required fields: {missing}")
+
     mismatches: dict[str, list[Any]] = {}
     for key in _EQUIVALENCE_CONFIG_KEYS:
         vals = [(m.get("config") or {}).get(key) for m in manifests]
@@ -712,9 +755,17 @@ def verify_control_equivalence(
         vals = [m.get("seed") for m in manifests]
         if len({json.dumps(v, sort_keys=True) for v in vals}) > 1:
             mismatches["seed"] = vals
-    if ensemble_specs is not None:
-        if len(ensemble_specs) < 2:
-            raise ValueError("ensemble_specs must contain at least two specs when provided.")
+    if ensemble_specs is None:
+        if any((m.get("config") or {}).get("arm_kind") == "ensemble" for m in manifests):
+            raise ValueError(
+                "Control equivalence check requires ensemble_specs when comparing ensemble arms "
+                "so role prompts and base model specs are verified."
+            )
+    else:
+        if len(ensemble_specs) != len(manifests):
+            raise ValueError(
+                f"ensemble_specs length ({len(ensemble_specs)}) must match arm count ({len(manifests)})."
+            )
         prompts = [e.compile_role_prompts() for e in ensemble_specs]
         if len({json.dumps(p, sort_keys=True) for p in prompts}) > 1:
             mismatches["ensemble.role_prompts"] = [
@@ -751,6 +802,7 @@ def recover_zero_candidate_eval_result(
     """
     from wsp_workbench.evolution.runner import (
         _INFRA_ERROR_RE,
+        _log_has_infra_failure,
         _summarize_proxy_trace,
         extract_usage_totals,
     )
@@ -778,9 +830,12 @@ def recover_zero_candidate_eval_result(
         raise RuntimeError(f"Parity check missing or failed in {out_p}")
 
     trace_files = sorted((out_p / "traces").glob("*/events.jsonl"))
-    if not trace_files:
-        raise FileNotFoundError(f"No isolated traces/*/events.jsonl found in {out_p}")
-    events_path = trace_files[-1]
+    if len(trace_files) != 1:
+        raise RuntimeError(
+            f"Expected exactly 1 isolated traces/*/events.jsonl in {out_p}, "
+            f"found {len(trace_files)} (refusing ambiguous recovery)."
+        )
+    events_path = trace_files[0]
     cartridge_events_path = events_path.with_name("cartridge_proxy_events.jsonl")
 
     run_id = ""
@@ -799,6 +854,10 @@ def recover_zero_candidate_eval_result(
         raise RuntimeError(f"Missing preflight baseline score span in {events_path}")
 
     trace_stats = _summarize_proxy_trace(str(events_path), run_id)
+    if trace_stats["bad_lines"] > 0:
+        raise RuntimeError(
+            f"Refusing to recover run with malformed trace lines in {events_path}: {trace_stats}"
+        )
     if trace_stats["http_errors"] > 0:
         raise RuntimeError(
             f"Refusing to recover run with infrastructure/HTTP errors in {events_path}: {trace_stats}"
@@ -809,15 +868,23 @@ def recover_zero_candidate_eval_result(
         )
 
     logs = sorted((out_p / "run" / "logs").glob("openevolve_*.log"))
-    if not logs:
-        raise FileNotFoundError(f"Missing openevolve_*.log in {out_p / 'run' / 'logs'}")
-    log_text = logs[-1].read_text(encoding="utf-8")
+    if len(logs) != 1:
+        raise RuntimeError(
+            f"Expected exactly 1 openevolve_*.log in {out_p / 'run' / 'logs'}, "
+            f"found {len(logs)} (refusing ambiguous recovery)."
+        )
+    log_text = logs[0].read_text(encoding="utf-8")
+    prior_infra = _log_has_infra_failure(log_text)
+    if prior_infra is not None:
+        raise RuntimeError(
+            f"Refusing to recover run with earlier infrastructure failure in {logs[0]}: {prior_infra}"
+        )
     m = re.search(
         r"None of the\s+(\d+)\s+iterations produced a candidate program\.\s*Last error:\s*(.+)",
         log_text,
     )
     if not m:
-        raise RuntimeError(f"Log {logs[-1]} does not confirm completed zero-candidate search.")
+        raise RuntimeError(f"Log {logs[0]} does not confirm completed zero-candidate search.")
     log_iters = int(m.group(1))
     last_error = m.group(2).strip()
     if log_iters != iterations:
