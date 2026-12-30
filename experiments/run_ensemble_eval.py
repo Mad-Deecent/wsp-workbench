@@ -121,6 +121,7 @@ def verify_trace_model_ids(
     expected_routes: set[str] | None = None,
     expected_exact_cartridges: dict[str, str] | None = None,
     expected_cartridge_prefixes: dict[str, str] | None = None,
+    mutable_routes: set[str] | None = None,
     manage_proxy: bool = False,
     proxy_requests: int = 0,
     run_id: str = "",
@@ -210,7 +211,7 @@ def verify_trace_model_ids(
                         f"Ensemble route {route!r} served missing/base cartridge {cart!r}."
                     )
                     continue
-                if route in exact_map:
+                if route in exact_map and route not in set(mutable_routes or ()):
                     if cart != exact_map[route]:
                         failures.append(
                             f"Ensemble route {route!r} served cartridge {cart!r} "
@@ -224,15 +225,16 @@ def verify_trace_model_ids(
                             f"(expected exact {prefix_map[route]}<8-hex>)."
                         )
             # Reject identical cartridge served across two distinct routes (swapped/collapsed adapter)
-            # AND reject multiple distinct cartridges served under one static route.
+            # AND reject multiple distinct cartridges served under any frozen/static route.
+            mut_set = set(mutable_routes or ())
             carts_by_route: dict[str, set[str]] = {}
             for route, cart in cp_pairs:
                 if route in allowed and cart and cart != "base":
                     carts_by_route.setdefault(route, set()).add(cart)
             for route in sorted(carts_by_route):
-                if len(carts_by_route[route]) > 1:
+                if route not in mut_set and len(carts_by_route[route]) > 1:
                     failures.append(
-                        f"Static Ensemble route {route!r} served multiple distinct cartridges: "
+                        f"Frozen/static Ensemble route {route!r} served multiple distinct cartridges: "
                         f"{sorted(carts_by_route[route])}."
                     )
             seen_cart_owner: dict[str, str] = {}
@@ -365,6 +367,8 @@ def run_ensemble_eval(
     role_counts: dict[str, int] | None = None,
     synthesizer_role: str = "",
     enable_thinking: bool | None = None,
+    adaptation_arm: str = "static",
+    adaptation_schedule_ticks: list[int] | None = None,
     manage_proxy: bool = False,
     proxy_cache_dir: Path | str | None = None,
     proxy_remote_hf_passthrough: bool = False,
@@ -411,6 +415,16 @@ def run_ensemble_eval(
     gen_role_models: dict[str, str] | None = None
     expected_routes: set[str] | None = None
 
+    if adaptation_arm not in ("static", "guided", "placebo"):
+        raise ValueError(
+            f"Unsupported adaptation_arm {adaptation_arm!r}; choose 'static', 'guided', or 'placebo'."
+        )
+    if adaptation_arm != "static":
+        if not has_ensemble:
+            raise ValueError(f"adaptation_arm={adaptation_arm!r} requires ensemble_path.")
+        if not manage_proxy:
+            raise ValueError(f"adaptation_arm={adaptation_arm!r} requires manage_proxy=True.")
+
     if has_ensemble:
         if prompt_template_ensemble is not None:
             raise ValueError(
@@ -419,6 +433,10 @@ def run_ensemble_eval(
         arm_kind = "ensemble"
         gen_ensemble_path = Path(ensemble_path)  # type: ignore[arg-type]
         ens = load_ensemble(gen_ensemble_path)
+        if adaptation_arm != "static" and not ens.mutable_roles():
+            raise ValueError(
+                f"adaptation_arm={adaptation_arm!r} requires at least one mutable role in ensemble {ens.name!r}."
+            )
         expected_routes = set(ens.role_route_map().values())
         eff_swarm_agents = (
             int(swarm_agents)
@@ -503,6 +521,10 @@ def run_ensemble_eval(
         "role_counts": role_counts,
         "synthesizer_role": synthesizer_role,
         "enable_thinking": enable_thinking,
+        "adaptation_arm": adaptation_arm,
+        "adaptation_schedule_ticks": list(adaptation_schedule_ticks)
+        if adaptation_schedule_ticks is not None
+        else None,
         "manage_proxy": bool(manage_proxy),
         "proxy_remote_hf_passthrough": bool(proxy_remote_hf_passthrough),
         "msgboard": bool(msgboard),
@@ -590,6 +612,11 @@ def run_ensemble_eval(
             telemetry=TelemetrySpec(run_id=effective_run_id, events_jsonl=events_path),
         )
     )
+    mutable_route_set = (
+        {f"role/{r}" for r in ens.mutable_roles()}
+        if (ens is not None and adaptation_arm != "static")
+        else set()
+    )
     proxy_stats = run_summary.get("proxy_stats") or {}
     trace_assertion = verify_trace_model_ids(
         arm_kind=arm_kind,
@@ -599,6 +626,7 @@ def run_ensemble_eval(
         expected_routes=expected_routes,
         expected_exact_cartridges=exact_carts,
         expected_cartridge_prefixes=prefix_carts,
+        mutable_routes=mutable_route_set,
         manage_proxy=manage_proxy,
         proxy_requests=int(proxy_stats.get("requests", 0) or 0),
         run_id=effective_run_id,
@@ -665,6 +693,12 @@ def build_cli() -> argparse.ArgumentParser:
         action="store_false",
         help="Explicitly disable thinking mode (forwarded to GeneratorSpec.enable_thinking).",
     )
+    p.add_argument(
+        "--adaptation-arm",
+        choices=("static", "guided", "placebo"),
+        default="static",
+        help="Adaptation control arm: static (default), guided, or placebo.",
+    )
     p.add_argument("--manage-proxy", action="store_true")
     p.add_argument("--proxy-remote-hf-passthrough", action="store_true")
     p.add_argument("--max-token-budget", type=int, default=None)
@@ -702,6 +736,7 @@ def main(argv: list[str] | None = None) -> int:
         role_counts=_parse_role_counts(args.role_count),
         synthesizer_role=args.synthesizer_role,
         enable_thinking=args.enable_thinking,
+        adaptation_arm=args.adaptation_arm,
         manage_proxy=args.manage_proxy,
         proxy_remote_hf_passthrough=args.proxy_remote_hf_passthrough,
         max_token_budget=args.max_token_budget,

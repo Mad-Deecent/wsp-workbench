@@ -813,3 +813,131 @@ def test_verify_trace_model_ids_fails_closed(
     assert cli.parse_args(base_args).enable_thinking is None
     assert cli.parse_args([*base_args, "--enable-thinking"]).enable_thinking is True
     assert cli.parse_args([*base_args, "--no-thinking"]).enable_thinking is False
+
+
+def test_adaptation_arm_prereg_and_mutable_vs_frozen_trace_checks(tmp_path: Path) -> None:
+    import json
+
+    from wsp_workbench.serving.ensemble import (
+        CanaryGateSpec,
+        EnsembleRoleSpec,
+        EnsembleSpec,
+        LevelABoundsSpec,
+        RoleAdaptationSpec,
+        save_ensemble,
+    )
+    from wsp_workbench.weights.schema import BaseModelSpec
+
+    ens = EnsembleSpec(
+        name="adapt-squad",
+        base_model=BaseModelSpec(model_id="org/base-8b", arch="qwen3", num_layers=2),
+        roles={
+            "orch": EnsembleRoleSpec(
+                adapter_id="hf://org/orch",
+                summary="o",
+                use_for=["plan"],
+                avoid_for=["code"],
+                budget_share=0.5,
+                adaptation=RoleAdaptationSpec(mode="frozen"),
+            ),
+            "coding": EnsembleRoleSpec(
+                adapter_id="hf://org/coding",
+                summary="c",
+                use_for=["code"],
+                avoid_for=["plan"],
+                budget_share=0.5,
+                adaptation=RoleAdaptationSpec(
+                    mode="mutable",
+                    level_a=LevelABoundsSpec(enabled=True),
+                    canary=CanaryGateSpec(suite_ref="s1"),
+                ),
+            ),
+        },
+    )
+    exact, prefixes = ree.expected_cartridge_names(ens, remote_hf_passthrough=True)
+    ev_path = tmp_path / "events.jsonl"
+    cp_path = tmp_path / "cartridge_proxy_events.jsonl"
+    ev_path.write_text(
+        (json.dumps({"name": "wsp.auth_proxy.request", "model": "role/coding", "wsp.run_id": "ra"}) + "\n") * 2,
+        encoding="utf-8",
+    )
+    # Mutable role swapping between two valid cartridges PASSES when mutable_routes={"role/coding"}
+    cp_path.write_text(
+        json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": "role-coding-11111111"})
+        + "\n"
+        + json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/coding", "wsp.cartridge": "role-coding-22222222"})
+        + "\n",
+        encoding="utf-8",
+    )
+    ok_mut = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev_path,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/orch", "role/coding"},
+        expected_exact_cartridges=exact,
+        expected_cartridge_prefixes=prefixes,
+        mutable_routes={"role/coding"},
+        manage_proxy=True,
+        proxy_requests=2,
+        run_id="ra",
+    )
+    assert ok_mut["passed"] is True
+
+    # Frozen role swapping MUST still fail closed even when another role is mutable!
+    ev_f = tmp_path / "events_f.jsonl"
+    ev_f.write_text(
+        (json.dumps({"name": "wsp.auth_proxy.request", "model": "role/orch", "wsp.run_id": "rb"}) + "\n") * 2,
+        encoding="utf-8",
+    )
+    cp_path.write_text(
+        json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/orch", "wsp.cartridge": exact["role/orch"]})
+        + "\n"
+        + json.dumps({"name": "wsp.chat.completions", "gen_ai.request.model": "role/orch", "wsp.cartridge": "role-orch-99999999"})
+        + "\n",
+        encoding="utf-8",
+    )
+    bad_frozen = ree.verify_trace_model_ids(
+        arm_kind="ensemble",
+        events_path=ev_f,
+        cartridge_events_path=cp_path,
+        expected_routes={"role/orch", "role/coding"},
+        expected_exact_cartridges=exact,
+        expected_cartridge_prefixes=prefixes,
+        mutable_routes={"role/coding"},
+        manage_proxy=True,
+        proxy_requests=2,
+        run_id="rb",
+    )
+    assert bad_frozen["passed"] is False
+    assert any("multiple distinct cartridges" in f for f in bad_frozen["failures"])
+
+    # Invalid adaptation_arm combinations fail closed
+    ens_path = tmp_path / "ens_adapt.yaml"
+    save_ensemble(ens, ens_path)
+    prog = tmp_path / "p.py"
+    prog.write_text("x = 1\n", encoding="utf-8")
+    ev = tmp_path / "ev.py"
+    ev.write_text("def evaluate(p): return {'combined_score': 1.0}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="requires ensemble_path"):
+        ree.run_ensemble_eval(
+            base_model="org/base-8b",
+            adaptation_arm="guided",
+            initial_program=prog,
+            evaluator=ev,
+            out_dir=tmp_path / "bad_adapt_1",
+            model_revision="main",
+            image_digest="sha256:x",
+            allow_dirty=True,
+        )
+    with pytest.raises(ValueError, match="requires manage_proxy=True"):
+        ree.run_ensemble_eval(
+            ensemble_path=ens_path,
+            adaptation_arm="placebo",
+            manage_proxy=False,
+            initial_program=prog,
+            evaluator=ev,
+            out_dir=tmp_path / "bad_adapt_2",
+            model_revision="main",
+            image_digest="sha256:x",
+            allow_dirty=True,
+        )

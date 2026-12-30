@@ -35,6 +35,19 @@ def test_core_modules_import_without_heavy_extras() -> None:
         mod = importlib.import_module(mod_name)
         assert mod is not None
 
+    # Default TelemetryWatcher must work in bare core wheel without numpy/[drift].
+    from wsp_workbench.serving.steward import TelemetryWatcher
+
+    watcher = TelemetryWatcher()
+    assert watcher.gmm is None
+    drift_ev, gmm_res, decision = watcher.ingest_event(
+        {"gen_ai.request.model": "role/coding", "gen_ai.usage.output_tokens": 100}
+    )
+    assert drift_ev.triggered is False
+    assert gmm_res.ready is False
+    assert gmm_res.is_outlier is False
+    assert decision is None
+
 
 def test_core_cli_help_commands_succeed() -> None:
     """Unified `wsp` CLI and every subcommand group help must succeed in core."""

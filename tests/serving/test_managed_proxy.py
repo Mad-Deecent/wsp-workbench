@@ -339,3 +339,84 @@ with ManagedCartridgeProxy(cfg, cache_dir={str(tmp_path / 'cache')!r}, startup_t
         backend.shutdown()
         backend.server_close()
         t_back.join(timeout=5)
+
+
+def test_managed_proxy_preserves_ensemble_immutable_route_policy_across_subprocess(
+    tmp_path: Path,
+) -> None:
+    from wsp_workbench.serving.ensemble import (
+        CanaryGateSpec,
+        EnsembleRoleSpec,
+        EnsembleSpec,
+        LevelABoundsSpec,
+        RoleAdaptationSpec,
+    )
+    from wsp_workbench.weights.schema import BaseModelSpec
+
+    ens = EnsembleSpec(
+        name="policy-squad",
+        base_model=BaseModelSpec(model_id="base-m", arch="qwen3", num_layers=2),
+        roles={
+            "orch": EnsembleRoleSpec(
+                adapter_id="hf://org/orch-v1",
+                summary="frozen anchor",
+                use_for=["plan"],
+                avoid_for=["code"],
+                budget_share=0.5,
+                adaptation=RoleAdaptationSpec(mode="frozen"),
+            ),
+            "coding": EnsembleRoleSpec(
+                adapter_id="hf://org/coding-v1",
+                summary="mutable coder",
+                use_for=["code"],
+                avoid_for=["plan"],
+                budget_share=0.5,
+                adaptation=RoleAdaptationSpec(
+                    mode="mutable",
+                    level_a=LevelABoundsSpec(enabled=True),
+                    canary=CanaryGateSpec(suite_ref="canary-v1"),
+                ),
+            ),
+        },
+    )
+    backend, state, t_back = _start_mock_vllm()
+    b_url = f"http://127.0.0.1:{backend.server_address[1]}/v1"
+    try:
+        cfg = ens.compile_proxy_config(
+            backends=[BackendConfig(url=b_url, remote_hf_passthrough=True)],
+            served_base_model="base-m",
+        )
+        with ManagedCartridgeProxy(cfg, cache_dir=tmp_path / "cache", startup_timeout_s=10.0) as mp:
+            auth = {"Authorization": f"Bearer {mp.admin_token}"}
+            st_f, body_f = _http_post_json(
+                f"{mp.admin_url}/admin/swap",
+                {"route": "role/orch", "uri": "hf://org/orch-evil"},
+                headers=auth,
+            )
+            assert st_f == 403
+            assert json.loads(body_f)["error"]["type"] == "route_frozen"
+
+            st_u, body_u = _http_post_json(
+                f"{mp.admin_url}/admin/swap",
+                {"route": "role/unknown", "uri": "hf://org/x"},
+                headers=auth,
+            )
+            assert st_u == 404
+            assert json.loads(body_u)["error"]["type"] == "unknown_route"
+
+            with state.lock:
+                assert state.loaded_loras == []
+
+            st_m, body_m = _http_post_json(
+                f"{mp.admin_url}/admin/swap",
+                {"route": "role/coding", "uri": "hf://org/coding-v2"},
+                headers=auth,
+            )
+            assert st_m == 200
+            assert json.loads(body_m)["swapped"] is True
+            with state.lock:
+                assert len(state.loaded_loras) == 1
+    finally:
+        backend.shutdown()
+        backend.server_close()
+        t_back.join(timeout=5)

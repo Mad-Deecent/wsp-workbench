@@ -95,6 +95,14 @@ class CartridgeSecurityError(ValueError):
     """Raised when a cartridge directory or downloaded artifact fails validation."""
 
 
+class RouteFrozenError(RuntimeError):
+    """Raised when attempting to swap a route declared immutable/frozen at startup."""
+
+
+class RouteNotManagedError(KeyError):
+    """Raised when attempting to swap an undeclared route while enforce_declared_routes is enabled."""
+
+
 @dataclass(frozen=True)
 class BackendConfig:
     """Connection config for one OpenAI-compatible multi-LoRA vLLM backend replica."""
@@ -125,6 +133,7 @@ class RouteSpec:
     path: str = ""
     recipe: str = ""
     uri: str = ""
+    mutable: bool | None = None
 
     def __post_init__(self) -> None:
         sources = [bool(self.path), bool(self.recipe), bool(self.uri)]
@@ -134,6 +143,10 @@ class RouteSpec:
             )
         if not self.name or ".." in self.name or self.name.startswith("/") or "\x00" in self.name:
             raise ValueError(f"Invalid route name {self.name!r}.")
+        if self.mutable is not None and not isinstance(self.mutable, bool):
+            raise ValueError(
+                f"Route {self.name!r} mutable must be a bool or None, got {type(self.mutable).__name__}."
+            )
 
 
 @dataclass(frozen=True)
@@ -144,8 +157,13 @@ class ProxyConfig:
     backends: tuple[BackendConfig, ...]
     routes: dict[str, RouteSpec] = field(default_factory=dict)
     max_loras_per_backend: int = 8
+    enforce_declared_routes: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.enforce_declared_routes, bool):
+            raise ValueError(
+                f"enforce_declared_routes must be a bool, got {type(self.enforce_declared_routes).__name__}."
+            )
         seen_modes: dict[tuple[str, str, int, str], bool] = {}
         for bk in self.backends:
             key = _normalize_backend_key(bk.url)
@@ -506,13 +524,26 @@ def load_proxy_config(config_path: Path | str) -> ProxyConfig:
             cand = Path(recipe)
             if not cand.is_absolute() and (base_dir / cand).exists():
                 recipe = str((base_dir / cand).resolve())
-        routes[rname] = RouteSpec(name=rname, path=local_path, recipe=recipe, uri=uri)
+        raw_mutable = spec.get("mutable")
+        if raw_mutable is not None and not isinstance(raw_mutable, bool):
+            raise ValueError(
+                f"Route {rname!r} mutable must be a bool in {p}, got {type(raw_mutable).__name__}."
+            )
+        routes[rname] = RouteSpec(
+            name=rname, path=local_path, recipe=recipe, uri=uri, mutable=raw_mutable
+        )
 
+    raw_enforce = raw.get("enforce_declared_routes", False)
+    if not isinstance(raw_enforce, bool):
+        raise ValueError(
+            f"enforce_declared_routes must be a bool in {p}, got {type(raw_enforce).__name__}."
+        )
     return ProxyConfig(
         base_model=base_model,
         backends=tuple(backends),
         routes=routes,
         max_loras_per_backend=default_max,
+        enforce_declared_routes=raw_enforce,
     )
 
 
@@ -1579,6 +1610,11 @@ class CartridgeProxyServer:
         self._routes_lock = threading.Lock()
         self._swap_lock = threading.Lock()
         self._route_specs: dict[str, RouteSpec] = dict(config.routes)
+        # Snapshot immutable startup adaptation policy — never overwritten by incoming swaps.
+        self._enforce_declared_routes: bool = bool(config.enforce_declared_routes)
+        self._startup_route_mutable: dict[str, bool | None] = {
+            rname: rspec.mutable for rname, rspec in config.routes.items()
+        }
         self._resolved: dict[str, ResolvedCartridge] = {}
         self._swaps = 0
 
@@ -1648,6 +1684,16 @@ class CartridgeProxyServer:
     def swap_route(self, route_name: str, spec: RouteSpec) -> dict[str, Any]:
         """Serialize swaps: pre-load `v2`, commit restart pointer, switch `route_name`, and drain `v1`."""
         with self._swap_lock:
+            # Enforce immutable startup route policy BEFORE resolving/downloading challenger.
+            if route_name not in self._startup_route_mutable:
+                if self._enforce_declared_routes:
+                    raise RouteNotManagedError(
+                        f"Route {route_name!r} is not declared in the startup managed route table."
+                    )
+            elif self._startup_route_mutable[route_name] is False:
+                raise RouteFrozenError(
+                    f"Route {route_name!r} is declared frozen/immutable at startup and cannot be swapped."
+                )
             new_res = self._resolve_for_backends(
                 spec, force_refresh=bool(spec.uri), commit_pointer=False
             )
@@ -2195,6 +2241,16 @@ class CartridgeProxyServer:
                         return
                     try:
                         res = proxy.swap_route(route_name, spec)
+                    except RouteFrozenError as exc:
+                        status_code = 403
+                        error_class = "route_frozen"
+                        self._write_json(403, {"error": {"message": str(exc), "type": "route_frozen"}}, headers=trace_hdr)
+                        return
+                    except RouteNotManagedError as exc:
+                        status_code = 404
+                        error_class = "unknown_route"
+                        self._write_json(404, {"error": {"message": str(exc), "type": "unknown_route"}}, headers=trace_hdr)
+                        return
                     except PoolBusyError as exc:
                         status_code = 429
                         error_class = "slots_busy"
