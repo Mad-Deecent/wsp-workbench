@@ -220,6 +220,7 @@ class ResponseUsageTracker:
         self._track_estimates = track_estimates
         self.usage: dict[str, int] | None = None
         self.finish_reasons: list[str] = []
+        self.last_finish_reason: str = ""
         self.completion_chars = 0
         self.raw_sse_bytes = 0
         self.done_seen = False
@@ -247,9 +248,13 @@ class ResponseUsageTracker:
         parsed_usage = extract_usage(obj.get("usage"))
         if parsed_usage is not None:
             self.usage = parsed_usage
-        for fr in extract_finish_reasons(obj):
-            if fr not in self.finish_reasons:
-                self.finish_reasons.append(fr)
+        chunk_reasons = extract_finish_reasons(obj)
+        if chunk_reasons:
+            # Match HostLLMProxy's per-chunk first-choice, last-non-empty semantics.
+            self.last_finish_reason = chunk_reasons[0]
+            for fr in chunk_reasons:
+                if fr not in self.finish_reasons:
+                    self.finish_reasons.append(fr)
         if self._track_estimates:
             self.completion_chars += count_choice_chars(obj, field_name=choice_field)
 

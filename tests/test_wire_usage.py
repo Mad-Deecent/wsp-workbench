@@ -272,6 +272,7 @@ def test_response_usage_tracker_json_and_sse_parity() -> None:
     assert tracker.total_tokens is None
     assert tracker.finish_reasons == ["length"]
     assert tracker.finish_reason == "length"
+    assert tracker.last_finish_reason == "length"
     assert tracker.completion_chars == 6
     assert tracker.raw_sse_bytes > 0
     assert tracker.to_gen_ai_attrs() == {"gen_ai.response.finish_reasons": ["length"]}
@@ -288,11 +289,30 @@ def test_response_usage_tracker_json_and_sse_parity() -> None:
     assert tracker.output_tokens == 5
     assert tracker.total_tokens == 15
     assert tracker.finish_reasons == ["length", "stop"]
+    assert tracker.finish_reason == "length"
+    assert tracker.last_finish_reason == "stop"
     assert tracker.to_gen_ai_attrs() == {
         "gen_ai.usage.input_tokens": 10,
         "gen_ai.usage.output_tokens": 5,
         "gen_ai.response.finish_reasons": ["length", "stop"],
     }
+
+    # Re-observing an earlier finish_reason updates last_finish_reason without duplicating finish_reasons.
+    assert tracker.ingest_sse_line('data: {"choices":[{"finish_reason":"length"}]}') is False
+    assert tracker.finish_reasons == ["length", "stop"]
+    assert tracker.last_finish_reason == "length"
+
+    # Empty/null finish_reason chunks leave last_finish_reason intact.
+    assert tracker.ingest_sse_line('data: {"choices":[{"finish_reason":null}]}') is False
+    assert tracker.last_finish_reason == "length"
+
+    # Verify stop -> length order also preserves last_finish_reason == "length".
+    stop_then_length = ResponseUsageTracker()
+    assert stop_then_length.ingest_sse_line('data: {"choices":[{"finish_reason":"stop"}]}') is False
+    assert stop_then_length.ingest_sse_line('data: {"choices":[{"finish_reason":"length"}]}') is False
+    assert stop_then_length.ingest_sse_line("data: [DONE]") is True
+    assert stop_then_length.finish_reasons == ["stop", "length"]
+    assert stop_then_length.last_finish_reason == "length"
 
     # JSON ingestion rejects mismatched total_tokens while recording valid finish_reason.
     json_tracker = ResponseUsageTracker()

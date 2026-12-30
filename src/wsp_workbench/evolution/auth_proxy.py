@@ -314,7 +314,7 @@ class HostLLMProxy:
                         return
                     usage_recorded = True
                     usage = tracker.usage
-                    finish_reason = tracker.finish_reason
+                    finish_reason = tracker.last_finish_reason
                     usage_estimated = False
                     if usage is None and 200 <= resp_status < 300:
                         usage_estimated = True
