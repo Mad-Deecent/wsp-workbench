@@ -272,7 +272,7 @@ def propose_random_bounded_mutation(
 
     Deliberately accepts NO telemetry/trigger argument so it can never condition
     on drift metrics, error classes, or score history. Supports both
-    `wsp_evolve.schema.RecipeSpec` objects and plain recipe dicts with keys
+    `wsp_workbench.weights.schema.RecipeSpec` objects and plain recipe dicts with keys
     `global_alpha` and `donors` (list of `{name, weight, layer_profile}`).
     """
     w_min = float(getattr(bounds, "weight_min", 0.0)) if bounds is not None else 0.0
@@ -859,7 +859,7 @@ def run_pilot(args: argparse.Namespace) -> int:
         evoswarm_src = Path(os.environ.get("EVOSWARM_SRC", "")) if os.environ.get("EVOSWARM_SRC") else None
         if evoswarm_src is not None and str(evoswarm_src) not in sys.path:
             sys.path.insert(0, str(evoswarm_src))
-        from evoswarm.evaluators.binary_fuse import BinaryFuseEvaluator
+        from wsp_workbench.evolution.evaluators.binary_fuse import BinaryFuseEvaluator
 
         ev = BinaryFuseEvaluator(
             atespace=args.atespace,

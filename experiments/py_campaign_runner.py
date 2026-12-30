@@ -3,7 +3,7 @@
 
 Owns the declarative campaign schema (`PromptTreatment`, `ArmPolicy`, `BlockSpec`,
 `CampaignSpec`), explicit ports & adapters (`CampaignPorts` wrapping Wave A
-`evoswarm.evaluators.sandboxed` and `wsp_evolve.admin_client`), canonical
+`wsp_workbench.evolution.evaluators.sandboxed` and `wsp_workbench.serving.admin_client`), canonical
 worker-independent seeding/archive/statistics helpers, and the deep block &
 campaign orchestration built directly on `campaign_core.CampaignSession`.
 
@@ -39,7 +39,8 @@ from campaign_core import (
     append_jsonl,
     atomic_write_json,
 )
-from evoswarm.evaluators.sandboxed import (
+
+from wsp_workbench.evolution.evaluators.sandboxed import (
     DEFAULT_ATESPACE,
     FanoutRunner,
     FanoutTask,
@@ -47,7 +48,7 @@ from evoswarm.evaluators.sandboxed import (
     extract_stdout_diagnostic,
     run_substrate_fanout_batch,
 )
-from wsp_evolve.admin_client import (
+from wsp_workbench.serving.admin_client import (
     CartridgeAdminClient,
     HttpCartridgeAdminClient,
     InMemoryCartridgeAdminClient,

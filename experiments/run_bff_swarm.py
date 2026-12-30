@@ -229,7 +229,7 @@ def cmd_swarm(args: argparse.Namespace) -> int:
     micro_profile_c = (PROBES_DIR / "micro_profile.c").read_text(encoding="utf-8")
     query_c = (BFF_REPO / "benchmarks" / "query.c").read_text(encoding="utf-8")
 
-    from evoswarm.evaluators.binary_fuse import BinaryFuseEvaluator
+    from wsp_workbench.evolution.evaluators.binary_fuse import BinaryFuseEvaluator
 
     evaluator = BinaryFuseEvaluator(
         atespace=args.atespace,

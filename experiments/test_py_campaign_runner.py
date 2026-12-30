@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from evoswarm.evaluators.sandboxed import run_evaluator_local
+
+from wsp_workbench.evolution.evaluators.sandboxed import run_evaluator_local
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:

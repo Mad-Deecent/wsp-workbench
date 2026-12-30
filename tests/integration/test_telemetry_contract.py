@@ -1,4 +1,5 @@
-"""Cross-package wire contract tests for W3C traceparent, OTLP, and JSONL between wsp_evolve and evoswarm."""
+"""Integration tests for the unified W3C traceparent, OTLP, and JSONL telemetry contract."""
+
 from __future__ import annotations
 
 import json
@@ -13,15 +14,14 @@ from typing import Any
 
 import httpx
 import pytest
-from evoswarm.proxy import HostLLMProxy
-from evoswarm.telemetry import SpanRecord as EsSpanRecord
-from evoswarm.telemetry import TelemetryEmitter
-from evoswarm.telemetry import format_traceparent as es_format
-from evoswarm.telemetry import parse_traceparent as es_parse
-from wsp_evolve.telemetry import SpanRecord as WspSpanRecord
-from wsp_evolve.telemetry import TelemetryExporter
-from wsp_evolve.telemetry import format_traceparent as wsp_format
-from wsp_evolve.telemetry import parse_traceparent as wsp_parse
+
+from wsp_workbench.evolution.auth_proxy import HostLLMProxy
+from wsp_workbench.telemetry import (
+    SpanRecord,
+    TelemetryExporter,
+    format_traceparent,
+    parse_traceparent,
+)
 
 TRACE_ID = "0123456789abcdef0123456789abcdef"
 PARENT_SPAN_ID = "fedcba9876543210"
@@ -62,33 +62,27 @@ INVALID_TRACEPARENT_FIXTURES: list[str | None] = [
 
 
 def test_traceparent_round_trip_interop() -> None:
-    es_header = es_format(TRACE_ID, CHILD_SPAN_ID, "01")
-    wsp_ctx = wsp_parse(es_header)
-    assert wsp_ctx is not None
-    assert wsp_ctx.trace_id == TRACE_ID
-    assert wsp_ctx.span_id == CHILD_SPAN_ID
-    assert wsp_ctx.flags == "01"
-
-    wsp_header = wsp_format(wsp_ctx.trace_id, wsp_ctx.span_id, wsp_ctx.flags)
-    es_tuple = es_parse(wsp_header)
-    assert es_tuple == (TRACE_ID, CHILD_SPAN_ID, "01")
+    header = format_traceparent(TRACE_ID, CHILD_SPAN_ID, "01")
+    ctx = parse_traceparent(header)
+    assert ctx is not None
+    assert ctx.trace_id == TRACE_ID
+    assert ctx.span_id == CHILD_SPAN_ID
+    assert ctx.flags == "01"
+    assert ctx.to_header() == header
 
 
 @pytest.mark.parametrize(("header", "expected"), VALID_TRACEPARENT_FIXTURES)
-def test_valid_traceparent_fixtures_parity(
+def test_valid_traceparent_fixtures(
     header: str, expected: tuple[str, str, str]
 ) -> None:
-    wsp_ctx = wsp_parse(header)
-    es_tuple = es_parse(header)
-    assert wsp_ctx is not None
-    assert (wsp_ctx.trace_id, wsp_ctx.span_id, wsp_ctx.flags) == expected
-    assert es_tuple == expected
+    ctx = parse_traceparent(header)
+    assert ctx is not None
+    assert (ctx.trace_id, ctx.span_id, ctx.flags) == expected
 
 
 @pytest.mark.parametrize("bad", INVALID_TRACEPARENT_FIXTURES)
-def test_invalid_traceparent_rejected_by_both(bad: str | None) -> None:
-    assert wsp_parse(bad) is None
-    assert es_parse(bad) is None
+def test_invalid_traceparent_rejected(bad: str | None) -> None:
+    assert parse_traceparent(bad) is None
 
 
 ATTRIBUTE_FIXTURES: list[tuple[str, Any, dict[str, Any] | None]] = [
@@ -129,10 +123,10 @@ ATTRIBUTE_FIXTURES: list[tuple[str, Any, dict[str, Any] | None]] = [
 
 
 @pytest.mark.parametrize(("key", "raw_value", "expected"), ATTRIBUTE_FIXTURES)
-def test_otlp_attribute_encoding_parity(
+def test_otlp_attribute_encoding(
     key: str, raw_value: Any, expected: dict[str, Any] | None
 ) -> None:
-    wsp_span = WspSpanRecord(
+    span = SpanRecord(
         name="contract.op",
         trace_id=TRACE_ID,
         span_id=CHILD_SPAN_ID,
@@ -141,26 +135,14 @@ def test_otlp_attribute_encoding_parity(
         end_time_ns=2_000_000,
         attributes={key: raw_value},
     )
-    es_span = EsSpanRecord(
-        name="contract.op",
-        trace_id=TRACE_ID,
-        span_id=CHILD_SPAN_ID,
-        parent_span_id=PARENT_SPAN_ID,
-        start_ns=1_000_000,
-        end_ns=2_000_000,
-        attributes={key: raw_value},
-    )
-
-    wsp_attrs = wsp_span.to_otlp_dict()["attributes"]
-    es_attrs = es_span.to_otlp_dict()["attributes"]
-    assert wsp_attrs == es_attrs
+    attrs = span.to_otlp_dict()["attributes"]
     if expected is None:
-        assert wsp_attrs == []
+        assert attrs == []
     else:
-        assert wsp_attrs == [{"key": key, "value": expected}]
+        assert attrs == [{"key": key, "value": expected}]
 
 
-def test_jsonl_flat_event_parity(tmp_path: Path) -> None:
+def test_jsonl_preserves_lists_and_nested_none(tmp_path: Path) -> None:
     shared_attrs: dict[str, Any] = {
         "gen_ai.response.finish_reasons": ["stop"],
         "gen_ai.usage.output_tokens": 128,
@@ -170,42 +152,29 @@ def test_jsonl_flat_event_parity(tmp_path: Path) -> None:
         "list_with_none": ["a", None, True, 7],
         "nested_with_none": [["x", None], (2, 1.25)],
     }
-    wsp_jsonl = tmp_path / "wsp_events.jsonl"
-    es_jsonl = tmp_path / "es_events.jsonl"
-
-    wsp_exp = TelemetryExporter(events_jsonl=wsp_jsonl)
-    wsp_exp.emit_span(
-        name="gen_ai.chat",
-        trace_id=TRACE_ID,
-        span_id=CHILD_SPAN_ID,
-        parent_span_id=PARENT_SPAN_ID,
-        start_time_ns=1_000_000,
-        end_time_ns=2_000_000,
-        attributes=shared_attrs,
-    )
-    wsp_exp.close()
-
-    es_em = TelemetryEmitter(events_jsonl=es_jsonl, service_name="evoswarm-test")
-    es_em.emit_span(
-        EsSpanRecord(
+    jsonl_path = tmp_path / "events.jsonl"
+    with TelemetryExporter(events_jsonl=jsonl_path, service_name="wsp-test") as exp:
+        exp.emit_span(
             name="gen_ai.chat",
             trace_id=TRACE_ID,
             span_id=CHILD_SPAN_ID,
             parent_span_id=PARENT_SPAN_ID,
-            start_ns=1_000_000,
-            end_ns=2_000_000,
+            start_time_ns=1_000_000,
+            end_time_ns=2_000_000,
             attributes=shared_attrs,
         )
-    )
-    es_em.close()
 
-    wsp_ev = json.loads(wsp_jsonl.read_text(encoding="utf-8").strip())
-    es_ev = json.loads(es_jsonl.read_text(encoding="utf-8").strip())
-    for key in ("trace_id", "span_id", "parent_span_id", *shared_attrs.keys()):
-        assert wsp_ev[key] == es_ev[key], f"JSONL mismatch on {key}: {wsp_ev[key]!r} != {es_ev[key]!r}"
-    assert es_ev["gen_ai.response.finish_reasons"] == ["stop"]
-    assert es_ev["list_with_none"] == ["a", None, True, 7]
-    assert es_ev["nested_with_none"] == [["x", None], [2, 1.25]]
+    ev = json.loads(jsonl_path.read_text(encoding="utf-8").strip())
+    assert ev["service_name"] == "wsp-test"
+    assert ev["trace_id"] == TRACE_ID
+    assert ev["span_id"] == CHILD_SPAN_ID
+    assert ev["parent_span_id"] == PARENT_SPAN_ID
+    assert ev["gen_ai.response.finish_reasons"] == ["stop"]
+    assert ev["list_with_none"] == ["a", None, True, 7]
+    assert ev["nested_with_none"] == [["x", None], [2, 1.25]]
+    assert type(ev["gen_ai.usage.output_tokens"]) is int
+    assert isinstance(ev["wsp.latency_s"], float)
+    assert isinstance(ev["wsp.ok"], bool)
 
 
 def test_in_process_otlp_collector_round_trip(tmp_path: Path) -> None:
@@ -231,41 +200,37 @@ def test_in_process_otlp_collector_round_trip(tmp_path: Path) -> None:
     endpoint = f"http://127.0.0.1:{port}/v1/traces"
     try:
         attrs = {"gen_ai.response.finish_reasons": ["stop"], "score_delta": 0.25}
-        es_em = TelemetryEmitter(
+        with TelemetryExporter(
             otlp_endpoint=endpoint,
-            service_name="evoswarm-contract",
-            events_jsonl=tmp_path / "es.jsonl",
-        )
-        es_em.emit_span(
-            EsSpanRecord(
+            service_name="auth-proxy-contract",
+            events_jsonl=tmp_path / "auth.jsonl",
+        ) as auth_exp:
+            auth_exp.emit_span(
                 name="proxy.request",
                 trace_id=TRACE_ID,
                 span_id=PARENT_SPAN_ID,
                 parent_span_id=None,
-                start_ns=1_000_000,
-                end_ns=3_000_000,
+                start_time_ns=1_000_000,
+                end_time_ns=3_000_000,
                 attributes=attrs,
             )
-        )
-        assert es_em.flush(timeout_s=5.0)
-        es_em.close()
+            assert auth_exp.flush(timeout_s=5.0)
 
-        wsp_exp = TelemetryExporter(
+        with TelemetryExporter(
             otlp_endpoint=endpoint,
-            service_name="wsp-proxy-contract",
-            events_jsonl=tmp_path / "wsp.jsonl",
-        )
-        wsp_exp.emit_span(
-            name="cartridge.infer",
-            trace_id=TRACE_ID,
-            span_id=CHILD_SPAN_ID,
-            parent_span_id=PARENT_SPAN_ID,
-            start_time_ns=1_500_000,
-            end_time_ns=2_500_000,
-            attributes=attrs,
-        )
-        assert wsp_exp.flush(timeout_s=5.0)
-        wsp_exp.close()
+            service_name="cartridge-proxy-contract",
+            events_jsonl=tmp_path / "cartridge.jsonl",
+        ) as cart_exp:
+            cart_exp.emit_span(
+                name="cartridge.infer",
+                trace_id=TRACE_ID,
+                span_id=CHILD_SPAN_ID,
+                parent_span_id=PARENT_SPAN_ID,
+                start_time_ns=1_500_000,
+                end_time_ns=2_500_000,
+                attributes=attrs,
+            )
+            assert cart_exp.flush(timeout_s=5.0)
     finally:
         server.shutdown()
         server.server_close()
@@ -278,11 +243,11 @@ def test_in_process_otlp_collector_round_trip(tmp_path: Path) -> None:
         svc = rs["resource"]["attributes"][0]["value"]["stringValue"]
         by_svc[svc] = rs["scopeSpans"][0]["spans"][0]
 
-    es_span = by_svc["evoswarm-contract"]
-    wsp_span = by_svc["wsp-proxy-contract"]
-    assert es_span["traceId"] == wsp_span["traceId"] == TRACE_ID
-    assert wsp_span["parentSpanId"] == es_span["spanId"] == PARENT_SPAN_ID
-    for span in (es_span, wsp_span):
+    auth_span = by_svc["auth-proxy-contract"]
+    cart_span = by_svc["cartridge-proxy-contract"]
+    assert auth_span["traceId"] == cart_span["traceId"] == TRACE_ID
+    assert cart_span["parentSpanId"] == auth_span["spanId"] == PARENT_SPAN_ID
+    for span in (auth_span, cart_span):
         attr_map = {a["key"]: a["value"] for a in span["attributes"]}
         assert attr_map["gen_ai.response.finish_reasons"] == {
             "arrayValue": {"values": [{"stringValue": "stop"}]}
@@ -299,7 +264,7 @@ def _find_closed_port() -> int:
 def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> None:
     upstream_secret = "sk-upstream-super-secret-999"
     admin_secret = "admin-secret-token-777"
-    auth_service = "evoswarm-auth-proxy-proc"
+    auth_service = "wsp-auth-proxy-proc"
     cartridge_service = "wsp-cartridge-proxy-proc"
 
     seen_backend_auth: list[str | None] = []
@@ -368,8 +333,8 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
 
     backend_url = f"http://127.0.0.1:{backend_srv.server_address[1]}/v1"
     collector_url = f"http://127.0.0.1:{collector_srv.server_address[1]}/v1/traces"
-    wsp_jsonl = tmp_path / "wsp_proc.jsonl"
-    es_jsonl = tmp_path / "es_proc.jsonl"
+    cartridge_jsonl = tmp_path / "cartridge_proc.jsonl"
+    auth_jsonl = tmp_path / "auth_proc.jsonl"
     ready_file = tmp_path / "child_ready.json"
     cfg_file = tmp_path / "child_cfg.json"
     child_script = tmp_path / "run_child_cartridge_proxy.py"
@@ -382,7 +347,7 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
                 "admin_token": admin_secret,
                 "otel_endpoint": collector_url,
                 "service_name": cartridge_service,
-                "events_jsonl": str(wsp_jsonl),
+                "events_jsonl": str(cartridge_jsonl),
                 "cache_dir": str(tmp_path / "cache"),
                 "ready_file": str(ready_file),
             }
@@ -394,7 +359,7 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
             [
                 "import json, sys",
                 "from pathlib import Path",
-                "from wsp_evolve.proxy import BackendConfig, CartridgeProxyServer, CartridgeResolver, ProxyConfig",
+                "from wsp_workbench.serving.proxy import BackendConfig, CartridgeProxyServer, CartridgeResolver, ProxyConfig",
                 "cfg = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))",
                 "pcfg = ProxyConfig(",
                 "    base_model='mock-base',",
@@ -449,10 +414,10 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
         child_proxy_url = child_info["proxy_url"]
         child_admin_url = child_info["admin_url"]
 
-        emitter = TelemetryEmitter(
+        emitter = TelemetryExporter(
             otlp_endpoint=collector_url,
             service_name=auth_service,
-            events_jsonl=es_jsonl,
+            events_jsonl=auth_jsonl,
         )
         with HostLLMProxy(
             upstream_base_url=child_proxy_url,
@@ -466,9 +431,8 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
             telemetry=emitter,
             timeout_s=5.0,
         ) as auth_proxy:
-            caller_tp = es_format(TRACE_ID, PARENT_SPAN_ID, "01")
+            caller_tp = format_traceparent(TRACE_ID, PARENT_SPAN_ID, "01")
 
-            # 1) Normal request across both processes.
             r_ok = httpx.post(
                 f"{auth_proxy.url}/chat/completions",
                 headers={"traceparent": caller_tp, "X-EvoSwarm-Role": "solver"},
@@ -478,7 +442,6 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
             assert r_ok.status_code == 200
             response_bodies.append(r_ok.text)
 
-            # 2) Forced upstream 500 across both processes.
             r_err = httpx.post(
                 f"{auth_proxy.url}/chat/completions",
                 headers={"traceparent": caller_tp},
@@ -492,7 +455,6 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
             assert r_err.status_code == 500
             response_bodies.append(r_err.text)
 
-            # 3) Forced 502 via closed port with credentials in URL userinfo/query/header.
             r_502 = httpx.post(
                 f"{auth_proxy.url_for('dead')}/chat/completions",
                 headers={"traceparent": caller_tp},
@@ -502,7 +464,6 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
             assert r_502.status_code == 502
             response_bodies.append(r_502.text)
 
-            # 4) Valid traceparent never bypasses /admin/swap auth.
             r_admin_missing = httpx.post(
                 f"{child_admin_url}/admin/swap",
                 headers={"traceparent": caller_tp, "Content-Type": "application/json"},
@@ -528,7 +489,6 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
         assert emitter.flush(timeout_s=5.0)
         emitter.close()
 
-        # Gracefully stop child process so its TelemetryExporter flushes & closes.
         out, err = proc.communicate(input="", timeout=10.0)
         assert proc.returncode == 0, f"Child failed (rc={proc.returncode}): stdout={out!r} stderr={err!r}"
     finally:
@@ -546,14 +506,12 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
         collector_srv.server_close()
         collector_thread.join(timeout=5.0)
 
-    # Backend really received the configured secret and propagated trace context.
     assert seen_backend_auth[0] == f"Bearer {upstream_secret}"
     assert seen_backend_tp[0] is not None
-    backend_ctx = wsp_parse(seen_backend_tp[0])
+    backend_ctx = parse_traceparent(seen_backend_tp[0])
     assert backend_ctx is not None
     assert backend_ctx.trace_id == TRACE_ID
 
-    # Group exported OTLP spans by service.name.
     spans_by_service: dict[str, list[dict[str, Any]]] = {}
     with otlp_lock:
         raw_otlp_text = json.dumps(received_otlp)
@@ -569,7 +527,6 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
     assert len(spans_by_service[auth_service]) == 3
     assert len(spans_by_service[cartridge_service]) == 2
 
-    # End-to-end traceId continuity and exact parentSpanId linkage.
     def _span_status_code(span: dict[str, Any]) -> int:
         attr_map = {a["key"]: a["value"] for a in span["attributes"]}
         if "status_code" in attr_map:
@@ -586,28 +543,26 @@ def test_two_process_localhost_propagation_and_boundaries(tmp_path: Path) -> Non
     assert cartridge_ok["parentSpanId"] == auth_ok["spanId"]
     assert backend_ctx.span_id == cartridge_ok["spanId"]
 
-    # Preserved JSONL types across both processes.
-    wsp_raw_jsonl = wsp_jsonl.read_text(encoding="utf-8")
-    es_raw_jsonl = es_jsonl.read_text(encoding="utf-8")
-    wsp_events = [json.loads(line) for line in wsp_raw_jsonl.splitlines() if line.strip()]
-    es_events = [json.loads(line) for line in es_raw_jsonl.splitlines() if line.strip()]
+    cart_raw_jsonl = cartridge_jsonl.read_text(encoding="utf-8")
+    auth_raw_jsonl = auth_jsonl.read_text(encoding="utf-8")
+    cart_events = [json.loads(line) for line in cart_raw_jsonl.splitlines() if line.strip()]
+    auth_events = [json.loads(line) for line in auth_raw_jsonl.splitlines() if line.strip()]
 
-    wsp_ok = next(ev for ev in wsp_events if ev["wsp.status_code"] == 200)
-    assert isinstance(wsp_ok["gen_ai.response.finish_reasons"], list)
-    assert wsp_ok["gen_ai.response.finish_reasons"] == ["stop"]
-    assert type(wsp_ok["gen_ai.usage.output_tokens"]) is int
-    assert isinstance(wsp_ok["wsp.latency_s"], float)
+    cart_ok = next(ev for ev in cart_events if ev["wsp.status_code"] == 200)
+    assert isinstance(cart_ok["gen_ai.response.finish_reasons"], list)
+    assert cart_ok["gen_ai.response.finish_reasons"] == ["stop"]
+    assert type(cart_ok["gen_ai.usage.output_tokens"]) is int
+    assert isinstance(cart_ok["wsp.latency_s"], float)
 
-    es_ok = next(ev for ev in es_events if ev["status_code"] == 200)
-    assert isinstance(es_ok["stream"], bool)
-    assert type(es_ok["prompt_tokens"]) is int
-    assert isinstance(es_ok["latency_ms"], float)
+    auth_ok_ev = next(ev for ev in auth_events if ev["status_code"] == 200)
+    assert isinstance(auth_ok_ev["stream"], bool)
+    assert type(auth_ok_ev["prompt_tokens"]) is int
+    assert isinstance(auth_ok_ev["latency_ms"], float)
 
-    # Zero credentials in any OTLP payload, JSONL event, or response body (including 502).
     for surface_name, text in (
         ("otlp", raw_otlp_text),
-        ("wsp_jsonl", wsp_raw_jsonl),
-        ("es_jsonl", es_raw_jsonl),
+        ("cartridge_jsonl", cart_raw_jsonl),
+        ("auth_jsonl", auth_raw_jsonl),
         *[(f"response_{idx}", body) for idx, body in enumerate(response_bodies)],
     ):
         for secret in (upstream_secret, admin_secret):
@@ -661,16 +616,16 @@ def test_bounded_collector_failure_does_not_block_proxy(tmp_path: Path, mode: st
         collector_url = f"http://127.0.0.1:{_find_closed_port()}/v1/traces"
 
     try:
-        emitter = TelemetryEmitter(
+        emitter = TelemetryExporter(
             otlp_endpoint=collector_url,
-            service_name=f"es-fail-{mode}",
-            events_jsonl=tmp_path / f"es-{mode}.jsonl",
+            service_name=f"auth-fail-{mode}",
+            events_jsonl=tmp_path / f"auth-{mode}.jsonl",
             export_timeout_s=0.5,
         )
         exporter = TelemetryExporter(
             otlp_endpoint=collector_url,
-            service_name=f"wsp-fail-{mode}",
-            events_jsonl=tmp_path / f"wsp-{mode}.jsonl",
+            service_name=f"cart-fail-{mode}",
+            events_jsonl=tmp_path / f"cart-{mode}.jsonl",
             export_timeout_s=0.5,
             flush_interval_s=0.05,
         )
@@ -695,7 +650,7 @@ def test_bounded_collector_failure_does_not_block_proxy(tmp_path: Path, mode: st
 
         assert emitter.flush(timeout_s=5.0)
         assert exporter.flush(timeout_s=5.0)
-        assert emitter.stats()["export_errors"] >= 1
+        assert emitter.stats()["export_error_count"] >= 1
         assert exporter.stats()["export_error_count"] >= 1
         emitter.close()
         exporter.close()
@@ -765,7 +720,7 @@ def test_stalled_collector_does_not_block_proxy_requests(tmp_path: Path) -> None
             {
                 "backend_url": backend_url,
                 "otel_endpoint": collector_url,
-                "events_jsonl": str(tmp_path / "wsp_stalled.jsonl"),
+                "events_jsonl": str(tmp_path / "cart_stalled.jsonl"),
                 "cache_dir": str(tmp_path / "cache"),
                 "ready_file": str(ready_file),
             }
@@ -777,7 +732,7 @@ def test_stalled_collector_does_not_block_proxy_requests(tmp_path: Path) -> None
             [
                 "import json, sys",
                 "from pathlib import Path",
-                "from wsp_evolve.proxy import BackendConfig, CartridgeProxyServer, CartridgeResolver, ProxyConfig",
+                "from wsp_workbench.serving.proxy import BackendConfig, CartridgeProxyServer, CartridgeResolver, ProxyConfig",
                 "cfg = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))",
                 "pcfg = ProxyConfig(",
                 "    base_model='mock-base',",
@@ -824,10 +779,10 @@ def test_stalled_collector_does_not_block_proxy_requests(tmp_path: Path) -> None
             time.sleep(0.05)
 
         child_proxy_url = json.loads(ready_file.read_text(encoding="utf-8"))["proxy_url"]
-        emitter = TelemetryEmitter(
+        emitter = TelemetryExporter(
             otlp_endpoint=collector_url,
-            service_name="es-stalled-test",
-            events_jsonl=tmp_path / "es_stalled.jsonl",
+            service_name="auth-stalled-test",
+            events_jsonl=tmp_path / "auth_stalled.jsonl",
             export_timeout_s=5.0,
         )
         with HostLLMProxy(
@@ -835,15 +790,14 @@ def test_stalled_collector_does_not_block_proxy_requests(tmp_path: Path) -> None
             telemetry=emitter,
             timeout_s=5.0,
         ) as auth_proxy:
-            # Prime collector worker with a span so the collector is actively stalled.
-            emitter.emit_span(
-                EsSpanRecord(
+            emitter.emit(
+                SpanRecord(
                     name="prime.stalled",
                     trace_id=TRACE_ID,
                     span_id=PARENT_SPAN_ID,
                     parent_span_id=None,
-                    start_ns=1_000_000,
-                    end_ns=2_000_000,
+                    start_time_ns=1_000_000,
+                    end_time_ns=2_000_000,
                 )
             )
             assert collector_hit.wait(timeout=2.0)
