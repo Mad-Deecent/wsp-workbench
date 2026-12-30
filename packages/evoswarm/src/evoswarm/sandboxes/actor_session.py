@@ -184,7 +184,7 @@ class SubstrateActorSession:
             )
         return res
 
-    def _start_proxy(self, *, ready_timeout_s: float) -> int:
+    def _start_proxy(self, *, proxy_deadline: float, ready_timeout_s: float) -> int:
         cmd = build_ate_cmd(
             self.config,
             "proxy",
@@ -197,10 +197,14 @@ class SubstrateActorSession:
         )
         proc = self._runner.popen_stderr(cmd)
         self._proxy_proc = proc
+        if time.monotonic() >= proxy_deadline:
+            raise TimeoutError(
+                f"Timed out starting kubectl-ate proxy for actor {self.actor_name} "
+                f"after {ready_timeout_s}s"
+            )
         stderr = proc.stderr
         if stderr is None:
             raise RuntimeError(f"kubectl-ate proxy for actor {self.actor_name} opened no stderr pipe")
-        deadline = time.monotonic() + ready_timeout_s
         fd = _selectable_fileno(stderr)
         if fd is not None:
             try:
@@ -210,7 +214,7 @@ class SubstrateActorSession:
                 nonblocking = False
             buf = bytearray()
             while True:
-                remaining = deadline - time.monotonic()
+                remaining = proxy_deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 try:
@@ -222,6 +226,8 @@ class SubstrateActorSession:
                     break
                 eof = False
                 while True:
+                    if time.monotonic() >= proxy_deadline:
+                        break
                     try:
                         chunk = os.read(fd, 4096)
                     except BlockingIOError:
@@ -235,10 +241,10 @@ class SubstrateActorSession:
                         return port
                     if not nonblocking:
                         break
-                if eof:
+                if eof or time.monotonic() >= proxy_deadline:
                     break
         if fd is None:
-            while time.monotonic() < deadline:
+            while time.monotonic() < proxy_deadline:
                 line = stderr.readline()
                 if not line:
                     break
@@ -299,8 +305,8 @@ class SubstrateActorSession:
             if res.returncode != 0:
                 detail = (res.stderr or res.stdout or "").strip()
                 if _is_already_exists_error(detail):
+                    self.actor_attempted = False
                     if not idempotent_recreate:
-                        self.actor_attempted = False
                         raise RuntimeError(
                             f"kubectl-ate {' '.join(create_args)} failed (rc={res.returncode}): {detail}"
                         )
@@ -373,7 +379,10 @@ class SubstrateActorSession:
                 timeout=resume_timeout,
             )
             proxy_timeout = self._remaining_timeout(deadline, self.config.proxy_ready_timeout_s)
-            port = self._start_proxy(ready_timeout_s=proxy_timeout)
+            proxy_deadline = time.monotonic() + proxy_timeout
+            if deadline is not None:
+                proxy_deadline = min(proxy_deadline, deadline)
+            port = self._start_proxy(proxy_deadline=proxy_deadline, ready_timeout_s=proxy_timeout)
             self.port = port
             self.boot_ms = (time.monotonic() - t0) * 1000.0
             return port
