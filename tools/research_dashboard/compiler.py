@@ -79,6 +79,8 @@ BRANCH_TYPES = frozenset(
     }
 )
 
+PROVENANCE_STATUSES = frozenset({"preregistered", "reconstructed", "inferred", "unknown"})
+
 CHANGE_CATEGORIES = frozenset(
     {
         "finding",
@@ -118,6 +120,20 @@ _REPO_RELATIVE_PREFIXES = (
 )
 
 _WINDOWS_ABS_RE = re.compile(r"^[A-Za-z]:[/\\]")
+_URL_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
+_URL_KEY_HINTS = frozenset({"base_url", "endpoint_url", "endpoint", "url", "upstream_url"})
+_PATH_KEY_HINTS = frozenset(
+    {
+        "summary_file",
+        "parent_artifact",
+        "out_dir",
+        "cache_dir",
+        "path",
+        "file",
+        "log_path",
+        "trace_dir",
+    }
+)
 _EVALUATOR_ERROR_RE = re.compile(
     r"(evaluator|verifier|parity|sanitizer|crash|unusable|infra.?error)", re.IGNORECASE
 )
@@ -260,6 +276,101 @@ def sanitize_endpoint_url(raw_url: str | None, *, enabled: bool = True) -> str |
     return "endpoint:remote"
 
 
+def _sanitize_nested(
+    value: Any,
+    *,
+    repo_root: Path | None = None,
+    enabled: bool = True,
+    key_hint: str | None = None,
+) -> Any:
+    """Recursively sanitize nested dicts/lists for host paths and endpoint URLs."""
+    if not enabled or value is None:
+        return value
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            k_str = str(k)
+            k_lower = k_str.lower()
+            # Propagate endpoint/path key hints into nested diff objects like {from: ..., to: ...}.
+            child_hint = key_hint if k_lower in {"from", "to", "old", "new", "value"} else k_lower
+            out[k_str] = _sanitize_nested(
+                v, repo_root=repo_root, enabled=enabled, key_hint=child_hint
+            )
+        return out
+    if isinstance(value, list):
+        return [
+            _sanitize_nested(item, repo_root=repo_root, enabled=enabled, key_hint=key_hint)
+            for item in value
+        ]
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return value
+        if (key_hint in _URL_KEY_HINTS) or _URL_SCHEME_RE.match(text):
+            return sanitize_endpoint_url(text, enabled=True)
+        if (
+            (key_hint in _PATH_KEY_HINTS)
+            or text.startswith("/")
+            or bool(_WINDOWS_ABS_RE.match(text))
+            or "/scratch/" in text
+            or text.startswith("scratch/")
+        ):
+            return sanitize_path(text, repo_root=repo_root, enabled=True)
+    return value
+
+
+def _derive_provenance_status(
+    *,
+    is_historical: bool,
+    research_meta: dict[str, Any] | None = None,
+    explicit: str | None = None,
+) -> str:
+    """Return explicit provenance status without fabricating preregistration claims."""
+    if explicit in PROVENANCE_STATUSES:
+        return explicit
+    if is_historical:
+        return "reconstructed"
+    meta = research_meta if isinstance(research_meta, dict) else {}
+    if meta.get("reconstructed_context") is True:
+        return "reconstructed"
+    if meta.get("preregistered") is True or bool(str(meta.get("preregistration_sha256") or "").strip()):
+        return "preregistered"
+    return "inferred"
+
+
+def _matches_placeholder(
+    pm: dict[str, Any],
+    record: dict[str, Any],
+) -> bool:
+    """Match a manifest queued placeholder against a run or proposal across lifecycle states."""
+    if not isinstance(pm, dict):
+        return False
+    if pm.get("proposal_id") and record.get("proposal_id") != pm["proposal_id"]:
+        return False
+    if pm.get("track") and record.get("track") != pm["track"]:
+        return False
+    if pm.get("benchmark") and record.get("benchmark") != pm["benchmark"]:
+        return False
+    if pm.get("design_type") and record.get("design_type") != pm["design_type"]:
+        return False
+    dials_match = pm.get("dials_match")
+    if isinstance(dials_match, dict):
+        dials = record.get("dials") if isinstance(record.get("dials"), dict) else {}
+        changed_dials = (
+            record.get("changed_dials") if isinstance(record.get("changed_dials"), dict) else {}
+        )
+        for k, expected in dials_match.items():
+            if k in dials:
+                if dials[k] != expected:
+                    return False
+            elif isinstance(changed_dials.get(k), dict) and "to" in changed_dials[k]:
+                if changed_dials[k]["to"] != expected:
+                    return False
+            else:
+                return False
+    return True
+
+
 def _default_telemetry() -> dict[str, Any]:
     return {
         "available": False,
@@ -271,16 +382,37 @@ def _default_telemetry() -> dict[str, Any]:
     }
 
 
-def _normalize_telemetry(raw: dict[str, Any] | None) -> dict[str, Any]:
+def _normalize_telemetry(
+    raw: dict[str, Any] | None,
+    *,
+    repo_root: Path | None = None,
+    sanitize_paths: bool = True,
+) -> dict[str, Any]:
     if not raw or not isinstance(raw, dict):
         return _default_telemetry()
     out = _default_telemetry()
     out["available"] = bool(raw.get("available", False))
     out["collected_at"] = raw.get("collected_at")
-    out["slices"] = [dict(s) for s in raw.get("slices", []) if isinstance(s, dict)]
-    out["nodes"] = [dict(n) for n in raw.get("nodes", []) if isinstance(n, dict)]
-    out["workloads"] = [dict(w) for w in raw.get("workloads", []) if isinstance(w, dict)]
-    out["queued_jobs"] = [dict(q) for q in raw.get("queued_jobs", []) if isinstance(q, dict)]
+    out["slices"] = [
+        _sanitize_nested(dict(s), repo_root=repo_root, enabled=sanitize_paths)
+        for s in raw.get("slices", [])
+        if isinstance(s, dict)
+    ]
+    out["nodes"] = [
+        _sanitize_nested(dict(n), repo_root=repo_root, enabled=sanitize_paths)
+        for n in raw.get("nodes", [])
+        if isinstance(n, dict)
+    ]
+    out["workloads"] = [
+        _sanitize_nested(dict(w), repo_root=repo_root, enabled=sanitize_paths)
+        for w in raw.get("workloads", [])
+        if isinstance(w, dict)
+    ]
+    out["queued_jobs"] = [
+        _sanitize_nested(dict(q), repo_root=repo_root, enabled=sanitize_paths)
+        for q in raw.get("queued_jobs", [])
+        if isinstance(q, dict)
+    ]
     return out
 
 
@@ -348,6 +480,9 @@ def validate_lineage_manifest(manifest: dict[str, Any]) -> list[str]:
             errors.append(f"nodes[{idx}] ({nid}) invalid variant_class: {vc!r}")
         if type(node.get("reconstructed_context")) is not bool:
             errors.append(f"nodes[{idx}] ({nid}) reconstructed_context must be boolean")
+        pstat = node.get("provenance_status")
+        if pstat is not None and pstat not in PROVENANCE_STATUSES:
+            errors.append(f"nodes[{idx}] ({nid}) invalid provenance_status: {pstat!r}")
         if type(node.get("unexplored")) is not bool:
             errors.append(f"nodes[{idx}] ({nid}) unexplored must be boolean")
         if isinstance(nid, str) and nid.startswith("hist-") and node.get("reconstructed_context") is not True:
@@ -396,6 +531,9 @@ def validate_lineage_manifest(manifest: dict[str, Any]) -> list[str]:
                 errors.append(f"edges[{idx}] ({eid}) missing non-empty {req}")
         if type(edge.get("reconstructed_context")) is not bool:
             errors.append(f"edges[{idx}] ({eid}) reconstructed_context must be boolean")
+        epstat = edge.get("provenance_status")
+        if epstat is not None and epstat not in PROVENANCE_STATUSES:
+            errors.append(f"edges[{idx}] ({eid}) invalid provenance_status: {epstat!r}")
 
     return errors
 
@@ -413,12 +551,14 @@ def _load_doe_ledger_readonly(
         raise FileNotFoundError(f"DoE ledger not found: {resolved}")
 
     uri = f"file:{resolved}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    conn = sqlite3.connect(uri, uri=True, timeout=5.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
+        # Execute all ledger reads inside one consistent MVCC read transaction (WAL-safe).
+        conn.execute("BEGIN DEFERRED")
         meta = {
             row["key"]: row["value"]
-            for row in conn.execute("SELECT key, value FROM meta").fetchall()
+            for row in conn.execute("SELECT key, value FROM meta ORDER BY key ASC").fetchall()
         }
         run_cols = {row["name"] for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
         prop_cols = {
@@ -438,21 +578,24 @@ def _load_doe_ledger_readonly(
         runs: list[dict[str, Any]] = []
         for row in conn.execute("SELECT * FROM runs ORDER BY recorded_at ASC, run_id ASC"):
             r = dict(row)
-            dials = _parse_json(r.get("dials_json"), {})
-            # Strip any runtime URLs inside dials when sanitizing.
-            if sanitize_paths and isinstance(dials, dict):
-                dials = {
-                    k: (
-                        sanitize_endpoint_url(v, enabled=True)
-                        if k in {"base_url", "endpoint_url"}
-                        else (
-                            sanitize_path(v, repo_root=repo_root, enabled=True)
-                            if isinstance(v, str) and (v.startswith("/") or _WINDOWS_ABS_RE.match(v))
-                            else v
-                        )
-                    )
-                    for k, v in dials.items()
-                }
+            dials = _sanitize_nested(
+                _parse_json(r.get("dials_json"), {}), repo_root=repo_root, enabled=sanitize_paths
+            )
+            changed_dials = _sanitize_nested(
+                _parse_json(r.get("changed_dials_json"), {}),
+                repo_root=repo_root,
+                enabled=sanitize_paths,
+            )
+            metrics = _sanitize_nested(
+                _parse_json(r.get("metrics_json"), {}), repo_root=repo_root, enabled=sanitize_paths
+            )
+            research_meta = _sanitize_nested(
+                _parse_json(r.get("research_meta_json"), {})
+                if "research_meta_json" in run_cols
+                else {},
+                repo_root=repo_root,
+                enabled=sanitize_paths,
+            )
             run_rec: dict[str, Any] = {
                 "run_id": r["run_id"],
                 "proposal_id": r.get("proposal_id"),
@@ -469,8 +612,8 @@ def _load_doe_ledger_readonly(
                 "dials": dials,
                 "changed_factors": _parse_json(r.get("changed_factors_json"), {}),
                 "changed_axes": _parse_json(r.get("changed_axes_json"), {}),
-                "changed_dials": _parse_json(r.get("changed_dials_json"), {}),
-                "metrics": _parse_json(r.get("metrics_json"), {}),
+                "changed_dials": changed_dials,
+                "metrics": metrics,
                 "primary_metric_name": r.get("primary_metric_name"),
                 "primary_score": r.get("primary_score"),
                 "total_tokens": r.get("total_tokens"),
@@ -490,31 +633,28 @@ def _load_doe_ledger_readonly(
                     if "secondary_parents_json" in run_cols
                     else []
                 ),
-                "research_meta": (
-                    _parse_json(r.get("research_meta_json"), {})
-                    if "research_meta_json" in run_cols
-                    else {}
-                ),
+                "research_meta": research_meta,
             }
             runs.append(run_rec)
 
         proposals: list[dict[str, Any]] = []
         for row in conn.execute("SELECT * FROM proposals ORDER BY started_at ASC, proposal_id ASC"):
             p = dict(row)
-            dials = _parse_json(p.get("dials_json"), {})
-            if sanitize_paths and isinstance(dials, dict):
-                dials = {
-                    k: (
-                        sanitize_endpoint_url(v, enabled=True)
-                        if k in {"base_url", "endpoint_url"}
-                        else (
-                            sanitize_path(v, repo_root=repo_root, enabled=True)
-                            if isinstance(v, str) and (v.startswith("/") or _WINDOWS_ABS_RE.match(v))
-                            else v
-                        )
-                    )
-                    for k, v in dials.items()
-                }
+            dials = _sanitize_nested(
+                _parse_json(p.get("dials_json"), {}), repo_root=repo_root, enabled=sanitize_paths
+            )
+            changed_dials = _sanitize_nested(
+                _parse_json(p.get("changed_dials_json"), {}),
+                repo_root=repo_root,
+                enabled=sanitize_paths,
+            )
+            research_meta = _sanitize_nested(
+                _parse_json(p.get("research_meta_json"), {})
+                if "research_meta_json" in prop_cols
+                else {},
+                repo_root=repo_root,
+                enabled=sanitize_paths,
+            )
             prop_rec: dict[str, Any] = {
                 "proposal_id": p["proposal_id"],
                 "track": p["track"],
@@ -532,7 +672,7 @@ def _load_doe_ledger_readonly(
                 "design_type": p.get("design_type"),
                 "changed_factors": _parse_json(p.get("changed_factors_json"), {}),
                 "changed_axes": _parse_json(p.get("changed_axes_json"), {}),
-                "changed_dials": _parse_json(p.get("changed_dials_json"), {}),
+                "changed_dials": changed_dials,
                 "hypothesis": p.get("hypothesis") or "",
                 "parent_diagnosis": p.get("parent_diagnosis") or "",
                 "parent_artifact": sanitize_path(
@@ -550,22 +690,34 @@ def _load_doe_ledger_readonly(
                     if "secondary_parents_json" in prop_cols
                     else []
                 ),
-                "research_meta": (
-                    _parse_json(p.get("research_meta_json"), {})
-                    if "research_meta_json" in prop_cols
-                    else {}
-                ),
+                "research_meta": research_meta,
             }
             proposals.append(prop_rec)
 
+        conn.execute("COMMIT")
+
+        schema_version = meta.get("schema_version", "wsp-doe-ledger/v3")
+        parked_benchmarks = sorted(_parse_json(meta.get("parked_benchmarks"), []))
+        # Hash the logical consistent transaction snapshot so WAL-committed updates always alter SHA-256.
+        logical_sha256 = canonical_payload_sha256(
+            {
+                "schema_version": schema_version,
+                "parked_benchmarks": parked_benchmarks,
+                "meta": meta,
+                "runs": runs,
+                "proposals": proposals,
+            }
+        )
         return {
-            "schema_version": meta.get("schema_version", "wsp-doe-ledger/v3"),
-            "parked_benchmarks": sorted(_parse_json(meta.get("parked_benchmarks"), [])),
+            "schema_version": schema_version,
+            "parked_benchmarks": parked_benchmarks,
             "runs": runs,
             "proposals": proposals,
-            "db_sha256": _sha256_file(resolved),
+            "db_sha256": logical_sha256,
         }
     finally:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
         conn.close()
 
 
@@ -736,6 +888,9 @@ def _build_node_from_run(
         "next_action": meta.get("next_action") or "",
         "termination_reason": None,
         "reconstructed_context": bool(meta.get("reconstructed_context", is_hist)),
+        "provenance_status": _derive_provenance_status(
+            is_historical=is_hist, research_meta=meta
+        ),
         "reconstructed_from": artifacts,
         "artifact_links": artifacts,
         "doe_run_id": run["run_id"],
@@ -1117,10 +1272,11 @@ def merge_telemetry_and_exceptions(
     telemetry: dict[str, Any] | None,
     *,
     now_iso: str | None = None,
+    sanitize_paths: bool = True,
 ) -> dict[str, Any]:
     """Attach telemetry to a snapshot, re-evaluate all 7 exception detectors, and refresh SHA-256."""
     merged = copy.deepcopy(snapshot)
-    norm_tel = _normalize_telemetry(telemetry)
+    norm_tel = _normalize_telemetry(telemetry, sanitize_paths=sanitize_paths)
     merged["telemetry"] = norm_tel
     merged["exceptions"] = evaluate_exceptions(merged, norm_tel, now_iso=now_iso)
     merged["snapshot_sha256"] = canonical_payload_sha256(merged)
@@ -1220,13 +1376,34 @@ def compile_snapshot(
         runs = ledger_data["runs"]
         proposal_by_id = {p["proposal_id"]: p for p in ledger_data["proposals"]}
 
-        # Merge recorded runs into nodes.
+        # Merge recorded runs into nodes (reconciling queued placeholders by stable match).
         for run in runs:
             rid = run["run_id"]
             existing = node_by_doe_run.get(rid) or node_by_id.get(rid)
+            if existing is None:
+                for cand in nodes:
+                    pm = cand.get("proposal_match")
+                    if (
+                        isinstance(pm, dict)
+                        and cand.get("status") in {"queued", "running"}
+                        and not cand.get("doe_run_id")
+                        and _matches_placeholder(pm, run)
+                    ):
+                        existing = cand
+                        break
             if existing is not None:
                 _enrich_node_with_run(existing, run, generated_at=gen_at)
                 existing["doe_run_id"] = rid
+                if run.get("proposal_id"):
+                    existing["proposal_id"] = run["proposal_id"]
+                score = run.get("primary_score")
+                mname = run.get("primary_metric_name") or "score"
+                if isinstance(score, (int, float)):
+                    existing["results"] = f"{mname}={score:.4g}" + (
+                        f", tokens={int(run['total_tokens']):,}"
+                        if isinstance(run.get("total_tokens"), (int, float))
+                        else ""
+                    )
                 node_by_doe_run[rid] = existing
             else:
                 new_node = _build_node_from_run(
@@ -1266,6 +1443,7 @@ def compile_snapshot(
                     if run.get("changed_factors")
                     else run.get("design_type") or "follow_up"
                 )
+                is_hist_edge = run.get("provenance_kind") == "historical"
                 edges.append(
                     {
                         "id": f"edge-ledger-{src_id}-to-{target_id}",
@@ -1281,7 +1459,10 @@ def compile_snapshot(
                         "experimental_delta": meta.get("what_changed_plain") or changed_txt,
                         "expected_learning": meta.get("expected_learning")
                         or (prop.get("hypothesis") if prop else f"Measure {run.get('primary_metric_name')} delta."),
-                        "reconstructed_context": run.get("provenance_kind") == "historical",
+                        "reconstructed_context": is_hist_edge,
+                        "provenance_status": _derive_provenance_status(
+                            is_historical=is_hist_edge, research_meta=meta
+                        ),
                         "reconstructed_from": [run["summary_file"]] if run.get("summary_file") else [],
                     }
                 )
@@ -1323,8 +1504,7 @@ def compile_snapshot(
                     if (
                         isinstance(pm, dict)
                         and n.get("status") == "queued"
-                        and pm.get("track") == prop["track"]
-                        and pm.get("benchmark") == prop["benchmark"]
+                        and _matches_placeholder(pm, prop)
                     ):
                         matched_node = n
                         break
@@ -1348,6 +1528,7 @@ def compile_snapshot(
                     node_id = prop["proposal_id"]
                     node_title = f"Active: {prop['benchmark']} ({prop['track']})"
                     dc = meta.get("decision_criteria") if isinstance(meta.get("decision_criteria"), dict) else {}
+                    prop_prov = _derive_provenance_status(is_historical=False, research_meta=meta)
                     new_active_node = {
                         "id": node_id,
                         "kind": "experiment",
@@ -1375,6 +1556,7 @@ def compile_snapshot(
                         "next_action": "Await completion and record into DoE ledger.",
                         "termination_reason": None,
                         "reconstructed_context": False,
+                        "provenance_status": prop_prov,
                         "reconstructed_from": [],
                         "artifact_links": [prop["parent_artifact"]] if prop.get("parent_artifact") else [],
                         "doe_run_id": None,
@@ -1401,6 +1583,7 @@ def compile_snapshot(
                                     or prop["design_type"],
                                     "expected_learning": meta.get("expected_learning") or prop.get("hypothesis") or "",
                                     "reconstructed_context": False,
+                                    "provenance_status": prop_prov,
                                     "reconstructed_from": [],
                                 }
                             )
@@ -1447,6 +1630,24 @@ def compile_snapshot(
                 )
             elif prop["status"] == "ABORTED":
                 aborted_proposals.append(prop)
+
+        # Reconcile any still-queued placeholder against matching ABORTED proposals.
+        for prop in aborted_proposals:
+            for n in nodes:
+                pm = n.get("proposal_match")
+                if (
+                    isinstance(pm, dict)
+                    and n.get("status") == "queued"
+                    and _matches_placeholder(pm, prop)
+                ):
+                    reason = str(prop.get("abort_reason") or "Aborted in DoE ledger.")
+                    n["status"] = "blocked" if _EVALUATOR_ERROR_RE.search(reason) else "parked"
+                    n["proposal_id"] = prop["proposal_id"]
+                    n["termination_reason"] = reason
+                    n["updated_at"] = _normalize_timestamp(
+                        prop.get("closed_at") or prop.get("started_at"), gen_at
+                    )
+                    break
 
     # Scan RunSession directories if provided.
     sessions: list[dict[str, Any]] = []
@@ -1664,7 +1865,7 @@ def compile_snapshot(
         n.pop("proposal_match", None)
 
     telemetry_raw = _read_json_safe(telemetry_path) if telemetry_path is not None else None
-    telemetry = _normalize_telemetry(telemetry_raw)
+    telemetry = _normalize_telemetry(telemetry_raw, repo_root=root, sanitize_paths=sanitize_paths)
 
     snapshot: dict[str, Any] = {
         "schema": SNAPSHOT_SCHEMA,

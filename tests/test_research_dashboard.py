@@ -247,7 +247,15 @@ def _create_fixture_db(path: Path, *, version: str = "v4") -> Path:
             "ablation",
             json.dumps({"swarm_bundle": ["agent_count"]}),
             json.dumps({"swarm": ["agent_count"]}),
-            json.dumps({"agent_count": {"from": 1, "to": 12}}),
+            json.dumps(
+                {
+                    "agent_count": {"from": 1, "to": 12},
+                    "base_url": {
+                        "from": "http://old-gateway.example.internal:8080/v1",
+                        "to": "http://new-gateway.example.internal:8080/v1",
+                    },
+                }
+            ),
             "12-agent 3-squad Swarm completes Test D matrix for Nanbeige-3B.",
             "Solo and ensemble_4 scored 0/200 on structured LWE.",
             "/Users/dev/work/wsp-workbench/docs/benchmarks/arm_i_factorial_summary.json",
@@ -577,3 +585,324 @@ def test_zero_material_change_accounting(tmp_path: Path) -> None:
     assert len(run_events) == 1
     assert run_events[0]["material_change"] is False
     assert snap["compute_summary"]["runs_without_material_change"] == 1
+
+
+def test_nested_sanitization_changed_dials_and_telemetry(tmp_path: Path) -> None:
+    db = _create_fixture_db(tmp_path / "experiments.sqlite", version="v4")
+    # Inject nested internal URLs and host paths into run changed_dials_json & research_meta_json.
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        """
+        UPDATE runs
+        SET changed_dials_json = ?, research_meta_json = ?
+        WHERE run_id = ?
+        """,
+        (
+            json.dumps(
+                {
+                    "base_url": {
+                        "from": "http://secret-a.example.internal:9000/v1",
+                        "to": "http://secret-b.example.internal:9000/v1",
+                    },
+                    "out_dir": {
+                        "from": "/Users/private/run1/out",
+                        "to": "/Users/private/run2/out",
+                    },
+                }
+            ),
+            json.dumps(
+                {
+                    "expected_learning": "Anchor baseline.",
+                    "nested_artifact": "/Users/private/scratch/trace.log",
+                    "endpoint": "http://secret-c.example.internal:8000/v1",
+                }
+            ),
+            "run-lwe-glimmer-30b-d18a4bac",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    telemetry_path = tmp_path / "telemetry.json"
+    telemetry_path.write_text(
+        json.dumps(
+            {
+                "available": True,
+                "collected_at": "2026-12-30T19:14:00Z",
+                "slices": [],
+                "nodes": [],
+                "workloads": [
+                    {
+                        "id": "wl-1",
+                        "name": "worker",
+                        "endpoint": "http://secret-wl.example.internal:8080/v1",
+                        "log_path": "/Users/private/logs/worker.log",
+                    }
+                ],
+                "queued_jobs": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    snap = compile_snapshot(
+        repo_root=REPO_ROOT,
+        doe_ledger_path=db,
+        telemetry_path=telemetry_path,
+        generated_at="2026-12-30T19:15:00Z",
+        sanitize_paths=True,
+    )
+    blob = json.dumps(snap)
+    assert "example.internal" not in blob
+    assert "/Users/private" not in blob
+    run_changed = snap["runs"][0]["changed_dials"]
+    assert run_changed["base_url"]["from"] == "endpoint:cluster-internal"
+    assert run_changed["base_url"]["to"] == "endpoint:cluster-internal"
+    assert run_changed["out_dir"]["to"] == "artifact:out"
+    assert snap["telemetry"]["workloads"][0]["endpoint"] == "endpoint:cluster-internal"
+    assert snap["telemetry"]["workloads"][0]["log_path"] == "artifact:worker.log"
+
+
+def test_placeholder_reconciles_to_completed_and_prevents_false_idle_alert(tmp_path: Path) -> None:
+    db = _create_fixture_db(tmp_path / "experiments.sqlite", version="v4")
+    # Transition prop-nanbeige-swarm12 from RUNNING -> RECORDED with a completed run row.
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "UPDATE proposals SET status = 'RECORDED', closed_at = '2026-12-30T19:33:00Z' WHERE proposal_id = 'prop-nanbeige-swarm12'"
+    )
+    dials_12 = json.dumps(
+        {
+            "benchmark": "lwe_structured_recovery",
+            "agent_count": 12,
+            "context_window": 65536,
+            "max_tokens": 16384,
+            "wall_clock_s": 1800,
+            "thinking_mode": "on",
+        }
+    )
+    conn.execute(
+        """
+        INSERT INTO runs (
+            run_id, proposal_id, track, benchmark, catalog_sha256, endpoint_url,
+            git_sha, run_hash, parent_run_id, design_id, design_type, provenance_kind,
+            dials_json, changed_factors_json, changed_axes_json, changed_dials_json,
+            metrics_json, primary_metric_name, primary_score, total_tokens, wall_s,
+            parity_ok, parity_report_sha256, verifier_ref, diagnosis, summary_file,
+            summary_sha256, recorded_at, question_id, variant_class,
+            secondary_parents_json, research_meta_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            "run-lwe-nanbeige-3b-swarm12-done",
+            "prop-nanbeige-swarm12",
+            "lwe-nanbeige-3b",
+            "lwe_structured_recovery",
+            "cat-sha-1",
+            "http://localhost:8080/v1",
+            "d305fd9",
+            "hash-nb-swarm12",
+            "run-lwe-nanbeige-3b-2378f461",
+            None,
+            "ablation",
+            "live",
+            dials_12,
+            json.dumps({"swarm_bundle": ["agent_count"]}),
+            json.dumps({"swarm": ["agent_count"]}),
+            json.dumps({"agent_count": {"from": 1, "to": 12}}),
+            json.dumps({"solved_count": 0}),
+            "score",
+            0.0,
+            6100000.0,
+            1812.0,
+            1,
+            "par-sha-2",
+            "judge/evaluator.py",
+            "Swarm_12 completed at 0/200 confirming competence floor.",
+            "/Users/dev/scratch/nanbeige-swarm12/summary.json",
+            "sum-sha-2",
+            "2026-12-30T19:33:00Z",
+            "Q5",
+            "ablation",
+            "[]",
+            "{}",
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    tel_available_no_jobs = tmp_path / "tel.json"
+    tel_available_no_jobs.write_text(
+        json.dumps(
+            {
+                "available": True,
+                "collected_at": "2026-12-30T19:34:00Z",
+                "slices": [{"id": "gpu-0", "name": "Slice 0", "status": "available"}],
+                "nodes": [],
+                "workloads": [],
+                "queued_jobs": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    snap = compile_snapshot(
+        repo_root=REPO_ROOT,
+        doe_ledger_path=db,
+        telemetry_path=tel_available_no_jobs,
+        generated_at="2026-12-30T19:35:00Z",
+    )
+    # Placeholder reconciled cleanly to completed; no duplicate node and no stale queued node!
+    node = next(n for n in snap["nodes"] if n["id"] == "exp-lwe-nanbeige-3b-swarm12")
+    assert node["status"] == "completed"
+    assert node["doe_run_id"] == "run-lwe-nanbeige-3b-swarm12-done"
+    assert not any(n["id"] == "run-lwe-nanbeige-3b-swarm12-done" for n in snap["nodes"])
+    assert not any(n["status"] == "queued" for n in snap["nodes"])
+    exc_types = {e["type"] for e in snap["exceptions"]}
+    assert "idle_capacity_with_queued_work" not in exc_types
+
+
+def test_wal_committed_update_changes_ledger_sha256(tmp_path: Path) -> None:
+    db = _create_fixture_db(tmp_path / "wal_experiments.sqlite", version="v4")
+    # Enable WAL mode and disable autocheckpoint so updates stay in -wal without altering main file.
+    conn = sqlite3.connect(str(db))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA wal_autocheckpoint=0")
+    conn.commit()
+
+    snap_before = compile_snapshot(
+        repo_root=REPO_ROOT, doe_ledger_path=db, generated_at="2026-12-30T19:15:00Z"
+    )
+    main_file_before = hashlib.sha256(db.read_bytes()).hexdigest()
+
+    # Commit a WAL-only update (main file stays untouched while -wal holds the new page).
+    conn.execute(
+        "UPDATE runs SET primary_score = 22.0 WHERE run_id = 'run-lwe-glimmer-30b-d18a4bac'"
+    )
+    conn.commit()
+    main_file_after = hashlib.sha256(db.read_bytes()).hexdigest()
+    assert main_file_after == main_file_before
+
+    snap_after = compile_snapshot(
+        repo_root=REPO_ROOT, doe_ledger_path=db, generated_at="2026-12-30T19:15:00Z"
+    )
+    conn.close()
+
+    assert snap_after["runs"][0]["primary_score"] == 22.0
+    assert snap_after["sources"]["doe_ledger"]["sha256"] != snap_before["sources"]["doe_ledger"]["sha256"]
+    assert snap_after["snapshot_sha256"] != snap_before["snapshot_sha256"]
+
+
+def test_synthesized_live_edges_require_affirmative_preregistration(tmp_path: Path) -> None:
+    db = _create_fixture_db(tmp_path / "experiments.sqlite", version="v4")
+    conn = sqlite3.connect(str(db))
+    dials = json.dumps({"benchmark": "lwe_structured_recovery", "context_window": 65536})
+    for rid, pid, meta_json in (
+        ("run-live-inferred", "prop-inferred", "{}"),
+        ("run-live-prereg", "prop-prereg", json.dumps({"preregistered": True})),
+    ):
+        conn.execute(
+            """
+            INSERT INTO proposals (
+                proposal_id, track, benchmark, catalog_sha256, status, owner, fence_token,
+                heartbeat_at, endpoint_url, git_sha, run_hash, parent_run_id, design_id,
+                design_type, changed_factors_json, changed_axes_json, changed_dials_json,
+                hypothesis, parent_diagnosis, parent_artifact, parent_artifact_sha256,
+                override_reason, dials_json, started_at, closed_at, abort_reason,
+                question_id, variant_class, secondary_parents_json, research_meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                pid,
+                "lwe-glimmer-30b",
+                "lwe_structured_recovery",
+                "cat-sha-1",
+                "RECORDED",
+                "scheduler",
+                10,
+                "2026-12-30T19:10:00Z",
+                "http://localhost:8080/v1",
+                "d305fd9",
+                f"hash-{rid}",
+                "run-lwe-glimmer-30b-d18a4bac",
+                None,
+                "ablation",
+                json.dumps({"temperature": ["temperature"]}),
+                json.dumps({"decoding": ["temperature"]}),
+                json.dumps({"temperature": {"from": 0.6, "to": 0.7}}),
+                "Test temperature sensitivity.",
+                "Parent baseline established.",
+                "",
+                "",
+                "",
+                dials,
+                "2026-12-30T19:00:00Z",
+                "2026-12-30T19:10:00Z",
+                None,
+                "Q5",
+                "parameter_sensitivity",
+                "[]",
+                meta_json,
+            ),
+        )
+        conn.execute(
+            """
+            INSERT INTO runs (
+                run_id, proposal_id, track, benchmark, catalog_sha256, endpoint_url,
+                git_sha, run_hash, parent_run_id, design_id, design_type, provenance_kind,
+                dials_json, changed_factors_json, changed_axes_json, changed_dials_json,
+                metrics_json, primary_metric_name, primary_score, total_tokens, wall_s,
+                parity_ok, parity_report_sha256, verifier_ref, diagnosis, summary_file,
+                summary_sha256, recorded_at, question_id, variant_class,
+                secondary_parents_json, research_meta_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                rid,
+                pid,
+                "lwe-glimmer-30b",
+                "lwe_structured_recovery",
+                "cat-sha-1",
+                "http://localhost:8080/v1",
+                "d305fd9",
+                f"hash-{rid}",
+                "run-lwe-glimmer-30b-d18a4bac",
+                None,
+                "ablation",
+                "live",
+                dials,
+                json.dumps({"temperature": ["temperature"]}),
+                json.dumps({"decoding": ["temperature"]}),
+                json.dumps({"temperature": {"from": 0.6, "to": 0.7}}),
+                "{}",
+                "score",
+                22.0,
+                500000.0,
+                900.0,
+                1,
+                "par-sha-1",
+                "judge/evaluator.py",
+                "Completed sensitivity run.",
+                "",
+                "sum-sha-x",
+                "2026-12-30T19:10:00Z",
+                "Q5",
+                "parameter_sensitivity",
+                "[]",
+                meta_json,
+            ),
+        )
+    conn.commit()
+    conn.close()
+
+    snap = compile_snapshot(
+        repo_root=REPO_ROOT, doe_ledger_path=db, generated_at="2026-12-30T19:15:00Z"
+    )
+    edge_inferred = next(e for e in snap["edges"] if e["target"] == "run-live-inferred")
+    edge_prereg = next(e for e in snap["edges"] if e["target"] == "run-live-prereg")
+    node_inferred = next(n for n in snap["nodes"] if n["id"] == "run-live-inferred")
+    node_prereg = next(n for n in snap["nodes"] if n["id"] == "run-live-prereg")
+
+    assert edge_inferred["provenance_status"] == "inferred"
+    assert node_inferred["provenance_status"] == "inferred"
+    assert edge_prereg["provenance_status"] == "preregistered"
+    assert node_prereg["provenance_status"] == "preregistered"

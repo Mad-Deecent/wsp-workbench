@@ -537,10 +537,19 @@
     if (node.variant_class) {
       badges.appendChild(el("span", "badge badge-purple", node.variant_class));
     }
-    if (node.reconstructed_context) {
-      badges.appendChild(el("span", "badge badge-amber", "Reconstructed context"));
-    } else if (!node._isCluster) {
-      badges.appendChild(el("span", "badge badge-emerald", "Preregistered / live"));
+    if (!node._isCluster) {
+      const prov = node.reconstructed_context
+        ? "reconstructed"
+        : node.provenance_status || "unknown";
+      if (prov === "reconstructed") {
+        badges.appendChild(el("span", "badge badge-amber", "Reconstructed context"));
+      } else if (prov === "preregistered") {
+        badges.appendChild(el("span", "badge badge-emerald", "Preregistered"));
+      } else if (prov === "inferred") {
+        badges.appendChild(el("span", "badge badge-cyan", "Inferred from ledger"));
+      } else {
+        badges.appendChild(el("span", "badge badge-slate", "Provenance unknown"));
+      }
     }
     body.appendChild(badges);
 
@@ -639,10 +648,17 @@
 
     const badges = el("div", "inspector-badges");
     badges.appendChild(el("span", "badge badge-cyan", edge.branch_type || "follow_up"));
-    if (edge.reconstructed_context) {
+    const edgeProv = edge.reconstructed_context
+      ? "reconstructed"
+      : edge.provenance_status || "unknown";
+    if (edgeProv === "reconstructed") {
       badges.appendChild(el("span", "badge badge-amber", "Reconstructed context"));
-    } else {
+    } else if (edgeProv === "preregistered") {
       badges.appendChild(el("span", "badge badge-emerald", "Preregistered"));
+    } else if (edgeProv === "inferred") {
+      badges.appendChild(el("span", "badge badge-cyan", "Inferred from ledger"));
+    } else {
+      badges.appendChild(el("span", "badge badge-slate", "Provenance unknown"));
     }
     body.appendChild(badges);
 

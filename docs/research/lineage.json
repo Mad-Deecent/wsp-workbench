@@ -45,7 +45,10 @@
         "Does a complementary dual-Cartridge 8B Swarm (orchestrator/planner + math/coding solver) beat base, random control, and single-Cartridge Swarms on multi-step tasks? (Test A)",
         "Does role-matched Cartridge assignment beat role-shuffled Cartridges (C vs C') on continuous optimization? (Test E)"
       ],
-      "open_tests": ["Test A", "Test E"],
+      "open_tests": [
+        "Test A",
+        "Test E"
+      ],
       "updated_at": "2026-12-30T17:48:03Z"
     },
     {
@@ -83,7 +86,10 @@
         "Does canary-gated online exploration beat a frozen Ensemble under matched total compute including Canary Gate overhead? (Hypothesis A / Test B)",
         "Does telemetry-guided proposal selection beat a matched-schedule placebo under identical attempt opportunities? (Hypothesis B / Test B)"
       ],
-      "open_tests": ["Test B", "Test E"],
+      "open_tests": [
+        "Test B",
+        "Test E"
+      ],
       "updated_at": "2026-12-30T17:48:02Z"
     },
     {
@@ -103,7 +109,12 @@
         "Does Nanbeige4.3-3B swarm_12 break the 0/200 floor on structured LWE, or are domain Cartridges / solver tools required?",
         "Do specialist Cartridges and Swarms achieve verified improvements on C99 (Test C1), Lean4 (Test C2), and temporally clean AHC contests (Test E)?"
       ],
-      "open_tests": ["Test C1", "Test C2", "Test D", "Test E"],
+      "open_tests": [
+        "Test C1",
+        "Test C2",
+        "Test D",
+        "Test E"
+      ],
       "updated_at": "2026-12-30T19:02:48Z"
     },
     {
@@ -117,7 +128,10 @@
       "unresolved_questions": [
         "If online adaptation fails to beat frozen Ensembles once Canary Gate compute is charged, we pivot to verified static Ensembles plus harness improvements (Test B / Test E arm E vs D)."
       ],
-      "open_tests": ["Test B", "Test E"],
+      "open_tests": [
+        "Test B",
+        "Test E"
+      ],
       "updated_at": "2026-12-30T17:48:02Z"
     },
     {
@@ -131,7 +145,10 @@
       "unresolved_questions": [
         "Does telemetry guidance add value over randomized canary-gated exploration under identical attempt schedules? (Test B / Test E)"
       ],
-      "open_tests": ["Test B", "Test E"],
+      "open_tests": [
+        "Test B",
+        "Test E"
+      ],
       "updated_at": "2026-12-30T17:48:02Z"
     }
   ],
@@ -161,11 +178,18 @@
       "next_action": "Test multi-Cartridge composition and multi-agent Swarms (Q2 / Test A).",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-28T00:00:00Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-track1-base",
@@ -192,11 +216,17 @@
       "next_action": "Compare against spectrum-matched random control and specialist Cartridges.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/track1_holdout_summary.json", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/benchmarks/track1_holdout_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/track1_holdout_summary.json",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/track1_holdout_summary.json"
+      ],
       "doe_run_id": "hist-track1-base",
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-track1-randctrl_r16",
@@ -223,11 +253,16 @@
       "next_action": "Compare specialist oe-tapered-safe-r16 against both base and random control.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/track1_holdout_summary.json"],
-      "artifact_links": ["docs/benchmarks/track1_holdout_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/track1_holdout_summary.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/track1_holdout_summary.json"
+      ],
       "doe_run_id": "hist-track1-randctrl_r16",
       "updated_at": "2026-12-30T17:48:04Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-track1-oe_r16",
@@ -254,11 +289,17 @@
       "next_action": "Record Q1 finding and advance to multi-agent team / Swarm tests (Q2).",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/track1_holdout_summary.json", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/benchmarks/track1_holdout_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/track1_holdout_summary.json",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/track1_holdout_summary.json"
+      ],
       "doe_run_id": "hist-track1-oe_r16",
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "find-q1-pure-rl-transfer",
@@ -285,11 +326,20 @@
       "next_action": "Test team collaboration & role specialization (Q2 / Test A).",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/benchmarks/track1_holdout_summary.json", "docs/findings/2026-12-28-qwen3.json"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md", "docs/benchmarks/track1_holdout_summary.json", "docs/findings/2026-12-28-qwen3.json"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/benchmarks/track1_holdout_summary.json",
+        "docs/findings/2026-12-28-qwen3.json"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/benchmarks/track1_holdout_summary.json",
+        "docs/findings/2026-12-28-qwen3.json"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:04Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hyp-q2-swarm-synergy",
@@ -316,11 +366,18 @@
       "next_action": "Run Test A on Qwen/Qwen3-8B with complementary planner + solver Cartridges.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/benchmarks/arm_i_factorial_summary.json", "docs/benchmarks/arm_j_summary.json"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/benchmarks/arm_i_factorial_summary.json",
+        "docs/benchmarks/arm_j_summary.json"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-arm-i-a-base-indep",
@@ -328,7 +385,7 @@
       "status": "completed",
       "question_id": "Q2",
       "variant_class": "new_hypothesis",
-      "title": "Arm I (2x2 Factorial): A — Base Independent (1.5B)",
+      "title": "Arm I (2x2 Factorial): A \u2014 Base Independent (1.5B)",
       "plain_english_summary": "3 independent untouched 1.5B agents voting on 30 math tasks (no message board, no Cartridge).",
       "hypothesis": "Baseline cell of 2x2 factorial isolating weights x collaboration.",
       "prior_evidence": "Single-agent Q1 results established 1.5B baseline behavior.",
@@ -347,11 +404,16 @@
       "next_action": "Compare against WSP indep (B), Base collab (C), and WSP collab (D).",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json"],
-      "artifact_links": ["docs/benchmarks/arm_i_factorial_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
       "doe_run_id": "hist-arm-i-a-base-indep",
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-arm-i-b-wsp-indep",
@@ -359,7 +421,7 @@
       "status": "completed",
       "question_id": "Q2",
       "variant_class": "ablation",
-      "title": "Arm I (2x2 Factorial): B — WSP Cartridge Independent (1.5B)",
+      "title": "Arm I (2x2 Factorial): B \u2014 WSP Cartridge Independent (1.5B)",
       "plain_english_summary": "3 independent OE-R16 Cartridge agents without collaboration on 30 math tasks.",
       "hypothesis": "Adding OE-R16 Cartridge alone increases vote@3 over base independent.",
       "prior_evidence": "Arm I cell A (base indep) scored 26.7% vote@3.",
@@ -378,11 +440,16 @@
       "next_action": "Compare with collaborative cells C and D.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json"],
-      "artifact_links": ["docs/benchmarks/arm_i_factorial_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
       "doe_run_id": "hist-arm-i-b-wsp-indep",
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-arm-i-c-base-collab",
@@ -390,7 +457,7 @@
       "status": "completed",
       "question_id": "Q2",
       "variant_class": "ablation",
-      "title": "Arm I (2x2 Factorial): C — Base Collaborative (1.5B)",
+      "title": "Arm I (2x2 Factorial): C \u2014 Base Collaborative (1.5B)",
       "plain_english_summary": "3 collaborating untouched base agents sharing a message board on 30 math tasks.",
       "hypothesis": "Message-board collaboration alone improves vote@3 over independent base agents.",
       "prior_evidence": "Arm I cell A scored 26.7% vote@3.",
@@ -409,11 +476,16 @@
       "next_action": "Evaluate cell D (WSP + collaboration).",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json"],
-      "artifact_links": ["docs/benchmarks/arm_i_factorial_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
       "doe_run_id": "hist-arm-i-c-base-collab",
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-arm-i-d-wsp-collab",
@@ -421,7 +493,7 @@
       "status": "completed",
       "question_id": "Q2",
       "variant_class": "ablation",
-      "title": "Arm I (2x2 Factorial): D — WSP Cartridge Collaborative (1.5B)",
+      "title": "Arm I (2x2 Factorial): D \u2014 WSP Cartridge Collaborative (1.5B)",
       "plain_english_summary": "3 collaborating OE-R16 Cartridge agents reached 50.0% vote@3 (highest cell, 179.16s/solve), with statistically significant D-C agent accuracy (+18.9 pp, p=0.0224) but non-significant collaboration step (+6.7 pp, p=0.6784).",
       "hypothesis": "Combining OE-R16 Cartridge with message-board collaboration achieves the highest solve rate and lowest cost per solve.",
       "prior_evidence": "Cell A (26.7%), Cell B (43.3%), Cell C (26.7%).",
@@ -440,11 +512,17 @@
       "next_action": "Test homogeneous vs mixed-Cartridge teams (Arm J) and plan 8B dual-role Test A.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/benchmarks/arm_i_factorial_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
       "doe_run_id": "hist-arm-i-d-wsp-collab",
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-arm-j-homo-s3407",
@@ -471,11 +549,16 @@
       "next_action": "Compare directly with heterogeneous 3-Cartridge team.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_j_summary.json"],
-      "artifact_links": ["docs/benchmarks/arm_j_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/arm_j_summary.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/arm_j_summary.json"
+      ],
       "doe_run_id": "hist-arm-j-homo-s3407",
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-arm-j-hetero-s3407",
@@ -502,11 +585,17 @@
       "next_action": "Design Test A on 8B with complementary planner/tool + coding/math subtasks.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_j_summary.json", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/benchmarks/arm_j_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/arm_j_summary.json",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/arm_j_summary.json"
+      ],
       "doe_run_id": "hist-arm-j-hetero-s3407",
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-smolswarm-n20-parallel",
@@ -533,11 +622,18 @@
       "next_action": "Run parallel-iter and team arms on identical 20 tasks.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/smallmath_n20_report.md", "docs/benchmarks/smallmath_n20_summary.json"],
-      "artifact_links": ["docs/benchmarks/smallmath_n20_report.md", "docs/benchmarks/smallmath_n20_summary.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/smallmath_n20_report.md",
+        "docs/benchmarks/smallmath_n20_summary.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/smallmath_n20_report.md",
+        "docs/benchmarks/smallmath_n20_summary.json"
+      ],
       "doe_run_id": "hist-smolswarm-n20-parallel",
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-smolswarm-n20-parallel-iter",
@@ -564,11 +660,16 @@
       "next_action": "Compare head-to-head against collaborative team arm.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/smallmath_n20_report.md"],
-      "artifact_links": ["docs/benchmarks/smallmath_n20_report.md"],
+      "reconstructed_from": [
+        "docs/benchmarks/smallmath_n20_report.md"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/smallmath_n20_report.md"
+      ],
       "doe_run_id": "hist-smolswarm-n20-parallel-iter",
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-smolswarm-n20-team",
@@ -590,16 +691,22 @@
         "stop": "Do not claim team synergy over independent iteration on single-shot math without complementary roles."
       },
       "results": "Vote@4 = 60.0% (12/20), Pass@4 = 60.0%, vs parallel-iter McNemar p=1.0000, total_tokens = 12,058,874.",
-      "interpretation": "Team beat single-shot parallel cleanly, but tied iterative independent agents — reinforcing that collaboration pays off most when tasks decompose across distinct roles/subproblems.",
+      "interpretation": "Team beat single-shot parallel cleanly, but tied iterative independent agents \u2014 reinforcing that collaboration pays off most when tasks decompose across distinct roles/subproblems.",
       "limitations": "Single-problem math tasks have weak division-of-labor structure.",
       "next_action": "Test complementary 8B Cartridges (Test A) and decomposable multi-family LWE recovery (Test D).",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/smallmath_n20_report.md", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/benchmarks/smallmath_n20_report.md"],
+      "reconstructed_from": [
+        "docs/benchmarks/smallmath_n20_report.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/smallmath_n20_report.md"
+      ],
       "doe_run_id": "hist-smolswarm-n20-team",
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "find-q2-1p5b-directional",
@@ -626,11 +733,19 @@
       "next_action": "Execute Test A and Test E controlled ladder.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/benchmarks/arm_i_factorial_summary.json", "docs/benchmarks/arm_j_summary.json", "docs/benchmarks/smallmath_n20_report.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/benchmarks/arm_i_factorial_summary.json",
+        "docs/benchmarks/arm_j_summary.json",
+        "docs/benchmarks/smallmath_n20_report.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:03Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hyp-q3-static-evolution",
@@ -657,11 +772,18 @@
       "next_action": "Keep circle packing parked unless owner explicitly approves an unchoked thinking-mode revisit.",
       "termination_reason": "Parked after thinking-off N=6 showed non-significant primary best_score (p_2s=0.2500) and thinking-on had a 72/72 truncation confound.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json", "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-cp-think6k-base",
@@ -688,11 +810,17 @@
       "next_action": "Diagnose truncation confound and run zero-truncation control cohort.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/circle_packing_qwen3_8b_static.json", "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"],
-      "artifact_links": ["docs/benchmarks/circle_packing_qwen3_8b_static.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/circle_packing_qwen3_8b_static.json",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/circle_packing_qwen3_8b_static.json"
+      ],
       "doe_run_id": "hist-cp-think6k-base",
       "updated_at": "2026-12-30T00:00:00Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-cp-think6k-cartridge",
@@ -719,11 +847,18 @@
       "next_action": "Run thinking-disabled zero-truncation cohort (seeds 707-1203) to eliminate truncation confound.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/circle_packing_qwen3_8b_static.json", "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"],
-      "artifact_links": ["docs/benchmarks/circle_packing_qwen3_8b_static.json", "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/circle_packing_qwen3_8b_static.json",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/circle_packing_qwen3_8b_static.json",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"
+      ],
       "doe_run_id": "hist-cp-think6k-cartridge",
       "updated_at": "2026-12-30T00:00:00Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-cp-nothink6k-base",
@@ -750,11 +885,17 @@
       "next_action": "Compare against thinking-off randctrl and math Cartridge on paired seeds 707-1203.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/circle_packing_qwen3_8b_nothink_swarm.json", "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"],
-      "artifact_links": ["docs/benchmarks/circle_packing_qwen3_8b_nothink_swarm.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/circle_packing_qwen3_8b_nothink_swarm.json",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/circle_packing_qwen3_8b_nothink_swarm.json"
+      ],
       "doe_run_id": "hist-cp-nothink6k-base",
       "updated_at": "2026-12-30T00:00:00Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hist-cp-nothink6k-cartridge",
@@ -781,11 +922,18 @@
       "next_action": "Park circle_packing_n26 and move compute to Test D, Test A, and Test E.",
       "termination_reason": null,
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/circle_packing_qwen3_8b_nothink_swarm.json", "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"],
-      "artifact_links": ["docs/benchmarks/circle_packing_qwen3_8b_nothink_swarm.json", "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"],
+      "reconstructed_from": [
+        "docs/benchmarks/circle_packing_qwen3_8b_nothink_swarm.json",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"
+      ],
+      "artifact_links": [
+        "docs/benchmarks/circle_packing_qwen3_8b_nothink_swarm.json",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"
+      ],
       "doe_run_id": "hist-cp-nothink6k-cartridge",
       "updated_at": "2026-12-30T00:00:00Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "find-q3-cp-parked",
@@ -812,11 +960,18 @@
       "next_action": "Redirect compute to real domains (Test D LWE, Test A 8B Swarm, Test E AHC).",
       "termination_reason": "Parked by design: thinking-on was confounded by 72/72 control truncations and thinking-off N=6 did not reach alpha=0.05 on primary best_score.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json", "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "retired-cp-think6k-confound",
@@ -828,7 +983,7 @@
       "plain_english_summary": "Imposing a 6,144-token completion cap with thinking enabled caused 72/72 truncations on control arms. Retired across all future reasoning benchmarks in favor of native-context ceilings.",
       "hypothesis": "Low completion caps on thinking models confound capability with verbosity.",
       "prior_evidence": "72/72 base and random-control truncations in hist-cp-think6k-*.",
-      "remaining_uncertainty": "None — protocol retired and enforced mechanically by DoE anti-sabotage gates.",
+      "remaining_uncertainty": "None \u2014 protocol retired and enforced mechanically by DoE anti-sabotage gates.",
       "why_running": "Record why low completion caps were banned.",
       "what_changed_plain": "Retired arbitrary low max_tokens caps on thinking benchmarks.",
       "expected_learning": "Treat token spend as an observed metric near native context ceiling.",
@@ -843,11 +998,17 @@
       "next_action": "Apply unchoked native-context ceilings on Test D, Test C2, and Test E.",
       "termination_reason": "Retired protocol: 6K cap truncated 72/72 control attempts, invalidating capability comparisons.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "retired-cp-rect",
@@ -871,14 +1032,19 @@
       "results": "Retired during pre-unification screening (detailed logs unverified in-repo).",
       "interpretation": "Out of scope for current research wave.",
       "limitations": "Pre-unification logs not stored in this repo.",
-      "next_action": "None — kept retired.",
+      "next_action": "None \u2014 kept retired.",
       "termination_reason": "Retired after pre-unification screening; blocked in DoE ledger parked_benchmarks.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "retired-heilbronn",
@@ -902,14 +1068,19 @@
       "results": "Retired during pre-unification screening (detailed logs unverified in-repo).",
       "interpretation": "Out of scope for current research wave.",
       "limitations": "Pre-unification logs not stored in this repo.",
-      "next_action": "None — kept retired.",
+      "next_action": "None \u2014 kept retired.",
       "termination_reason": "Retired after pre-unification screening; blocked in DoE ledger parked_benchmarks.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "retired-kissing-11d",
@@ -933,14 +1104,19 @@
       "results": "Plateaued at 220 in pre-unification screening (detailed logs unverified in-repo).",
       "interpretation": "Insufficient optimization headroom for differentiating arms.",
       "limitations": "Pre-unification logs not stored in this repo.",
-      "next_action": "None — kept retired.",
+      "next_action": "None \u2014 kept retired.",
       "termination_reason": "Retired after plateauing at 220 during pre-unification screening.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "reconstructed"
     },
     {
       "id": "hyp-charter-a-online-adapt",
@@ -967,11 +1143,18 @@
       "next_action": "Run Test B or Test E arm E vs D.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "hyp-charter-b-guided-telemetry",
@@ -998,11 +1181,18 @@
       "next_action": "Evaluate alongside Hypothesis A in Test B.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T17:48:02Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "hyp-q5-collab-lwe",
@@ -1029,11 +1219,16 @@
       "next_action": "Complete Nanbeige-3B swarm_12 cell, then decide on Cartridge/tool follow-up.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:02:48Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "run-lwe-glimmer-30b-d18a4bac",
@@ -1060,11 +1255,16 @@
       "next_action": "Advance to 4-agent collaborative Ensemble (ensemble_4).",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": "run-lwe-glimmer-30b-d18a4bac",
       "updated_at": "2026-12-30T18:00:56Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "run-lwe-glimmer-30b-9beafcda",
@@ -1091,11 +1291,16 @@
       "next_action": "Scale to 12-agent 3-squad Swarm (swarm_12).",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": "run-lwe-glimmer-30b-9beafcda",
       "updated_at": "2026-12-30T18:31:55Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "run-lwe-glimmer-30b-13c43c99",
@@ -1104,7 +1309,7 @@
       "question_id": "Q5",
       "variant_class": "ablation",
       "title": "Test D (Glimmer-30B): swarm_12 (86/200, 43.0%)",
-      "plain_english_summary": "12-agent multi-Ensemble Swarm (3 specialist 4-agent squads: sparse, dense-lattice, small-matrix) solved 86/200 verified witnesses — exactly 2.0x solo_1 and +31 over ensemble_4.",
+      "plain_english_summary": "12-agent multi-Ensemble Swarm (3 specialist 4-agent squads: sparse, dense-lattice, small-matrix) solved 86/200 verified witnesses \u2014 exactly 2.0x solo_1 and +31 over ensemble_4.",
       "hypothesis": "12-agent multi-Ensemble Swarm beats both solo_1 (43/200) and ensemble_4 (55/200) via family-level division of labor.",
       "prior_evidence": "solo_1 solved 43/200; ensemble_4 solved 55/200.",
       "remaining_uncertainty": "Whether scaling from 1 squad to 3 specialist squads continues scaling or saturates on coordination overhead.",
@@ -1122,11 +1327,16 @@
       "next_action": "Synthesize with Nanbeige-3B track and evaluate Cartridge/tool-augmented follow-ups.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": "run-lwe-glimmer-30b-13c43c99",
       "updated_at": "2026-12-30T19:02:48Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "run-lwe-nanbeige-3b-2378f461",
@@ -1153,11 +1363,16 @@
       "next_action": "Test ensemble_4 to see if role division rescues the 0/200 floor.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": "run-lwe-nanbeige-3b-2378f461",
       "updated_at": "2026-12-30T18:00:56Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "run-lwe-nanbeige-3b-96b3e02a",
@@ -1184,11 +1399,16 @@
       "next_action": "Complete final preregistered swarm_12 cell for Nanbeige-3B.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": "run-lwe-nanbeige-3b-96b3e02a",
       "updated_at": "2026-12-30T18:31:43Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "exp-lwe-nanbeige-3b-swarm12",
@@ -1215,15 +1435,24 @@
       "next_action": "Merge final count into Test D finding and decide on Cartridge/tool follow-up.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "proposal_match": {
         "track": "lwe-nanbeige-3b",
-        "benchmark": "lwe_structured_recovery"
+        "benchmark": "lwe_structured_recovery",
+        "design_type": "ablation",
+        "dials_match": {
+          "agent_count": 12
+        }
       },
       "updated_at": "2026-12-30T19:02:48Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "find-q5-test-d-lwe-scaling",
@@ -1250,11 +1479,16 @@
       "next_action": "Await final Nanbeige-3B swarm_12 check and choose next wave (Test A, Test C1/C2, or Test E).",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:02:48Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "retired-nanbeige-lwe-floor",
@@ -1281,11 +1515,16 @@
       "next_action": "Explore open-lwe-cartridges-tools if pursuing small-model LWE.",
       "termination_reason": "Prompt-only 3B hit a 0/200 competence floor across solo_1 and ensemble_4.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T18:31:43Z",
-      "unexplored": false
+      "unexplored": false,
+      "provenance_status": "preregistered"
     },
     {
       "id": "open-test-a-8b-dual-cartridge",
@@ -1312,11 +1551,16 @@
       "next_action": "Preregister task suite and paired statistical decision rule.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
-      "unexplored": true
+      "unexplored": true,
+      "provenance_status": "preregistered"
     },
     {
       "id": "open-test-b-online-adaptation",
@@ -1343,11 +1587,18 @@
       "next_action": "Pair with a qualified continuous optimization task (or Test E Phase 2).",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
-      "unexplored": true
+      "unexplored": true,
+      "provenance_status": "preregistered"
     },
     {
       "id": "open-test-c1-c99-binary-fuse",
@@ -1374,11 +1625,16 @@
       "next_action": "Verify C99 sandbox baseline check before GPU spend.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
-      "unexplored": true
+      "unexplored": true,
+      "provenance_status": "preregistered"
     },
     {
       "id": "open-test-c2-lean4-prover",
@@ -1405,11 +1661,16 @@
       "next_action": "Screen donor checkpoints with wsp weights check and verify Lean4 sandbox.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
-      "unexplored": true
+      "unexplored": true,
+      "provenance_status": "preregistered"
     },
     {
       "id": "open-test-e-ahc-ladder",
@@ -1436,11 +1697,16 @@
       "next_action": "Freeze untouched confirmation task and run Phase 0 Qualification Gate.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:10:00Z",
-      "unexplored": true
+      "unexplored": true,
+      "provenance_status": "preregistered"
     },
     {
       "id": "open-unchoked-cp-thinking",
@@ -1467,11 +1733,16 @@
       "next_action": "Await human decision (dec-reopen-cp-unchoked).",
       "termination_reason": "Parked unless explicitly reopened by owner.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:00:00Z",
-      "unexplored": true
+      "unexplored": true,
+      "provenance_status": "inferred"
     },
     {
       "id": "open-lwe-cartridges-tools",
@@ -1498,11 +1769,16 @@
       "next_action": "Evaluate during next-wave prioritization decision.",
       "termination_reason": null,
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"],
-      "artifact_links": ["docs/EXPERIMENT_TRACKER.md"],
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "artifact_links": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
       "doe_run_id": null,
       "updated_at": "2026-12-30T19:05:00Z",
-      "unexplored": true
+      "unexplored": true,
+      "provenance_status": "inferred"
     }
   ],
   "edges": [
@@ -1517,7 +1793,10 @@
       "experimental_delta": "Evaluated frozen 1.5B base model on held-out 30-task suite (2 seeds).",
       "expected_learning": "Anchor holdout floor before testing random control and specialist Cartridges.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/track1_holdout_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/track1_holdout_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-track1-base-to-randctrl",
@@ -1530,7 +1809,10 @@
       "experimental_delta": "Added rank-16 random LoRA matched to oe-tapered-safe-r16 singular spectrum.",
       "expected_learning": "Rule out non-directional perturbation noise per NFR-01.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/track1_holdout_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/track1_holdout_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-track1-base-to-oe-r16",
@@ -1543,7 +1825,10 @@
       "experimental_delta": "Applied oe-tapered-safe-r16 Cartridge to frozen 1.5B base.",
       "expected_learning": "Quantify specialist holdout solve-rate and wall-time gain.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/track1_holdout_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/track1_holdout_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-track1-randctrl-to-q1-finding",
@@ -1556,7 +1841,11 @@
       "experimental_delta": "Paired comparison of random control against specialist Cartridge.",
       "expected_learning": "Verify transfer is directional rather than spectral noise.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/track1_holdout_summary.json", "docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/benchmarks/track1_holdout_summary.json",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-track1-oe-to-q1-finding",
@@ -1569,7 +1858,11 @@
       "experimental_delta": "Converged holdout evidence across 1.5B, 7B, and 8B pure-RL scorecards.",
       "expected_learning": "Confirm Q1 Supported and bound applicability to pure-RL donors.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/findings/2026-12-28-qwen3.json"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/findings/2026-12-28-qwen3.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-q1-finding-to-q2-hyp",
@@ -1582,7 +1875,10 @@
       "experimental_delta": "Designed multi-agent 2x2 factorial, team-mix, and 9B team benchmarks.",
       "expected_learning": "Isolate weight lift vs collaboration lift vs role diversity.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-hyp-q2-to-arm-i-a",
@@ -1595,7 +1891,10 @@
       "experimental_delta": "Ran 3 independent base agents across 30 math tasks.",
       "expected_learning": "Reference cell for 2x2 factorial contrasts.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-arm-i-a-to-b",
@@ -1608,7 +1907,10 @@
       "experimental_delta": "Added OE-R16 Cartridge while keeping agents independent (0 messages).",
       "expected_learning": "Quantify weight-space lift without collaboration.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-arm-i-a-to-c",
@@ -1621,7 +1923,10 @@
       "experimental_delta": "Enabled 90 message-board exchanges while keeping base weights.",
       "expected_learning": "Test whether collaboration alone helps weak base agents.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-arm-i-b-to-d",
@@ -1634,7 +1939,10 @@
       "experimental_delta": "Added 90 message-board exchanges to 3 OE-R16 agents.",
       "expected_learning": "Test WSP collaboration step (D - B).",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-arm-i-c-to-d",
@@ -1647,7 +1955,10 @@
       "experimental_delta": "Swapped base weights -> OE-R16 under active message-board collaboration.",
       "expected_learning": "Measure D - C contrast (+18.9 pp agent_acc, p=0.0224) and interaction.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_i_factorial_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-arm-i-d-to-arm-j-homo",
@@ -1660,7 +1971,10 @@
       "experimental_delta": "Carried homogeneous OE-R16 team across 2 seeds (pooled N=60) as Arm J control.",
       "expected_learning": "Reference accuracy and token cost for team-diversity comparison.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_j_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/arm_j_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-arm-j-homo-to-hetero",
@@ -1673,7 +1987,10 @@
       "experimental_delta": "Replaced agents 2 & 3 with nemotron-r16 and seed-r4.",
       "expected_learning": "Test naive Cartridge diversity vs homogeneous specialist team.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/arm_j_summary.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/arm_j_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-hyp-q2-to-smolswarm-parallel",
@@ -1686,7 +2003,10 @@
       "experimental_delta": "Evaluated 4-agent 9B teams on 20 paired SmallMath tasks in gVisor sandboxes.",
       "expected_learning": "Test collaboration at higher base competence.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/smallmath_n20_report.md"]
+      "reconstructed_from": [
+        "docs/benchmarks/smallmath_n20_report.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-smolswarm-parallel-to-iter",
@@ -1699,7 +2019,10 @@
       "experimental_delta": "Added iterative self-refinement turns with 0 message-board communication.",
       "expected_learning": "Eliminate extra-compute confound before attributing gains to collaboration.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/smallmath_n20_report.md"]
+      "reconstructed_from": [
+        "docs/benchmarks/smallmath_n20_report.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-smolswarm-parallel-to-team",
@@ -1712,7 +2035,10 @@
       "experimental_delta": "Enabled shared message board (113 messages across 20 tasks).",
       "expected_learning": "Measure pure communication gain over parallel and parallel-iter.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/smallmath_n20_report.md"]
+      "reconstructed_from": [
+        "docs/benchmarks/smallmath_n20_report.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-arm-i-d-to-q2-finding",
@@ -1725,7 +2051,11 @@
       "experimental_delta": "Synthesis of 1.5B factorial contrasts.",
       "expected_learning": "Record honest Inconclusive state for Q2.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/benchmarks/arm_i_factorial_summary.json"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/benchmarks/arm_i_factorial_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-arm-j-hetero-to-q2-finding",
@@ -1738,7 +2068,11 @@
       "experimental_delta": "Converged Arm J team-mix results into Q2 finding.",
       "expected_learning": "Avoid naive Cartridge mixing on homogeneous tasks.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/benchmarks/arm_j_summary.json"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/benchmarks/arm_j_summary.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-smolswarm-team-to-q2-finding",
@@ -1751,7 +2085,11 @@
       "experimental_delta": "Converged 9B team vs parallel-iter evidence into Q2 finding.",
       "expected_learning": "Steer Q2/Q5 toward complementary roles (Test A) and decomposable tasks (Test D).",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/benchmarks/smallmath_n20_report.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/benchmarks/smallmath_n20_report.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-q2-finding-to-test-a",
@@ -1764,7 +2102,10 @@
       "experimental_delta": "Proposed 5-arm Test A comparing dual-Cartridge Swarm against base, random control, and single-Cartridge Swarms.",
       "expected_learning": "Definitively answer Q2 for complementary role specialization.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-q1-finding-to-q3-hyp",
@@ -1777,7 +2118,10 @@
       "experimental_delta": "Tested frozen gguk2on-math-r16 inside evolutionary circle_packing_n26.",
       "expected_learning": "Measure static evolutionary gain before adding online adaptation.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-hyp-q3-to-cp-think-base",
@@ -1790,7 +2134,10 @@
       "experimental_delta": "Ran Qwen3-8B base with thinking ON and max_tokens=6144.",
       "expected_learning": "Establish baseline score and truncation profile.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/circle_packing_qwen3_8b_static.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/circle_packing_qwen3_8b_static.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-cp-think-base-to-cart",
@@ -1803,7 +2150,10 @@
       "experimental_delta": "Loaded qwen3-8b/gguk2on-math-r16 on paired seeds.",
       "expected_learning": "Quantify score and completion gap under 6K cap.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/benchmarks/circle_packing_qwen3_8b_static.json"]
+      "reconstructed_from": [
+        "docs/benchmarks/circle_packing_qwen3_8b_static.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-cp-think-cart-to-confound",
@@ -1816,7 +2166,10 @@
       "experimental_delta": "Audited truncation counts across all 216 attempts and retired fixed 6K thinking caps.",
       "expected_learning": "Prevent false capability claims from completion-cap chokes.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"]
+      "reconstructed_from": [
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-static.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-cp-think-cart-to-nothink-base",
@@ -1829,7 +2182,10 @@
       "experimental_delta": "Launched preregistered fresh-seed cohort (707-1203) with thinking disabled on wsp-swarm/v1.",
       "expected_learning": "Isolate unconfounded optimization quality from truncation reliability.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"]
+      "reconstructed_from": [
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-cp-nothink-base-to-cart",
@@ -1842,7 +2198,10 @@
       "experimental_delta": "Applied qwen3-8b/gguk2on-math-r16 on paired seeds 707-1203.",
       "expected_learning": "Unconfounded peak score, sample SD, and geometric validity rate.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"]
+      "reconstructed_from": [
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-cp-think-to-parked-finding",
@@ -1855,7 +2214,10 @@
       "experimental_delta": "Synthesized alongside thinking-off cohort to decide Q3 disposition.",
       "expected_learning": "Document exact evidence boundaries.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-cp-nothink-to-parked-finding",
@@ -1868,7 +2230,11 @@
       "experimental_delta": "Parked circle_packing_n26 instead of expanding noisy toy geometry runs.",
       "expected_learning": "Preserve honest mixed evidence while freeing GPUs for real domains.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md", "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md",
+        "docs/findings/2026-12-30-qwen3-8b-circle-packing-nothink-swarm.json"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-cp-parked-to-open-unchoked",
@@ -1881,7 +2247,10 @@
       "experimental_delta": "Kept explicitly parked pending human decision.",
       "expected_learning": "Only run if owner prioritizes closing Q3 over new domains.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "inferred"
     },
     {
       "id": "edge-hyp-q3-to-retired-rect",
@@ -1890,11 +2259,14 @@
       "branch_type": "alternative_explanation",
       "label": "Retired geometry screening",
       "preceding_evidence": "Pre-unification geometry candidate screening.",
-      "remaining_uncertainty": "None — retired.",
+      "remaining_uncertainty": "None \u2014 retired.",
       "experimental_delta": "Screened and parked circle_packing_rect.",
       "expected_learning": "Prevent accidental reruns.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-hyp-q3-to-retired-heilbronn",
@@ -1903,11 +2275,14 @@
       "branch_type": "alternative_explanation",
       "label": "Retired geometry screening",
       "preceding_evidence": "Pre-unification geometry candidate screening.",
-      "remaining_uncertainty": "None — retired.",
+      "remaining_uncertainty": "None \u2014 retired.",
       "experimental_delta": "Screened and parked heilbronn_triangle.",
       "expected_learning": "Prevent accidental reruns.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-hyp-q3-to-retired-kissing",
@@ -1916,11 +2291,14 @@
       "branch_type": "alternative_explanation",
       "label": "Retired after 220 plateau",
       "preceding_evidence": "Pre-unification 11D kissing_number plateaued at 220.",
-      "remaining_uncertainty": "None — retired.",
+      "remaining_uncertainty": "None \u2014 retired.",
       "experimental_delta": "Parked kissing_number in DoE ledger.",
       "expected_learning": "Avoid plateaued search domains.",
       "reconstructed_context": true,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "reconstructed"
     },
     {
       "id": "edge-charter-a-to-test-b",
@@ -1933,7 +2311,11 @@
       "experimental_delta": "Specified Test B on wsp evolve --swarm + RunSession + Live Steward.",
       "expected_learning": "Accept or reject online weight adaptation under matched total compute.",
       "reconstructed_context": false,
-      "reconstructed_from": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-charter-b-to-test-b",
@@ -1946,7 +2328,11 @@
       "experimental_delta": "Added matched-schedule placebo arm to Test B.",
       "expected_learning": "Isolate value of telemetry guidance without invalidating Hypothesis A.",
       "reconstructed_context": false,
-      "reconstructed_from": ["CHARTER.md", "docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "CHARTER.md",
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-q2-finding-to-lwe-hyp",
@@ -1959,7 +2345,10 @@
       "experimental_delta": "Launched Test D on FrontierCS-2 lwe_structured_recovery under unchoked 64K context.",
       "expected_learning": "Test division-of-labor scaling from solo_1 -> ensemble_4 -> swarm_12.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "inferred"
     },
     {
       "id": "edge-lwe-hyp-to-glimmer-solo",
@@ -1972,7 +2361,10 @@
       "experimental_delta": "Ran 1 multi-turn Glimmer-30B agent for 30 min (64K ctx, thinking ON).",
       "expected_learning": "Establish 30B solo anchor (43/200).",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-glimmer-solo-to-ens4",
@@ -1985,7 +2377,10 @@
       "experimental_delta": "Switched topology from solo_1 to 4-agent Ensemble (analyst/builder/solver/verifier + #coord + snippet store).",
       "expected_learning": "Quantify single-Ensemble division-of-labor lift (+12 witnesses -> 55/200).",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-glimmer-solo-to-swarm12",
@@ -1998,7 +2393,10 @@
       "experimental_delta": "Scaled to 12 agents across 3 family-specialized squads (sparse, dense-lattice, small-matrix) sharing #coord and witness ledger.",
       "expected_learning": "Measure multi-Ensemble Swarm scaling (86/200, 2.0x solo_1).",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-glimmer-ens4-to-swarm12",
@@ -2011,7 +2409,10 @@
       "experimental_delta": "Expanded from 1 squad to 3 specialist squads with dedicated family channels.",
       "expected_learning": "Confirmed +31 additional witnesses over ensemble_4 (55 -> 86).",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-lwe-hyp-to-nanbeige-solo",
@@ -2024,7 +2425,10 @@
       "experimental_delta": "Ran 1 multi-turn Nanbeige4.3-3B agent under identical 64K ctx and 30-min wall clock.",
       "expected_learning": "Establish 3B solo baseline (0/200).",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-nanbeige-solo-to-ens4",
@@ -2037,7 +2441,10 @@
       "experimental_delta": "Switched Nanbeige-3B from solo_1 to 4-agent collaborative Ensemble.",
       "expected_learning": "Check if orchestration rescues a 0% solo floor (result: 0/200).",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-nanbeige-solo-to-swarm12",
@@ -2050,7 +2457,10 @@
       "experimental_delta": "Scaled Nanbeige-3B to 12-agent 3-squad Swarm under identical 30-min budget.",
       "expected_learning": "Complete symmetrical Test D evidence before closing prompt-only 3B track.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-glimmer-swarm12-to-lwe-finding",
@@ -2063,7 +2473,10 @@
       "experimental_delta": "Converged Glimmer-30B scaling curve into Test D finding.",
       "expected_learning": "Confirm strong division-of-labor payoff when base competence exists.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-nanbeige-ens4-to-lwe-finding",
@@ -2076,7 +2489,10 @@
       "experimental_delta": "Converged 3B null evidence with 30B scaling curve.",
       "expected_learning": "Show Swarms amplify capability rather than inventing missing domain fundamentals.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-nanbeige-ens4-to-floor-note",
@@ -2089,7 +2505,10 @@
       "experimental_delta": "Recorded boundary note stopping further prompt-only 3B sweeps post-matrix.",
       "expected_learning": "Avoid wasting compute on prompt-only tweaks below the model floor.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-lwe-finding-to-open-cartridges",
@@ -2102,7 +2521,10 @@
       "experimental_delta": "Proposed Cartridge/tool-augmented follow-up branch on lwe_structured_recovery.",
       "expected_learning": "Measure synergy between weight-space specialization and Swarm division of labor.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "inferred"
     },
     {
       "id": "edge-cp-parked-to-test-e",
@@ -2115,7 +2537,10 @@
       "experimental_delta": "Defined Test E (AHC044 calibration -> AHC071 -> AHC073) with Phase 0 Qualification Gate.",
       "expected_learning": "Cleanly test static Cartridges, role shuffling, evolution, and Live Steward on one ladder.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-q1-finding-to-test-c1",
@@ -2128,7 +2553,10 @@
       "experimental_delta": "Defined Test C1 starting from a verified working C99 binary_fuse_filter parent.",
       "expected_learning": "Validate Q5 systems engineering generalization.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     },
     {
       "id": "edge-q1-finding-to-test-c2",
@@ -2141,7 +2569,10 @@
       "experimental_delta": "Defined Test C2 with Prover Cartridge and Prover + Math Dual-Cartridge Swarm.",
       "expected_learning": "Validate Q5 formal proof generalization.",
       "reconstructed_context": false,
-      "reconstructed_from": ["docs/EXPERIMENT_TRACKER.md"]
+      "reconstructed_from": [
+        "docs/EXPERIMENT_TRACKER.md"
+      ],
+      "provenance_status": "preregistered"
     }
   ],
   "human_decisions": [

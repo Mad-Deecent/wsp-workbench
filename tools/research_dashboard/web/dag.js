@@ -408,11 +408,15 @@
 
         const sub = node._isCluster
           ? "Click to inspect or uncollapse"
-          : node.reconstructed_context
+          : node.reconstructed_context || node.provenance_status === "reconstructed"
             ? "Reconstructed context"
             : node.unexplored
               ? "Unexplored branch"
-              : node.variant_class || "Preregistered";
+              : node.provenance_status === "inferred"
+                ? "Inferred from ledger"
+                : node.provenance_status === "preregistered"
+                  ? node.variant_class || "Preregistered"
+                  : node.variant_class || "Provenance unknown";
         g.appendChild(svgEl("text", { class: "dag-node-meta", x: 12, y: 58 }, truncate(sub, 32)));
 
         function selectThisNode(ev) {

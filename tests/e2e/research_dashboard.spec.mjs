@@ -202,15 +202,21 @@ test.describe("Research Observability Dashboard Browser UAT", () => {
     await expect(page.locator('[data-slice-status="available"]')).toContainText("Available");
     await expect(page.locator('[data-slice-status="idle_reserved"]')).toContainText("Reserved (Idle)");
 
-    // Click a DAG edge -> Edge Inspector shows "Why did we take this branch?" with all 4 fields.
+    // Click a historical edge -> Edge Inspector shows "Why did we take this branch?" with all 4 fields & Reconstructed context.
     const edgeTarget = page.locator('.dag-edge-group[data-edge-id="edge-cp-think-cart-to-nothink-base"]');
     await edgeTarget.locator(".dag-edge-hit").click({ force: true });
     const inspector = page.locator("#inspector-body");
     await expect(inspector).toContainText("Why did we take this branch?");
+    await expect(inspector).toContainText("Reconstructed context");
     await expect(inspector).toContainText("Preceding Evidence");
     await expect(inspector).toContainText("Remaining Uncertainty");
     await expect(inspector).toContainText("Experimental Delta");
     await expect(inspector).toContainText("Expected Learning");
+
+    // Click an inferred edge -> Edge Inspector distinguishes "Inferred from ledger" (never falsely labels Preregistered).
+    const inferredEdge = page.locator('.dag-edge-group[data-edge-id="edge-lwe-finding-to-open-cartridges"]');
+    await inferredEdge.locator(".dag-edge-hit").click({ force: true });
+    await expect(inspector).toContainText("Inferred from ledger");
 
     // Click a historical node -> Node Inspector shows "Reconstructed context".
     const histNode = page.locator('.dag-node-group[data-node-id="hist-cp-think6k-base"]');
