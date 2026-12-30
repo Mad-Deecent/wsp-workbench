@@ -182,7 +182,7 @@ wsp evolve ./my-task/initial_program.py ./my-task/evaluator.py \
 | --- | --- |
 | [`CHARTER.md`](CHARTER.md) | Product mission, requirements, non-goals, and falsification criteria |
 | [`GLOSSARY.md`](GLOSSARY.md) | Canonical domain terminology (Base Checkpoint, Cartridge, Ensemble, Swarm, Sandbox) |
-| [`docs/security-and-isolation.md`](docs/security-and-isolation.md) | Trust boundaries, proxy separation, sandbox isolation, and anti-gaming guarantees |
+| [`docs/security-and-isolation.md`](docs/security-and-isolation.md) | Trust boundaries, proxy separation, and backend-specific evaluator isolation |
 | [`docs/weight-space-programming.md`](docs/weight-space-programming.md) | Zero-training Cartridges, compatibility gating, streaming SVD, Recipes, and Scorecards |
 | [`docs/evolution-and-adaptation.md`](docs/evolution-and-adaptation.md) | Candidate program evolution, Live Steward, Canary Gate, and falsification rules |
 | [`recipes/SCHEMA.md`](recipes/SCHEMA.md) | Declarative `wsp-recipe/v1` specification and Scorecard gates |
