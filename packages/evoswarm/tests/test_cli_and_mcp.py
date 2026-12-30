@@ -115,24 +115,33 @@ def test_evaluator_failure_sentinel_and_parity(tmp_path: Path, monkeypatch: pyte
 
 
 def test_evaluator_preserves_non_numeric_string_metrics_as_artifacts(tmp_path: Path) -> None:
-    from evoswarm.evaluators.sandboxed import DEFAULT_FAILURE_SCORE, _parse_payload
+    from evoswarm.evaluators.sandboxed import DEFAULT_FAILURE_SCORE
 
-    long_msg = "x" * 2000
-    payload = {
-        "metrics": {
-            "combined_score": 0.0,
-            "error": "No module named 'scipy'",
-            "feedback": "missing dependency",
-            "traceback": long_msg,
-            "message": "   ",
-            "empty": "",
-            "flag": True,
-            "nested": {"a": 1},
-            "bad_num": float("nan"),
-        },
-        "artifacts": {"feedback": "explicit artifact wins"},
-    }
-    res = _parse_payload("EVOSWARM_EVAL:" + json.dumps(payload))
+    prog = tmp_path / "prog.py"
+    ev = tmp_path / "ev.py"
+    prog.write_text("x = 1\n", encoding="utf-8")
+
+    # Mixed numeric, string, invalid, and reserved keys with explicit artifact precedence.
+    ev.write_text(
+        "from openevolve.evaluation_result import EvaluationResult\n"
+        "def evaluate(p):\n"
+        "    return EvaluationResult(\n"
+        "        metrics={\n"
+        "            'combined_score': 0.0,\n"
+        "            'error': \"No module named 'scipy'\",\n"
+        "            'feedback': 'missing dependency',\n"
+        "            'traceback': 'x' * 2000,\n"
+        "            'message': '   ',\n"
+        "            'empty': '',\n"
+        "            'flag': True,\n"
+        "            'nested': {'a': 1},\n"
+        "            'bad_num': float('nan'),\n"
+        "        },\n"
+        "        artifacts={'feedback': 'explicit artifact wins'},\n"
+        "    )\n",
+        encoding="utf-8",
+    )
+    res = run_evaluator_local(ev, prog)
     assert res.metrics == {"combined_score": 0.0}
     assert res.artifacts["error"] == "No module named 'scipy'"
     assert res.artifacts["feedback"] == "explicit artifact wins"
@@ -144,45 +153,47 @@ def test_evaluator_preserves_non_numeric_string_metrics_as_artifacts(tmp_path: P
     assert "bad_num" not in res.artifacts
 
     # Even when no numeric metrics exist, string diagnostics remain in artifacts.
-    err_only = _parse_payload(
-        "EVOSWARM_EVAL:" + json.dumps({"metrics": {"error": "No module named 'scipy'"}, "artifacts": {}})
+    ev.write_text(
+        "def evaluate(p):\n    return {'error': \"No module named 'scipy'\"}\n",
+        encoding="utf-8",
     )
+    err_only = run_evaluator_local(ev, prog)
     assert err_only.metrics == {"combined_score": DEFAULT_FAILURE_SCORE}
     assert err_only.artifacts["eval_failed"] == "true"
     assert err_only.artifacts["error"] == "No module named 'scipy'"
 
-    # Reserved eval_failed key in raw_metrics must not override failure semantics.
-    spoof_false = _parse_payload(
-        "EVOSWARM_EVAL:"
-        + json.dumps({"metrics": {"error": "bad", "eval_failed": "false"}, "artifacts": {}})
+    # Reserved eval_failed key in raw metrics must not override failure semantics.
+    ev.write_text(
+        "def evaluate(p):\n    return {'error': 'bad', 'eval_failed': 'false'}\n",
+        encoding="utf-8",
     )
+    spoof_false = run_evaluator_local(ev, prog)
     assert spoof_false.metrics == {"combined_score": DEFAULT_FAILURE_SCORE}
     assert spoof_false.artifacts["eval_failed"] == "true"
     assert spoof_false.artifacts["error"] == "bad"
 
-    spoof_true = _parse_payload(
-        "EVOSWARM_EVAL:"
-        + json.dumps({"metrics": {"combined_score": 1.0, "eval_failed": "true"}, "artifacts": {}})
+    ev.write_text(
+        "def evaluate(p):\n    return {'combined_score': 1.0, 'eval_failed': 'true'}\n",
+        encoding="utf-8",
     )
+    spoof_true = run_evaluator_local(ev, prog)
     assert spoof_true.metrics == {"combined_score": 1.0}
     assert "eval_failed" not in spoof_true.artifacts
 
     # Explicit artifact eval_failed remains preserved unchanged.
-    explicit_artifact = _parse_payload(
-        "EVOSWARM_EVAL:"
-        + json.dumps(
-            {
-                "metrics": {"combined_score": 1.0, "eval_failed": "false"},
-                "artifacts": {"eval_failed": "true"},
-            }
-        )
+    ev.write_text(
+        "from openevolve.evaluation_result import EvaluationResult\n"
+        "def evaluate(p):\n"
+        "    return EvaluationResult(\n"
+        "        metrics={'combined_score': 1.0, 'eval_failed': 'false'},\n"
+        "        artifacts={'eval_failed': 'true'},\n"
+        "    )\n",
+        encoding="utf-8",
     )
+    explicit_artifact = run_evaluator_local(ev, prog)
     assert explicit_artifact.metrics == {"combined_score": 1.0}
     assert explicit_artifact.artifacts["eval_failed"] == "true"
 
-    prog = tmp_path / "prog.py"
-    ev = tmp_path / "ev.py"
-    prog.write_text("x = 1\n", encoding="utf-8")
     ev.write_text(
         'def evaluate(p):\n    return {"combined_score": 0.0, "error": "No module named \'scipy\'"}\n',
         encoding="utf-8",
