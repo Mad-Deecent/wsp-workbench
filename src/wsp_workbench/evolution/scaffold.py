@@ -1,13 +1,45 @@
 """Multi-cartridge evolution & Hugging Face Legion project scaffolder."""
 from __future__ import annotations
 
+import os
 import pprint
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import yaml
 
-from wsp_workbench.weights.schema import RecipeSpec, save_recipe
+from wsp_workbench.weights.schema import RecipeSpec
+
+
+def preflight_scaffold_paths(root: Path, names: Sequence[str], *, force: bool = False) -> None:
+    """Fail closed before creating directories or writing any scaffold file.
+
+    Uses ``exists() or is_symlink()`` so dangling symlinks are detected alongside
+    existing regular files, and refuses to write into a symlinked target directory.
+    """
+    if root.is_symlink():
+        raise FileExistsError(f"Refusing to scaffold into symlink directory: {root}")
+    existing = [
+        str(root / name)
+        for name in names
+        if (root / name).exists() or (root / name).is_symlink()
+    ]
+    if existing and not force:
+        joined = ", ".join(existing)
+        raise FileExistsError(
+            f"Refusing to overwrite existing scaffold file(s): {joined}. "
+            "Pass --force (or force=True) to overwrite."
+        )
+
+
+def write_scaffold_file(path: Path, text: str) -> None:
+    """Write ``text`` to a regular file without ever following a destination symlink."""
+    if path.is_symlink():
+        path.unlink()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o644)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(text.encode("utf-8"))
 
 
 def scaffold_project(
@@ -20,8 +52,9 @@ def scaffold_project(
 ) -> Path:
     """Write a 1:1 OpenEvolve + Legion multi-cartridge starter workspace.
 
-    Preflights every destination file before creating directories or writing any
-    file so existing files are never partially overwritten unless ``force=True``.
+    Preflights every destination file (including dangling symlinks) before creating
+    directories or writing any file, and never follows destination symlinks even when
+    ``force=True``.
     """
     root = Path(out_dir)
     target_names = (
@@ -32,16 +65,11 @@ def scaffold_project(
         "rerank_mirage_filter.py",
         "legion_multi_cartridge.yaml",
     )
-    existing = [str(root / name) for name in target_names if (root / name).exists()]
-    if existing and not force:
-        joined = ", ".join(existing)
-        raise FileExistsError(
-            f"Refusing to overwrite existing scaffold file(s): {joined}. "
-            "Pass --force (or force=True) to overwrite."
-        )
+    preflight_scaffold_paths(root, target_names, force=force)
 
     root.mkdir(parents=True, exist_ok=True)
-    save_recipe(recipe, root / "base_recipe.yaml")
+    recipe_yaml = yaml.safe_dump(recipe.model_dump(mode="json", exclude_none=True), sort_keys=False)
+    write_scaffold_file(root / "base_recipe.yaml", recipe_yaml)
 
     bases_map = dict(donor_bases) if donor_bases else {d.name: f"./work/bases/{d.name}_r64" for d in recipe.donors}
     bases_py = pprint.pformat(bases_map, sort_dicts=False, width=100)
@@ -63,7 +91,8 @@ def scaffold_project(
         width=100,
     )
 
-    (root / "initial_program.py").write_text(
+    write_scaffold_file(
+        root / "initial_program.py",
         f'''"""Seed WSP cartridge recipe for EvoSwarm / OpenEvolve."""
 from __future__ import annotations
 
@@ -93,10 +122,10 @@ def build_recipe() -> dict:
 if __name__ == "__main__":
     print(json.dumps(build_recipe(), indent=2))
 ''',
-        encoding="utf-8",
     )
 
-    (root / "evaluator.py").write_text(
+    write_scaffold_file(
+        root / "evaluator.py",
         f'''"""EvoSwarm / OpenEvolve evaluator template (solved-only token bonus + guardrail cliffs).
 
 Set DEV_SUITE_JSONL to your task JSONL. Never point this evaluator at your locked holdout!
@@ -165,7 +194,6 @@ def evaluate(program_path: str) -> dict:
         "solved_stem_med_tokens": med_tok,
     }}
 ''',
-        encoding="utf-8",
     )
 
     oe_cfg = {
@@ -180,9 +208,10 @@ def evaluate(program_path: str) -> dict:
         "evaluator": {"timeout": 600, "parallel_evaluations": 1},
         "diff_based_evolution": True,
     }
-    (root / "config.yaml").write_text(yaml.safe_dump(oe_cfg, sort_keys=False), encoding="utf-8")
+    write_scaffold_file(root / "config.yaml", yaml.safe_dump(oe_cfg, sort_keys=False))
 
-    (root / "rerank_mirage_filter.py").write_text(
+    write_scaffold_file(
+        root / "rerank_mirage_filter.py",
         '''"""Stage-2 T=0.6 k=4 mirage filter: rerank top-3 greedy candidates before touching holdout."""
 from __future__ import annotations
 
@@ -210,7 +239,6 @@ def main() -> int:
 if __name__ == "__main__":
     raise SystemExit(main())
 ''',
-        encoding="utf-8",
     )
 
     legion_spec = {
@@ -250,12 +278,12 @@ if __name__ == "__main__":
         },
         "limits": {"run_timeout_seconds": 1500, "agent_max_turns": 30},
     }
-    (root / "legion_multi_cartridge.yaml").write_text(
+    write_scaffold_file(
+        root / "legion_multi_cartridge.yaml",
         "# 1:1 Hugging Face Legion spec.yaml mapping 3 roles to hot-swapped WSP LoRA cartridges\n"
         "# on ONE shared vLLM --enable-lora base model.\n"
         "# Validate: wsp swarm validate legion_multi_cartridge.yaml\n"
         "# Run:      wsp swarm run legion_multi_cartridge.yaml\n"
         + yaml.safe_dump(legion_spec, sort_keys=False),
-        encoding="utf-8",
     )
     return root

@@ -782,19 +782,13 @@ def scaffold_cmd(
                 tier="quick",
             )
 
-        existing = [str(dest / rel) for rel in files if (dest / rel).exists()]
-        if existing and not force:
-            typer.echo(
-                f"Refusing to overwrite existing file(s): {', '.join(existing)} "
-                "(pass --force to overwrite)",
-                err=True,
-            )
-            raise typer.Exit(code=1)
+        from wsp_workbench.evolution.scaffold import preflight_scaffold_paths, write_scaffold_file
 
+        preflight_scaffold_paths(dest, list(files), force=force)
         dest.mkdir(parents=True, exist_ok=True)
         for rel, content in files.items():
             path = dest / rel
-            path.write_text(content, encoding="utf-8")
+            write_scaffold_file(path, content)
             typer.echo(f"Wrote {path}")
     except typer.Exit:
         raise

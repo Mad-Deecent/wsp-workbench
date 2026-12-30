@@ -138,3 +138,127 @@ def test_scaffold_preflights_existing_files_without_partial_writes(tmp_path: Pat
     assert "wsp_workbench" in eval_py.read_text(encoding="utf-8")
     assert (proj / "base_recipe.yaml").is_file()
 
+
+def _minimal_recipe() -> RecipeSpec:
+    return RecipeSpec.model_validate(
+        {
+            "schema_version": "wsp-recipe/v1",
+            "slug": "test/symlink-safety",
+            "title": "Symlink Safety Test",
+            "description": "Ensure scaffold never follows destination symlinks.",
+            "base_model": {"model_id": "Qwen/Qwen3-8B", "arch": "qwen3", "num_layers": 36},
+            "max_rank": 16,
+            "global_alpha": 1.0,
+            "lora_dtype": "fp16",
+            "donors": [
+                {
+                    "name": "donor-a",
+                    "model_id": "org/donor-a",
+                    "weight": 1.0,
+                    "band_weights": {"0:16": 1.0},
+                    "module_weights": {"attn": 1.0, "mlp": 1.0},
+                }
+            ],
+        }
+    )
+
+
+def test_scaffold_blocks_dangling_symlink_without_force(tmp_path: Path) -> None:
+    """Dangling symlink evaluator.py -> initial_program.py must fail closed without --force."""
+    import pytest
+    from typer.testing import CliRunner
+
+    from wsp_workbench.cli import app
+
+    proj = tmp_path / "dangling-proj"
+    proj.mkdir()
+    eval_py = proj / "evaluator.py"
+    eval_py.symlink_to("initial_program.py")
+    assert not eval_py.exists()
+    assert eval_py.is_symlink()
+
+    with pytest.raises(FileExistsError, match="evaluator.py"):
+        scaffold_project(proj, _minimal_recipe())
+    assert eval_py.is_symlink()
+    assert not (proj / "initial_program.py").exists()
+
+    runner = CliRunner()
+    res_recipe = runner.invoke(
+        app,
+        ["scaffold", str(proj), "--recipe", "r1-distill-qwen-1.5b/oe-tapered-safe-r16"],
+    )
+    assert res_recipe.exit_code != 0
+    assert eval_py.is_symlink()
+    assert not (proj / "initial_program.py").exists()
+
+    res_tpl = runner.invoke(
+        app,
+        ["scaffold", str(proj), "--template", "evolve-quickstart"],
+    )
+    assert res_tpl.exit_code != 0
+    assert eval_py.is_symlink()
+    assert not (proj / "initial_program.py").exists()
+
+
+def test_scaffold_force_replaces_dangling_symlink_safely(tmp_path: Path) -> None:
+    """With --force, dangling symlink is replaced with a regular file; initial_program.py stays intact."""
+    proj = tmp_path / "dangling-force"
+    proj.mkdir()
+    eval_py = proj / "evaluator.py"
+    eval_py.symlink_to("initial_program.py")
+
+    scaffold_project(proj, _minimal_recipe(), force=True)
+    assert not eval_py.is_symlink()
+    assert eval_py.is_file()
+    init_py = proj / "initial_program.py"
+    assert not init_py.is_symlink()
+    assert init_py.is_file()
+    assert "def build_recipe()" in init_py.read_text(encoding="utf-8")
+    assert "def evaluate(" in eval_py.read_text(encoding="utf-8")
+
+
+def test_scaffold_force_does_not_overwrite_external_symlink_target(tmp_path: Path) -> None:
+    """Even with --force, writing through a symlink to an external file must never mutate the target."""
+    from typer.testing import CliRunner
+
+    from wsp_workbench.cli import app
+
+    external = tmp_path / "external_sentinel.py"
+    sentinel = "# EXTERNAL SENTINEL - MUST NEVER CHANGE\n"
+    external.write_text(sentinel, encoding="utf-8")
+
+    # Recipe scaffold path
+    recipe_proj = tmp_path / "recipe-ext-link"
+    recipe_proj.mkdir()
+    link_r = recipe_proj / "evaluator.py"
+    link_r.symlink_to(external)
+    scaffold_project(recipe_proj, _minimal_recipe(), force=True)
+    assert not link_r.is_symlink()
+    assert link_r.is_file()
+    assert external.read_text(encoding="utf-8") == sentinel
+
+    # Template scaffold path via CLI
+    tpl_proj = tmp_path / "tpl-ext-link"
+    tpl_proj.mkdir()
+    link_t = tpl_proj / "evaluator.py"
+    link_t.symlink_to(external)
+    runner = CliRunner()
+    res = runner.invoke(
+        app,
+        ["scaffold", str(tpl_proj), "--template", "evolve-quickstart", "--force"],
+    )
+    assert res.exit_code == 0, res.output
+    assert not link_t.is_symlink()
+    assert link_t.is_file()
+    assert external.read_text(encoding="utf-8") == sentinel
+
+    # Symlinked destination directory itself is refused even with --force.
+    dir_link = tmp_path / "symlink-dir"
+    dir_link.symlink_to(tmp_path / "real-dir")
+    res_dir = runner.invoke(
+        app,
+        ["scaffold", str(dir_link), "--template", "evolve-quickstart", "--force"],
+    )
+    assert res_dir.exit_code != 0
+
+
