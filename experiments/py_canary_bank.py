@@ -19,10 +19,15 @@ Strictly zero task leakage:
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 from dataclasses import asdict, dataclass
 from typing import Any
+
+from evoswarm.evaluators.sandboxed import (
+    DEFAULT_ATESPACE,
+    FanoutRunner,
+    FanoutTask,
+    run_substrate_fanout_batch,
+)
 
 CANARY_MAX_TOKENS = 512
 
@@ -1208,68 +1213,54 @@ def grade_canary_batch_in_substrate(
     template: str = "py-eval-v1",
     concurrency: int = 4,
     timeout_s: float = 45.0,
+    fanout_bin: str = "substrate-fanout",
+    runner: FanoutRunner | None = None,
 ) -> dict[str, CanaryTaskScore]:
     """Grade `(key, task, code, truncated)` entries in isolated `py-eval-v1` actors."""
     if not items:
         return {}
-    lines = []
     meta: dict[str, tuple[PyCanaryTask, bool]] = {}
+    fanout_tasks: list[FanoutTask] = []
     for key, task, code, truncated in items:
         meta[key] = (task, truncated)
-        lines.append(json.dumps({"id": key, "code": _build_remote_script(code, task.test_script), "timeout": timeout_s}))
-    proc = subprocess.run(
-        [
-            "substrate-fanout",
-            "--template",
-            template,
-            "--atespace",
-            atespace,
-            "--path",
-            "/exec",
-            "--concurrency",
-            str(max(1, min(concurrency, len(items)))),
-            "--timeout",
-            str(timeout_s + 30.0),
-            "--input",
-            "-",
-            "--output",
-            "-",
-        ],
-        input="\n".join(lines) + "\n",
-        capture_output=True,
-        text=True,
-        check=False,
+        fanout_tasks.append(
+            FanoutTask(
+                task_id=key,
+                code=_build_remote_script(code, task.test_script),
+                timeout_s=float(timeout_s),
+            )
+        )
+    records = run_substrate_fanout_batch(
+        fanout_tasks,
+        template=template,
+        atespace=atespace if atespace is not None else DEFAULT_ATESPACE,
+        concurrency=concurrency,
+        fanout_bin=fanout_bin,
+        runner=runner,
     )
     out: dict[str, CanaryTaskScore] = {}
-    for raw_line in (proc.stdout or "").splitlines():
-        if not raw_line.strip():
+    for key, (task, truncated) in meta.items():
+        rec = records[key]
+        if rec.error == "missing_result" or rec.error.startswith("missing_result:"):
+            out[key] = CanaryTaskScore(task.task_id, task.category, 0, False, truncated, "missing_result")
             continue
-        try:
-            rec = json.loads(raw_line)
-        except json.JSONDecodeError:
-            continue
-        key = str(rec.get("id") or "")
-        if key not in meta:
-            continue
-        task, truncated = meta[key]
-        stdout = str(rec.get("stdout") or "")
-        stderr = str(rec.get("stderr") or "")
         parsed = None
-        for ln in reversed(stdout.splitlines()):
+        for ln in reversed((rec.stdout or "").splitlines()):
             if ln.startswith("CANARY_SCORE:"):
                 parts = ln.split(":", 2)
                 if len(parts) == 3 and parts[1] in ("0", "1", "2"):
                     parsed = (int(parts[1]), parts[2])
                     break
         if parsed is None:
-            reason = (stderr or stdout or str(rec.get("error") or "no_score")).strip().replace("\n", " ")[:120]
+            reason = (
+                (rec.stderr or rec.stdout or rec.error or "no_score")
+                .strip()
+                .replace("\n", " ")[:120]
+            )
             out[key] = CanaryTaskScore(task.task_id, task.category, 0, False, truncated, f"err:{reason}")
         else:
             sc, rsn = parsed
             out[key] = CanaryTaskScore(task.task_id, task.category, sc, sc == 2, truncated, rsn[:120])
-    for key, (task, truncated) in meta.items():
-        if key not in out:
-            out[key] = CanaryTaskScore(task.task_id, task.category, 0, False, truncated, "missing_result")
     return out
 
 

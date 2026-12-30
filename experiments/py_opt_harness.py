@@ -23,7 +23,6 @@ Zero hard-coded internal paths/hostnames in outputs or public artifacts.
 from __future__ import annotations
 
 import argparse
-import ast
 import copy
 import hashlib
 import json
@@ -32,7 +31,6 @@ import os
 import random
 import shutil
 import statistics
-import subprocess
 import sys
 import tempfile
 import threading
@@ -53,6 +51,14 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from evoswarm.evaluators.sandboxed import (  # noqa: E402
+    DEFAULT_ATESPACE,
+    FanoutRunner,
+    FanoutTask,
+    _build_substrate_eval_code,
+    extract_stdout_diagnostic,
+    run_substrate_fanout_batch,
+)
 from m3_harness import (  # noqa: E402
     THREE_ARM_LATIN_SQUARE,
     BudgetLedger,
@@ -63,6 +69,13 @@ from m3_harness import (  # noqa: E402
     extract_tool_args,
     make_arm_swap_guard,
     propose_random_bounded_mutation,
+)
+from py_campaign_runner import (  # noqa: E402
+    compute_attempt_seed,
+    diff_novelty,
+    normalized_py_sha256,
+    select_archive_parent,
+    update_top_archive,
 )
 from py_canary_bank import (  # noqa: E402
     CANARY_MAX_TOKENS,
@@ -151,66 +164,6 @@ SUBMIT_PY_TOOL: dict[str, Any] = {
         },
     },
 }
-
-_EVAL_RUNNER = """import importlib.util, json, sys, traceback, types
-if "openevolve" not in sys.modules:
-    try:
-        import openevolve.evaluation_result  # noqa: F401
-    except ImportError:
-        oe_mod = types.ModuleType("openevolve")
-        er_mod = types.ModuleType("openevolve.evaluation_result")
-        class _ER:
-            def __init__(self, metrics, artifacts=None):
-                self.metrics = dict(metrics)
-                self.artifacts = dict(artifacts or {})
-        er_mod.EvaluationResult = _ER
-        oe_mod.evaluation_result = er_mod
-        sys.modules["openevolve"] = oe_mod
-        sys.modules["openevolve.evaluation_result"] = er_mod
-
-eval_path, prog_path = sys.argv[1], sys.argv[2]
-try:
-    spec = importlib.util.spec_from_file_location("evoswarm_eval_mod", eval_path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    out = mod.evaluate(prog_path)
-    if hasattr(out, "metrics"):
-        payload = {"metrics": dict(out.metrics), "artifacts": dict(getattr(out, "artifacts", {}) or {})}
-    else:
-        payload = {"metrics": dict(out), "artifacts": {}}
-except Exception:
-    payload = {"metrics": {"combined_score": 0.0}, "artifacts": {"error": traceback.format_exc()[-1200:], "eval_failed": "true"}, "failed": True}
-print("EVOSWARM_EVAL:" + json.dumps(payload, default=str))
-"""
-
-
-def normalized_py_sha256(code: str) -> str:
-    """Canonical AST hash ignoring whitespace, comments, and docstrings."""
-    try:
-        tree = ast.parse(code)
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                if (
-                    node.body
-                    and isinstance(node.body[0], ast.Expr)
-                    and isinstance(node.body[0].value, ast.Constant)
-                    and isinstance(node.body[0].value.value, str)
-                ):
-                    node.body = node.body[1:] or [ast.Pass()]
-        canonical = ast.dump(tree, include_attributes=False)
-    except SyntaxError:
-        canonical = "\n".join(ln.strip() for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("#"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def diff_novelty(parent_code: str, cand_code: str) -> float:
-    """Fast token-set Jaccard distance in [0, 1]."""
-    a = set(parent_code.split())
-    b = set(cand_code.split())
-    if not a and not b:
-        return 0.0
-    return round(1.0 - (len(a & b) / max(1, len(a | b))), 4)
-
 
 def starting_recipe_dict() -> dict[str, Any]:
     """Exact rank-16 recipe matching `hf://btdeviant/qwen3-8b-wsp-gguk2on-math-r16`."""
@@ -369,64 +322,6 @@ def propose_telemetry_guided_mutation(
     return out, prov
 
 
-_NOISY_STDOUT_PREFIXES = (
-    "Running in subprocess",
-    "Program path:",
-    "Calling run_packing",
-    "Results saved",
-    "Error saved",
-    "EVOSWARM_EVAL:",
-    "Subprocess stdout:",
-    "Subprocess stderr:",
-    "run_packing() returned",
-)
-
-
-def extract_stdout_diagnostic(stdout: str, stderr: str = "") -> str:
-    """Extract informative constraint/runtime diagnostics from evaluator stdout/stderr."""
-    lines: list[str] = []
-    for raw in (stdout or "").splitlines():
-        s = raw.strip()
-        if not s:
-            continue
-        if any(s.startswith(pfx) for pfx in _NOISY_STDOUT_PREFIXES):
-            continue
-        lines.append(s)
-    if not lines and (stderr or "").strip():
-        lines = [ln.strip() for ln in stderr.splitlines() if ln.strip()]
-    return " | ".join(lines[-4:])[:400]
-
-
-def update_top_archive(
-    archive: list[tuple[float, str, str]],
-    score: float,
-    code: str,
-    nsha: str,
-    *,
-    max_size: int = 3,
-) -> list[tuple[float, str, str]]:
-    """Keep top-K distinct verified programs sorted by score descending."""
-    if not code.strip() or not math.isfinite(score):
-        return archive
-    filtered = [entry for entry in archive if entry[2] != nsha]
-    filtered.append((float(score), code, nsha))
-    filtered.sort(key=lambda x: x[0], reverse=True)
-    return filtered[:max_size]
-
-
-def select_archive_parent(
-    archive: list[tuple[float, str, str]],
-    rng: random.Random,
-    *,
-    best_prob: float = 0.70,
-) -> tuple[float, str]:
-    """Sample #1 best with probability `best_prob`, else a distinct #2/#3 archive parent."""
-    if len(archive) <= 1 or rng.random() < best_prob:
-        return archive[0][0], archive[0][1]
-    pick = archive[rng.randrange(1, len(archive))]
-    return pick[0], pick[1]
-
-
 def eval_python_in_substrate(
     evaluator_src: str,
     program_src: str,
@@ -434,53 +329,32 @@ def eval_python_in_substrate(
     atespace: str | None = None,
     template: str = "py-eval-v1",
     timeout_s: float = 45.0,
+    fanout_bin: str = "substrate-fanout",
+    runner: FanoutRunner | None = None,
 ) -> tuple[float, dict[str, Any], float, bool, str]:
     """Run one candidate inside a fresh isolated `python -I -B` subprocess on `py-eval-v1`."""
     t0 = time.monotonic()
-    remote_code = (
-        "import subprocess, sys, tempfile\n"
-        "from pathlib import Path\n"
-        "d = Path(tempfile.mkdtemp())\n"
-        f"(d / 'evaluator.py').write_text({evaluator_src!r}, encoding='utf-8')\n"
-        f"(d / 'solution.py').write_text({program_src!r}, encoding='utf-8')\n"
-        f"(d / '_runner.py').write_text({_EVAL_RUNNER!r}, encoding='utf-8')\n"
-        f"p = subprocess.run([sys.executable, '-I', '-B', str(d / '_runner.py'), str(d / 'evaluator.py'), str(d / 'solution.py')], capture_output=True, text=True, timeout={int(timeout_s)})\n"
-        "sys.stdout.write(p.stdout)\n"
-        "sys.stderr.write(p.stderr)\n"
+    inner_timeout = max(1, math.ceil(float(timeout_s)))
+    task = FanoutTask(
+        task_id="eval",
+        code=_build_substrate_eval_code(
+            evaluator_src, program_src, "solution.py", timeout_s=inner_timeout
+        ),
+        timeout_s=float(inner_timeout) + 10.0,
     )
-    payload = json.dumps({"id": "eval", "code": remote_code, "timeout": timeout_s + 10.0}, ensure_ascii=True)
-    proc = subprocess.run(
-        [
-            "substrate-fanout",
-            "--template",
-            template,
-            "--atespace",
-            atespace,
-            "--path",
-            "/exec",
-            "--concurrency",
-            "1",
-            "--timeout",
-            str(timeout_s + 35.0),
-            "--input",
-            "-",
-            "--output",
-            "-",
-        ],
-        input=payload + "\n",
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    rec = run_substrate_fanout_batch(
+        [task],
+        template=template,
+        atespace=atespace if atespace is not None else DEFAULT_ATESPACE,
+        concurrency=1,
+        fanout_bin=fanout_bin,
+        runner=runner,
+    )["eval"]
     wall_s = round(time.monotonic() - t0, 3)
-    if proc.returncode != 0 or not (proc.stdout or "").strip():
-        return 0.0, {}, wall_s, True, f"substrate_error:{(proc.stderr or proc.stdout).strip()[:200]}"
-    try:
-        rec = json.loads(proc.stdout.splitlines()[0])
-    except json.JSONDecodeError as exc:
-        return 0.0, {}, wall_s, True, f"fanout_json_error:{exc}"
-    stdout = str(rec.get("stdout") or "")
-    stderr = str(rec.get("stderr") or "")
+    if rec.error:
+        return 0.0, {}, wall_s, True, f"substrate_error:{rec.error[:200]}"
+    stdout = rec.stdout or ""
+    stderr = rec.stderr or ""
     for ln in reversed(stdout.splitlines()):
         if ln.startswith("EVOSWARM_EVAL:"):
             try:
@@ -640,81 +514,17 @@ def build_opt_prompt(
     return "\n".join(parts)
 
 
-def run_canary_panel_live(
+def _execute_canary_panel(
     *,
     panel_id: int,
     proxy_url: str,
     route_model: str,
-    adapter_sha: str,
-    incumbent_sha: str,
-    incumbent_cache: IncumbentCanaryCache,
     max_tokens: int,
     atespace: str,
     budget: BudgetLedger | None = None,
-) -> tuple[CanaryPanelOutcome, float]:
-    """Generate & grade one 4-task sealed Python canary panel in `py-eval-v1`."""
-    t_start = time.monotonic()
-    tasks = get_panel_tasks(panel_id)
-
-    def _generate_and_grade() -> list[CanaryTaskScore]:
-        batch_items = []
-        for task in tasks:
-            up = (
-                f"Task: {task.prompt}\n\n"
-                f"Starter code:\n```python\n{task.starter_code}```\n\n"
-                f"Call `submit_python_function` with the complete `{task.fn_name}` definition."
-            )
-            msg, usage, fin, _llm_s, http_err = call_openai_chat(
-                base_url=proxy_url,
-                model=route_model,
-                system_prompt=CANARY_SYSTEM_PROMPT,
-                user_prompt=up,
-                max_tokens=max_tokens,
-                tools=[CANARY_TOOL],
-                temperature=0.0,
-                enable_thinking=False,
-                timeout_s=120.0,
-            )
-            if budget is not None:
-                budget.prompt_tokens += int(usage.get("prompt_tokens") or 0)
-                budget.completion_tokens += int(usage.get("completion_tokens") or 0)
-            truncated = fin == "length"
-            if http_err:
-                batch_items.append((task.task_id, task, "", truncated))
-                continue
-            args, terr = extract_tool_args(msg, "submit_python_function")
-            code = str(args.get("code") or "") if (not terr and args) else ""
-            batch_items.append((task.task_id, task, code, truncated))
-        graded = grade_canary_batch_in_substrate(batch_items, atespace=atespace, template="py-eval-v1", concurrency=4)
-        return [graded[t.task_id] for t in tasks]
-
-    inc_scores = incumbent_cache.get(panel_id, incumbent_sha)
-    if inc_scores is None:
-        # Caller is responsible for ensuring incumbent adapter is loaded before first uncached panel!
-        raise RuntimeError(f"Incumbent canary cache missing for panel={panel_id}, sha={incumbent_sha}")
-    chal_scores = _generate_and_grade()
-    outcome = evaluate_canary_promotion(panel_id, inc_scores, chal_scores)
-    wall = round(time.monotonic() - t_start, 3)
-    if budget is not None:
-        budget.steward_canary_s += wall
-    return outcome, wall
-
-
-def measure_incumbent_panel_live(
-    *,
-    panel_id: int,
-    proxy_url: str,
-    route_model: str,
-    adapter_sha: str,
-    incumbent_cache: IncumbentCanaryCache,
-    max_tokens: int,
-    atespace: str,
-    budget: BudgetLedger | None = None,
-) -> tuple[list[CanaryTaskScore], float]:
-    cached = incumbent_cache.get(panel_id, adapter_sha)
-    if cached is not None:
-        return cached, 0.0
-    t_start = time.monotonic()
+    runner: FanoutRunner | None = None,
+) -> list[CanaryTaskScore]:
+    """Shared generator+grader loop for one 4-task sealed Python canary panel."""
     tasks = get_panel_tasks(panel_id)
     batch_items = []
     for task in tasks:
@@ -741,8 +551,72 @@ def measure_incumbent_panel_live(
         args, terr = extract_tool_args(msg, "submit_python_function") if not http_err else (None, http_err)
         code = str(args.get("code") or "") if (not terr and args) else ""
         batch_items.append((task.task_id, task, code, truncated))
-    graded = grade_canary_batch_in_substrate(batch_items, atespace=atespace, template="py-eval-v1", concurrency=4)
-    scores = [graded[t.task_id] for t in tasks]
+    graded = grade_canary_batch_in_substrate(
+        batch_items, atespace=atespace, template="py-eval-v1", concurrency=4, runner=runner
+    )
+    return [graded[t.task_id] for t in tasks]
+
+
+def run_canary_panel_live(
+    *,
+    panel_id: int,
+    proxy_url: str,
+    route_model: str,
+    adapter_sha: str,
+    incumbent_sha: str,
+    incumbent_cache: IncumbentCanaryCache,
+    max_tokens: int,
+    atespace: str,
+    budget: BudgetLedger | None = None,
+    runner: FanoutRunner | None = None,
+) -> tuple[CanaryPanelOutcome, float]:
+    """Generate & grade one 4-task sealed Python canary panel in `py-eval-v1`."""
+    inc_scores = incumbent_cache.get(panel_id, incumbent_sha)
+    if inc_scores is None:
+        # Caller is responsible for ensuring incumbent adapter is loaded before first uncached panel!
+        raise RuntimeError(f"Incumbent canary cache missing for panel={panel_id}, sha={incumbent_sha}")
+    t_start = time.monotonic()
+    chal_scores = _execute_canary_panel(
+        panel_id=panel_id,
+        proxy_url=proxy_url,
+        route_model=route_model,
+        max_tokens=max_tokens,
+        atespace=atespace,
+        budget=budget,
+        runner=runner,
+    )
+    outcome = evaluate_canary_promotion(panel_id, inc_scores, chal_scores)
+    wall = round(time.monotonic() - t_start, 3)
+    if budget is not None:
+        budget.steward_canary_s += wall
+    return outcome, wall
+
+
+def measure_incumbent_panel_live(
+    *,
+    panel_id: int,
+    proxy_url: str,
+    route_model: str,
+    adapter_sha: str,
+    incumbent_cache: IncumbentCanaryCache,
+    max_tokens: int,
+    atespace: str,
+    budget: BudgetLedger | None = None,
+    runner: FanoutRunner | None = None,
+) -> tuple[list[CanaryTaskScore], float]:
+    cached = incumbent_cache.get(panel_id, adapter_sha)
+    if cached is not None:
+        return cached, 0.0
+    t_start = time.monotonic()
+    scores = _execute_canary_panel(
+        panel_id=panel_id,
+        proxy_url=proxy_url,
+        route_model=route_model,
+        max_tokens=max_tokens,
+        atespace=atespace,
+        budget=budget,
+        runner=runner,
+    )
     incumbent_cache.put(panel_id, adapter_sha, scores)
     wall = round(time.monotonic() - t_start, 3)
     if budget is not None:
@@ -1129,7 +1003,8 @@ def _run_single_block(
                 with state_lock:
                     attempt_counter += 1
                     my_idx = attempt_counter
-                    pick_rng = random.Random(base_seed * 10000 + my_idx * 17 + wid)
+                    pick_seed, llm_seed = compute_attempt_seed(base_seed, my_idx)
+                    pick_rng = random.Random(pick_seed)
                     cur_score, cur_code = select_archive_parent(top_archive, pick_rng, best_prob=0.70)
                     cur_err = last_error
                     cur_ledger = list(ledger_lines)
@@ -1150,7 +1025,7 @@ def _run_single_block(
                     max_tokens=max_tokens,
                     tools=[SUBMIT_PY_TOOL],
                     temperature=0.65,
-                    seed=base_seed + my_idx * 31 + wid,
+                    seed=llm_seed,
                     enable_thinking=enable_thinking,
                     timeout_s=240.0,
                 )
